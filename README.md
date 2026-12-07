@@ -1,10 +1,12 @@
 # Mitmora
 
+[English](README.en.md) | 中文
+
 用 Rust 编写的原生抓包/调试代理。以 [mitmproxy](https://github.com/mitmproxy/mitmproxy) 为技术参考，
 复用 [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs) 的底层组件，中文优先的图形界面，
 Windows 上一个 exe 开箱即用。
 
-> 项目处于设计阶段，尚无可用版本。
+> 项目处于早期开发阶段（里程碑 M0：仓库骨架），尚无可用版本。
 
 ## 计划功能
 
@@ -14,14 +16,29 @@ Windows 上一个 exe 开箱即用。
 - 内置 MCP 服务器，方便 AI 客户端查询和操作流量
 - 便携版单文件 exe、NSIS/MSI 安装包、命令行版
 
+## 从源码构建
+
+需要 Rust（版本由 `rust-toolchain.toml` 固定，rustup 会自动安装）、Node.js 22+ 和 pnpm。
+Windows 上还需要 Visual Studio Build Tools 的 C++ 组件。
+
+```powershell
+cargo build --workspace
+pnpm -C web install
+pnpm -C web build
+cargo xtask ci        # 完整检查：fmt、分层、clippy、测试、cargo-deny、前端
+```
+
 ## 文档
 
 - [需求](docs/REQUIREMENTS.md)
 - [架构](docs/ARCHITECTURE.md)
 - [路线图](docs/ROADMAP.md)
 - [构建与发布](docs/PACKAGING.md)
+- [架构决策记录](docs/adr/)
+- [参与贡献](CONTRIBUTING.md)
 - [开发指南（AI 协作者必读）](CLAUDE.md)
 
 ## 许可
 
-MIT。包含源自 mitmproxy / mitmproxy_rs（MIT）的设计与代码，版权声明见 `THIRD_PARTY_NOTICES.md`。
+[MIT](LICENSE)。包含源自 mitmproxy / mitmproxy_rs（MIT）的设计与代码，版权声明见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
