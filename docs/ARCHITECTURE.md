@@ -1,0 +1,391 @@
+# Mitmora 架构文档
+
+> 状态：v0.1 草案（2026-12-07）。改 crate 边界、公共 trait、依赖方向时必须同步更新本文件。
+
+## 1. 设计原则
+
+1. **单一职责的 crate**：一个 crate 只回答一个问题（“HTTP/1 字节怎么解析”“证书怎么签”），
+   可以独立测试、独立理解。
+2. **纯逻辑与 IO 分离**：数据模型、编解码、过滤、文件格式不碰网络和文件系统，
+   用字节和结构体做输入输出；IO 由上层驱动。这样大部分代码可以用快照测试和 fuzz 覆盖。
+3. **依赖倒置**：上层需要的能力（系统代理、证书库、存储、时钟）由使用方定义 trait，
+   具体实现由 `apps/` 组装时注入；测试注入假实现。
+4. **把不稳定的外部依赖关进笼子**：mitmproxy_rs（git 依赖、无 crates.io 发布）、Tauri、
+   Windows API 各自只出现在一个 crate 里，替换时影响面最小。
+5. **一个后端，多个前端**：桌面窗口、浏览器、CLI、MCP 都调用同一个服务层（`mitmora-runtime`），
+   界面通过 `/api/v1` 访问。
+
+## 2. 参考基线
+
+| 项目 | 版本 | 用途 |
+| --- | --- | --- |
+| mitmproxy | 12.2.x（MIT） | 行为参考：分层代理、TLS 决策、HTTP 状态机、选项、过滤语法、文件格式 |
+| mitmproxy_rs | 0.12.x 系列（MIT，workspace `publish = false`，edition 2024，MSRV 1.95） | 直接复用：WireGuard、Windows 本机重定向、smoltcp 用户态网络栈、进程信息 |
+| mitmproxy-MCP | 最新版 | MCP 工具集与安全限制参考 |
+
+mitmproxy_rs 的核心 crate 名为 `mitmproxy`，在 crates.io 上只有占位版本 0.0.1，**不能**从
+crates.io 引用；必须用 git 依赖并固定到具体 tag 或 commit（见 §7）。它的 `src/` 顶层模块有：
+`packet_sources/`、`network/`、`dns.rs`、`processes/`、`windows/`、`ipc/`、`certificates/`、
+`intercept_conf.rs`、`messages.rs`、`shutdown.rs`。`mitmproxy-contentviews`（包体美化，
+含 protobuf/msgpack/gRPC）同样未发布，复用方式在 M5 评估。
+
+## 3. 仓库布局
+
+```
+mitmora/
+├─ Cargo.toml                 # workspace：成员、[workspace.dependencies]、[workspace.lints]
+├─ rust-toolchain.toml
+├─ deny.toml                  # 许可证白名单、安全公告、禁止的依赖、允许的 git 源
+├─ .cargo/config.toml         # Windows MSVC 静态 CRT、xtask 别名
+├─ crates/
+│  ├─ mitmora-model/         # L0 数据模型
+│  ├─ mitmora-filter/        # L1 过滤表达式
+│  ├─ mitmora-proto/         # L1 协议编解码（HTTP/1、HTTP/2 适配、WebSocket 帧、DNS）
+│  ├─ mitmora-tls/           # L1 CA、签发、ClientHello 解析、rustls 配置
+│  ├─ mitmora-contentview/   # L1 包体视图
+│  ├─ mitmora-formats/       # L1 mitmproxy 流量文件、HAR、cURL 导出
+│  ├─ mitmora-proxy/         # L2 代理引擎：模式、连接层、Addon 钩子、选项
+│  ├─ mitmora-store/         # L2 流量存储、索引、事件
+│  ├─ mitmora-capture/       # L2 包源适配（WireGuard、本机抓包）——唯一依赖 mitmproxy_rs
+│  ├─ mitmora-platform/      # L2 操作系统集成（系统代理、证书信任、网卡、提权、单实例）
+│  ├─ mitmora-addons/        # L3 内置插件（拦截、规则、重放、导出到控制台…）
+│  ├─ mitmora-runtime/       # L4 组装与服务层（对外的 Service trait）
+│  ├─ mitmora-api/           # L5 HTTP/WS API + 静态资源（axum）
+│  └─ mitmora-mcp/           # L5 MCP 服务器（rmcp）
+├─ apps/
+│  ├─ mitmora-cli/           # L6 二进制 `mitmora`
+│  └─ mitmora-desktop/       # L6 二进制 `Mitmora`（Tauri 2 壳）
+├─ web/                       # 前端（pnpm、Vite、React、TypeScript）
+├─ xtask/                     # cargo xtask：ci、check-layers、gen-api、dist、bench
+├─ tests/                     # 跨 crate 集成测试、fixtures（含 mitmproxy 生成的夹具和生成脚本）
+├─ fuzz/                      # cargo-fuzz 目标
+└─ docs/
+```
+
+## 4. 分层与依赖规则
+
+```
+L6  apps/mitmora-cli   apps/mitmora-desktop
+        │                      │
+L5  mitmora-api        mitmora-mcp
+        └──────────┬───────────┘
+L4           mitmora-runtime
+     ┌──────────┬──┴───────┬────────────┬─────────────┐
+L3  mitmora-addons        │            │             │
+     │                     │            │             │
+L2  mitmora-proxy   mitmora-store  mitmora-capture  mitmora-platform
+     │
+L1  mitmora-proto  mitmora-tls  mitmora-filter  mitmora-contentview  mitmora-formats
+     └───────────────────────────┬──────────────────────────────────────┘
+L0                         mitmora-model
+```
+
+规则（`cargo xtask check-layers` 读取 `cargo metadata` 强制执行）：
+
+- 只能依赖更低层的 crate；同层之间禁止依赖（L1 之间、L2 之间互不依赖）。
+  例外需写 ADR 并加入 xtask 白名单。
+- `mitmora-platform` 不依赖任何 `mitmora-*` crate（它是纯 OS 适配层）。
+- `mitmora-capture` 只依赖 `mitmora-model` 和 mitmproxy_rs，对外暴露与 mitmproxy_rs 无关的类型。
+- `mitmora-api` 与 `mitmora-mcp` 只依赖 `mitmora-runtime` 的公共服务接口和 `mitmora-model`，
+  不直接依赖引擎内部 crate。
+- 允许的跨层“向上”通信只有两种：下层定义 trait 由上层实现；下层发事件（channel）。
+
+## 5. 各 crate 职责
+
+### L0 `mitmora-model`
+
+所有 crate 共享的数据结构，`serde` 可序列化，无 IO、无 tokio。
+
+- `Flow`（枚举：`Http(HttpFlow)`、`Tcp(TcpFlow)`、`Udp(UdpFlow)`、`Dns(DnsFlow)`）、`FlowId`（UUID）。
+- `HttpFlow { id, client_conn, server_conn, request, response: Option, websocket: Option, error, marked, comment, intercepted, is_replay, timestamps, metadata }`
+- `Request`/`Response`：`http_version`、`method`、`scheme`、`authority`、`host`、`port`、`path`、
+  `status_code`、`reason`、`headers: Headers`、`body: Body`、`trailers`、时间戳。
+- `Headers`：`Vec<(Bytes, Bytes)>`，**保留顺序与大小写**，大小写不敏感查询；不使用 `http::HeaderMap`
+  作为存储（只在与 hyper/h2 交互的边界转换）。
+- `Body`：`Empty | Bytes(Bytes) | Spilled { path, len } | Truncated { prefix, total_len }`，
+  原始（编码后）内容；解码由视图层按需进行。
+- `ClientConn`/`ServerConn`：地址、TLS 信息（SNI、ALPN、版本、套件、证书链摘要）、
+  ClientHello 摘要、时间戳、进程信息（本机模式）。
+- `WebSocketMessage`、`TcpMessage`、`UdpMessage`、`DnsMessage`。
+- 不放行为逻辑（除了纯计算的辅助方法，如 `Request::url()`、`Headers::get_all()`）。
+
+对应 mitmproxy：`flow.py`、`http.py`、`connection.py`、`tcp.py`、`udp.py`、`dns.py`、
+`websocket.py`、`coretypes/multidict.py`。
+
+### L1 `mitmora-proto`
+
+协议编解码，**sans-IO**：输入字节、输出事件/字节，不持有 socket。
+
+- `http1`：基于 `httparse` 的请求/响应头解析、包体分帧（Content-Length、chunked、读到关闭）、
+  组装（按原始头顺序输出）。状态机式 API：`feed(&[u8]) -> Vec<Http1Event>`。
+- `http2`：对 `h2` crate 的适配。`h2` 需要 `AsyncRead + AsyncWrite`，因此这里提供
+  “把 h2 连接跑在任意流上”的帮助函数和 `Headers`/伪头之间的转换，本模块是 L1 中唯一用到 tokio 的部分
+  （只用 `io` trait，不起任务）。
+- `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate（P1）。
+- `encoding`：gzip/deflate/br/zstd 解码与编码。
+- `dns`：DNS 报文解析（基于 `hickory-proto`），用于 DNS 流量展示。
+
+对应 mitmproxy：`net/http/http1/`、`proxy/layers/http/_http1.py` 的解析部分、`_http2.py` 的帧处理、
+`net/encoding.py`、`websocket` 相关、`net/dns/`。
+
+### L1 `mitmora-tls`
+
+- `CertAuthority`：生成/加载 CA（`rcgen` + `rustls-pki-types`），文件格式兼容 mitmproxy；
+  `issue(hostnames, ips, upstream_info) -> CertifiedKey`；LRU 缓存。
+- `client_hello`：从字节流中**窥视**（peek）并解析 ClientHello（SNI、ALPN、版本、套件），
+  不消费数据。
+- `config`：构造面向客户端的 `rustls::ServerConfig`（动态证书解析器）和面向上游的
+  `rustls::ClientConfig`（系统根证书 + `webpki-roots`，支持 `ssl_insecure`）。
+- 不做“是否拦截”的决策（那是引擎的策略），只提供能力。
+
+对应 mitmproxy：`certs.py`、`addons/tlsconfig.py`、`net/tls.py`、`proxy/layers/tls.py` 的解析部分。
+
+### L1 `mitmora-filter`
+
+mitmproxy 过滤表达式：`winnow` 或手写递归下降解析为 AST，`Filter::matches(&Flow) -> bool`。
+错误带位置信息。包体匹配接受一个“解码器”回调，避免依赖 `mitmora-proto`。
+对应 mitmproxy：`flowfilter.py`。
+
+### L1 `mitmora-contentview`
+
+`trait ContentView { fn name(); fn should_render(&ContentType, &[u8]) -> Priority; fn render(&[u8]) -> View }`，
+内置 JSON、XML/HTML、URL 编码表单、multipart、图片元信息、JavaScript/CSS 美化、protobuf（无 schema 解析）、
+msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，前端负责渲染。
+对应 mitmproxy：`contentviews/`、mitmproxy_rs 的 `mitmproxy-contentviews`。
+
+### L1 `mitmora-formats`
+
+- `mitm`：tnetstring 编解码 + 流量结构与 mitmproxy 字典格式互转（`FLOW_FORMAT_VERSION` 对齐 12.x）
+  + 旧版本升级链（按需移植 `io/compat.py`）。
+- `har`：HAR 1.2 导入/导出。
+- `export`：cURL、原始 HTTP、fetch、Python requests。
+对应 mitmproxy：`io/io.py`、`io/tnetstring.py`、`io/compat.py`、`io/har.py`、`addons/export.py`。
+
+### L2 `mitmora-proxy`（代理引擎）
+
+最核心的 crate，tokio 驱动。
+
+- `options`：强类型的 `Options` 结构（选项名兼容 mitmproxy），带默认值、校验、
+  `set_from_str(key, value)`；变更通过 `watch` channel 广播。
+- `mode`：`ModeSpec` 解析（与 `mode_specs.py` 一致）；`ModeServer` trait：
+  `async fn start(&self, ctx) -> Result<ListenAddrs>`、`stop()`；实现 Regular、Upstream、Reverse、
+  Socks5，以及接收外部包源（`mitmora-capture`）提供的连接的通用实现。
+- `conn`：每个客户端连接一个 tokio 任务，按“层”处理：
+  `ModeLayer`（CONNECT/SOCKS/反代目标确定）→ `TlsLayer`（窥视 ClientHello → 调用
+  `tls_clienthello` 钩子 → 根据 `ignore_hosts`/`allow_hosts` 决定解密或透传）→
+  `NextLayer`（按 ALPN/首字节判定 HTTP/1、HTTP/2、WebSocket、原始 TCP）→ 协议层 →
+  对每个请求生成 Flow 并调用钩子。
+  层之间通过统一的 `BoxStream`（`AsyncRead + AsyncWrite + Unpin + Send`）传递，测试用
+  `tokio::io::duplex`。
+- `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。
+- `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
+- `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
+  外部通过 `FlowControl` 句柄 `resume`/`kill`。
+- 引擎对外只暴露：`Proxy::new(options, addons, sinks) -> Proxy`、`start_mode`、`stop_mode`、
+  `flow_control()`、`replay(request)`；不知道存储、界面、平台的存在。
+
+对应 mitmproxy：`proxy/`（`layer.py`、`layers/*`、`server.py`、`mode_servers.py`、`mode_specs.py`、
+`context.py`、`tunnel.py`）、`addons/proxyserver.py`、`addons/next_layer.py`、`options.py`、
+`optmanager.py`。
+
+> 关于 sans-IO：mitmproxy 的层是纯 sans-IO 的命令/事件状态机。Rust 版只在 `mitmora-proto`
+> 里坚持 sans-IO（解析器可 fuzz、可快照）；连接编排使用 async/await + 可替换的流，
+> 用 duplex 流做确定性测试。这比照搬命令/事件模型更符合 Rust 生态（h2、rustls 都是流式 API），
+> 详见 ADR-0002。
+
+### L2 `mitmora-store`
+
+- 保存流量快照：`Arc<Flow>` + 二级索引（时间序、主机、状态），容量上限与淘汰（NFR-PERF-006）。
+- 包体超过阈值写入数据目录下的会话临时目录，`Body::Spilled` 引用。
+- `subscribe() -> broadcast::Receiver<StoreEvent>`（`Added/Updated/Removed/Cleared`）；
+  订阅者落后时收到 `Lagged`，自行全量重拉。
+- 查询：`list(filter, cursor, limit)`、`get(id)`、`count(filter)`。
+- 实现引擎定义的 `FlowSink` trait（由 runtime 接线），引擎每个钩子节点把快照推给 sink。
+对应 mitmproxy：`addons/view.py`。
+
+### L2 `mitmora-capture`
+
+- 唯一依赖 mitmproxy_rs 的 crate（git 依赖，固定 tag/commit）。
+- 把 mitmproxy_rs 的包源（WireGuard、Windows 本机重定向器、后续 TUN）产生的 TCP/UDP 连接
+  转成自己的 `CapturedConnection { stream, peer, original_dst, process }`（`stream` 实现 tokio 的
+  `AsyncRead + AsyncWrite`），通过 channel 交出。capture 与 proxy 同层、互不依赖：由
+  `mitmora-runtime` 把 `CapturedConnection` 转成 `mitmora-proxy` 的 `IncomingConnection`
+  交给对应模式（转换只是字段搬运）。
+- WireGuard 配置文件读写（兼容 `wireguard.conf`）、客户端配置生成（Endpoint 用绑定地址）。
+- 本机抓包：管理提权的重定向器进程（以 `Mitmora.exe redirector` 子命令或独立二进制运行），
+  与其通过命名管道 IPC 通信（沿用 mitmproxy_rs 的 `ipc` 协议）；WinDivert 驱动文件随 exe 内嵌，
+  运行时释放到数据目录。
+
+### L2 `mitmora-platform`
+
+OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 trait 暴露：
+
+- `SystemProxy`：`get() -> ProxySettings`、`set(&ProxySettings)`、`restore(&Snapshot)`；
+  注册表键可配置（测试用 `MITMORA_PROXY_REG_KEY`），设置后调用 `InternetSetOption` 通知刷新。
+- `CertTrust`：安装/卸载/检查 CA 于“当前用户 Root”存储。
+- `NetInfo`：局域网 IPv4 地址列表与默认路由标记（`GetIpForwardTable`/`GetIpAddrTable`
+  或 `GetAdaptersAddresses`）。
+- `Elevation`：判断是否管理员、以管理员身份启动子进程。
+- `SingleInstance`：命名互斥体 + 激活已有实例。
+- 恢复记录：系统代理被修改时把原值写入数据目录 `proxy-restore.json`，正常恢复后删除，
+  启动时存在即说明上次异常退出（FR-SYS-002）。
+
+### L3 `mitmora-addons`
+
+内置插件，每个插件一个模块，实现 `Addon` trait，只依赖 proxy/model/filter/formats：
+`intercept`、`map_local`、`map_remote`、`modify_headers`、`modify_body`、`block_list`、`anticache`、
+`anticomp`、`sticky_cookie`、`upstream_auth`、`client_replay`、`server_replay`（P2）、
+`console_dump`（CLI 输出）、`save`（写流量文件）、`onboarding`（证书下载页，`mitm.it` 兼容）。
+对应 mitmproxy：`addons/` 下同名模块。
+
+### L4 `mitmora-runtime`
+
+组装层与服务接口：
+
+- `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
+  proxy、capture，把 store 接到 proxy 的 sink 上。
+- 对外服务 trait（API、MCP、桌面壳都只用这些）：
+  `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
+  `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，
+  带“禁止修改”名单供 MCP 用）、`SystemService`（系统代理、证书、局域网地址）、`EventService`（事件订阅）。
+- 数据目录解析（便携版 / 安装版，见 PACKAGING.md）、配置文件加载保存（TOML）、日志初始化不在这里
+  （日志初始化属于 apps）。
+
+### L5 `mitmora-api`
+
+- axum：`/api/v1/...` REST + `/api/v1/events` WebSocket；静态资源用 `rust-embed` 内嵌 `web/dist`。
+- 鉴权中间件：令牌（启动时生成，桌面壳通过 URL 片段传入，前端存于内存/会话）、`Host`/`Origin` 校验。
+- `utoipa` 生成 OpenAPI，`cargo xtask gen-api` 导出 `web/src/api/schema.ts`。
+- 资源概览：
+  - `GET /flows?filter=&cursor=&limit=`、`GET /flows/{id}`、`PATCH /flows/{id}`、`DELETE /flows/{id}`、
+    `DELETE /flows`
+  - `GET /flows/{id}/{request|response}/content?view=auto|raw|json|...`
+  - `POST /flows/{id}/{resume|kill|replay|duplicate|revert}`、`POST /flows/resume-all`
+  - `GET/PATCH /options`、`GET /options/schema`
+  - `GET/POST/DELETE /modes`、`GET /modes/{id}/wireguard-config`
+  - `GET/PUT /system/proxy`、`GET/POST/DELETE /system/cert`、`GET /system/lan-addresses`
+  - `POST /import`、`GET /export?format=mitm|har&filter=`
+  - `GET /events`（WebSocket，消息 `{"type":"flow.added","data":{...}}` 等，可带过滤订阅）
+
+### L5 `mitmora-mcp`
+
+- 基于官方 Rust SDK `rmcp`，Streamable HTTP 传输。
+- 工具与 mitmproxy-MCP `addon.py` 对齐（REQUIREMENTS FR-MCP-002），每个工具是 `FlowService` 等服务
+  接口上的一层薄包装；只读模式只注册查询工具；`set_option` 使用 `OptionService` 的禁止名单。
+
+### L6 `apps/`
+
+- `mitmora-cli`（`mitmora.exe`）：`clap` 解析命令行，初始化 `tracing`，构建 runtime，按参数启动
+  API/MCP，前台运行直到 Ctrl+C，退出时恢复系统代理。子命令：`run`、`cert`、`selftest`、`redirector`（内部用）。
+- `mitmora-desktop`（`Mitmora.exe`）：Tauri 2 壳。启动 runtime + API（随机端口 + 令牌），窗口加载
+  `http://127.0.0.1:<port>/#token=...`；托盘、单实例、关闭到托盘、WebView2 缺失时用系统浏览器打开。
+  **不实现任何业务逻辑**。
+
+## 6. 关键数据流
+
+### 6.1 HTTPS 请求（常规代理）
+
+```
+客户端 ──CONNECT host:443──▶ ModeLayer(Regular)
+    ◀── 200 Connection Established
+客户端 ──ClientHello──▶ TlsLayer: peek → 解析 SNI/ALPN → 钩子 tls_clienthello
+    ├─ host 命中 ignore_hosts → 透传原始 TCP（记录 TcpFlow 可选）
+    └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手
+NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；Upgrade: websocket → WebSocketLayer
+Http1Layer 每个请求：
+    request_headers 钩子 → 读包体（或流式）→ request 钩子（拦截可能在此挂起）
+    → 发往上游 → response_headers 钩子 → 读包体 → response 钩子 → 回写客户端
+每个钩子节点：Flow 快照 → FlowSink(store) → StoreEvent → API WebSocket → 界面
+```
+
+### 6.2 拦截
+
+```
+intercept 插件在 request 钩子中判定匹配 → flow.intercepted = true，注册 oneshot
+→ 推送快照（界面显示“已拦截”）→ 连接任务 await
+界面 PATCH 修改 → FlowService 通过 FlowControl 修改挂起中的流量
+界面 POST resume → oneshot 发送 Resume → 连接任务继续；kill → 返回错误并断开
+```
+
+### 6.3 Addon 钩子
+
+```rust
+#[async_trait::async_trait]
+pub trait Addon: Send + Sync + 'static {
+    fn name(&self) -> &'static str;
+    async fn client_connected(&self, _c: &ClientConn) -> HookResult { Ok(()) }
+    async fn tls_clienthello(&self, _d: &mut ClientHelloData) -> HookResult { Ok(()) }
+    async fn request_headers(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn request(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn response_headers(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn response(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn error(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn websocket_message(&self, _f: &mut HttpFlow) -> HookResult { Ok(()) }
+    async fn tcp_message(&self, _f: &mut TcpFlow) -> HookResult { Ok(()) }
+    async fn configure(&self, _changed: &OptionsDelta) -> HookResult { Ok(()) }
+}
+```
+
+钩子名称与 mitmproxy 事件一一对应（`requestheaders`→`request_headers` 等），方便移植插件逻辑。
+钩子按注册顺序串行执行；某插件可以通过设置 `flow.response` 短路上游请求（Map Local、Block 的做法与
+mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码为准并回写本节。
+
+## 7. 外部依赖策略
+
+| 用途 | 选型 | 备注 |
+| --- | --- | --- |
+| 异步运行时 | tokio | 全项目统一 |
+| TLS | rustls + rcgen + webpki-roots / rustls-native-certs | 不用 OpenSSL |
+| HTTP/1 解析 | httparse | 自己实现分帧，保留原始头 |
+| HTTP/2 | h2 | 直接用 h2，不经过 hyper，避免头部被规范化 |
+| HTTP 服务（API） | axum | 只用于本地 API |
+| WebSocket（API 和测试） | tokio-tungstenite | 被代理流量的 WebSocket 帧用自己的 sans-IO 实现 |
+| DNS | hickory-resolver / hickory-proto | 与 mitmproxy_rs 一致 |
+| 包源 | mitmproxy_rs（git） | `mitmproxy = { git = "https://github.com/mitmproxy/mitmproxy_rs", rev = "<commit>" }`，`deny.toml` 只允许这一个 git 源 |
+| MCP | rmcp | 官方 Rust SDK |
+| 序列化 | serde、serde_json、toml | |
+| 错误 | thiserror（库）、anyhow（apps） | |
+| 日志 | tracing、tracing-subscriber、tracing-appender | 日志文件按天滚动存数据目录 |
+| CLI | clap（derive） | |
+| 桌面 | Tauri 2 + 官方 single-instance 插件 | 待 ADR 确认 |
+| 测试 | insta、proptest、criterion、cargo-fuzz、reqwest | |
+
+升级 mitmproxy_rs 的流程：在 `../reference/mitmproxy_rs` 看变更日志 → 改 rev → 跑
+`mitmora-capture` 测试和手动 WireGuard/本机抓包验证 → 在 PR 中记录新旧版本。
+
+## 8. 横切关注点
+
+- **配置**：`config.toml` 存数据目录；只保存与默认值不同的选项；规则（map_local 等）分文件存储。
+- **数据目录**：便携版 `<exe 目录>\mitmora-data\`，安装版 `%APPDATA%\Mitmora\`；
+  CLI 可用 `--data-dir` 覆盖。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
+  `sessions/`、`bin/`（释放的驱动）、`proxy-restore.json`。
+- **错误展示**：服务层错误带稳定的错误码（`snake_case` 字符串）和可本地化的消息参数，前端按错误码翻译。
+- **国际化**：后端不产出界面文案，只产出错误码和参数；前端负责翻译。CLI 输出用英文。
+- **可观测性**：`tracing` span 以连接 ID、流量 ID 为字段；界面“日志”面板订阅 WARN 以上事件。
+- **关闭流程**：Ctrl+C / 托盘退出 / 系统关机 → 停止接受新连接 → 恢复系统代理 → 等待在途连接（超时 3 s）→ 退出。
+
+## 9. 测试架构
+
+| 层级 | 位置 | 内容 |
+| --- | --- | --- |
+| 单元 | 各 crate `src/` 内 `#[cfg(test)]` | 纯函数、状态机、解析器 |
+| 快照 | 各 crate `tests/` + insta | 解析结果、导出格式、contentview 输出 |
+| 属性/模糊 | proptest、`fuzz/` | HTTP/1、tnetstring、过滤语法、WebSocket 帧 |
+| 引擎集成 | `crates/mitmora-proxy/tests/` | duplex 流驱动连接任务，无真实 socket |
+| 端到端 | `tests/e2e/` | 真实监听端口 + 本地上游（`tests/support` 提供测试 CA、HTTP/1/2/WS 上游服务器）+ 真实客户端 |
+| 兼容 | `tests/fixtures/mitmproxy/` | mitmproxy 生成的流量文件、CA 文件，含生成脚本与版本号 |
+| 界面 | `web/` Vitest、Playwright | Playwright 启动 `mitmora-cli --web --data-dir <临时目录>` |
+| 平台 | `mitmora-platform` `#[ignore]` 测试 | 需真实注册表/证书库/管理员，手动运行，使用测试注册表键 |
+
+## 10. 架构决策记录（ADR）
+
+存放在 `docs/adr/NNNN-标题.md`，格式：背景 / 决策 / 备选方案 / 后果。初始应补写：
+
+- ADR-0001 使用 Rust workspace 多 crate 分层，CI 强制依赖方向
+- ADR-0002 协议解析 sans-IO，连接编排 async/await（不照搬 mitmproxy 命令/事件模型）
+- ADR-0003 mitmproxy_rs 以 git 依赖固定 commit，仅 `mitmora-capture` 可依赖
+- ADR-0004 前后端只走 HTTP/WS API，桌面壳不承载业务 IPC
+- ADR-0005 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2
+- ADR-0006 流量存储：内存索引 + 大包体落盘（M1）
+- ADR-0007 桌面壳选型（M6 前）
+- ADR-0008 本机抓包重定向器的分发形式（M7 前）
