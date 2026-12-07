@@ -9,7 +9,6 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 repository = "https://github.com/lori255/mitmora"
-homepage = "https://github.com/lori255/mitmora"
 authors = ["Mitmora contributors"]
 # Nothing is published to crates.io yet; this also lets cargo-deny accept path dependencies.
 publish = false
