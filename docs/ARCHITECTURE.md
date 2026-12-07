@@ -80,7 +80,8 @@ L1  mitmora-proto  mitmora-tls  mitmora-filter  mitmora-contentview  mitmora-for
 L0                         mitmora-model
 ```
 
-规则（`cargo xtask check-layers` 读取 `cargo metadata` 强制执行）：
+规则（`cargo xtask check-layers` 读取 `cargo metadata` 强制执行，规则数据在
+`xtask/src/layers/rules.rs`，决策见 ADR-0001）：
 
 - 只能依赖更低层的 crate；同层之间禁止依赖（L1 之间、L2 之间互不依赖）。
   例外需写 ADR 并加入 xtask 白名单。
@@ -89,6 +90,12 @@ L0                         mitmora-model
 - `mitmora-api` 与 `mitmora-mcp` 只依赖 `mitmora-runtime` 的公共服务接口和 `mitmora-model`，
   不直接依赖引擎内部 crate。
 - 允许的跨层“向上”通信只有两种：下层定义 trait 由上层实现；下层发事件（channel）。
+- 外部依赖隔离：`mitmproxy`（mitmproxy_rs）只在 `mitmora-capture`，`tauri` 只在 `mitmora-desktop`，
+  `windows`/`windows-sys`/`winreg` 只在 `mitmora-platform`，`anyhow` 只在 `apps/` 和 `xtask`；
+  `mitmora-model` 不依赖 tokio。
+- 除 `mitmora-platform`、`mitmora-capture` 外，每个 crate 根文件都有 `#![forbid(unsafe_code)]`。
+- 内部依赖在第一次用到时才加入 `Cargo.toml`（新版 cargo 对未使用依赖告警），上面的分层图描述的是
+  **允许**的方向，不是必须存在的依赖。
 
 ## 5. 各 crate 职责
 
@@ -277,7 +284,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `mitmora-cli`（`mitmora.exe`）：`clap` 解析命令行，初始化 `tracing`，构建 runtime，按参数启动
   API/MCP，前台运行直到 Ctrl+C，退出时恢复系统代理。子命令：`run`、`cert`、`selftest`、`redirector`（内部用）。
-- `mitmora-desktop`（`Mitmora.exe`）：Tauri 2 壳。启动 runtime + API（随机端口 + 令牌），窗口加载
+- `mitmora-desktop`（`Mitmora.exe`；Cargo 二进制名为 `mitmora-desktop`，避免非 snake_case 的 crate 名，
+  打包时改名）：Tauri 2 壳。启动 runtime + API（随机端口 + 令牌），窗口加载
   `http://127.0.0.1:<port>/#token=...`；托盘、单实例、关闭到托盘、WebView2 缺失时用系统浏览器打开。
   **不实现任何业务逻辑**。
 

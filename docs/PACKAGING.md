@@ -60,7 +60,7 @@ permissions:
   contents: read
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: -D warnings
+  # 不设置 RUSTFLAGS：它会覆盖 .cargo/config.toml 里的静态 CRT 设置；警告由 clippy -D warnings 拦截
 
 jobs:
   rust:
@@ -71,12 +71,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@<sha>        # 所有第三方 action 固定到 commit SHA
-      - uses: dtolnay/rust-toolchain@<sha>  # 读取 rust-toolchain.toml
-        with: { components: "rustfmt, clippy" }
+      - run: rustup toolchain install       # 按 rust-toolchain.toml 安装（含 rustfmt、clippy）
       - uses: Swatinem/rust-cache@<sha>
       - run: cargo fmt --all --check
       - run: cargo xtask check-layers
-      - run: cargo clippy --workspace --all-targets --all-features --locked
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
         # Linux 上排除仅 Windows 的 crate 特性，由 xtask 处理 feature 组合
       - run: cargo test --workspace --all-features --locked
       - name: coverage (windows only)
@@ -115,6 +114,8 @@ jobs:
 ```
 
 说明：
+- M0 已落地的实际文件见 `.github/workflows/ci.yml`：rust（Windows + Linux）、deny、web 三个 job。
+  coverage 在 M1 有实际代码后加入，`gen-api --check` 与 e2e 在 M5 加入。
 - 所有 job 不修改系统代理、不装证书、不需要管理员；平台相关的 `#[ignore]` 测试不在 CI 跑。
 - 依赖 mitmproxy_rs 的 `mitmora-capture` 在 Windows 上编译测试；Linux 上编译其跨平台部分。
 - `fuzz` 另开定时工作流（每晚，每个目标跑固定时长），不阻塞 PR。

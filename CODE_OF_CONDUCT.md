@@ -1,7 +1,7 @@
 # 行为准则 / Code of Conduct
 
 本项目采用 [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)
-作为行为准则（[中文版](https://www.contributor-covenant.org/zh-cn/version/2/1/code_of_conduct/)）。
+作为行为准则。
 
 This project adopts the
 [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/)

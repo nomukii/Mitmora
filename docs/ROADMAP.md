@@ -6,19 +6,18 @@
 
 ## M0 仓库骨架
 
-- [ ] workspace 根 `Cargo.toml`：成员、`[workspace.package]`（edition 2024、license MIT、repository）、
-      `[workspace.dependencies]`、`[workspace.lints]`（`unsafe_code = "forbid"`、clippy `unwrap_used`/`expect_used`/
-      `dbg_macro`/`todo` 等）
-- [ ] `rust-toolchain.toml`（固定当时最新稳定版，≥ mitmproxy_rs 的 MSRV）、`rustfmt.toml`（`max_width = 100`）
-- [ ] 按 ARCHITECTURE.md 建空 crate（只有 `lib.rs` 和模块文档）、`apps/` 两个空二进制
-- [ ] `xtask`：`ci`、`check-layers`（读取 `cargo metadata`，按层级表校验依赖方向）
-- [ ] `deny.toml`：许可证白名单（MIT、Apache-2.0、BSD-2/3、ISC、Zlib、Unicode-3.0、MPL-2.0 视情况）、
-      禁止 OpenSSL、只允许 mitmproxy_rs 这一个 git 源
-- [ ] `web/` 初始化：pnpm、Vite、React、TypeScript strict、ESLint、Prettier、Vitest、i18n 框架
-- [ ] GitHub：`ci.yml`（见 PACKAGING.md）、Issue/PR 模板、`CODEOWNERS`、Dependabot/Renovate
-- [ ] 开源文件：`LICENSE`（MIT）、`README.md`/`README.en.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、
-      `SECURITY.md`（漏洞私下报告方式）、`THIRD_PARTY_NOTICES.md`、`CHANGELOG.md`（git-cliff 生成）
-- [ ] ADR-0001 ~ ADR-0005
+- [x] workspace 根 `Cargo.toml`：成员、`[workspace.package]`（edition 2024、license MIT、repository）、
+      `[workspace.dependencies]`、`[workspace.lints]`（`unsafe_code = "deny"` + 各 crate `#![forbid(unsafe_code)]`，
+      见 ADR-0001；clippy `unwrap_used`/`expect_used`/`panic`/`dbg_macro`/`todo`/`print_*`/`allow_attributes` 等）
+- [x] `rust-toolchain.toml`（1.100.1，≥ mitmproxy_rs 的 MSRV 1.95）、`rustfmt.toml`（`max_width = 100`）、`clippy.toml`
+- [x] 按 ARCHITECTURE.md 建空 crate（只有 `lib.rs` 和模块文档）、`apps/` 两个空二进制
+- [x] `xtask`：`ci`、`check-layers`（读取 `cargo metadata`，按层级表校验依赖方向、外部依赖隔离、`forbid(unsafe_code)`）
+- [x] `deny.toml`：许可证白名单、禁止 OpenSSL/native-tls、只允许 mitmproxy_rs 这一个 git 源
+- [x] `web/` 初始化：pnpm、Vite、React、TypeScript strict、ESLint、Prettier、Vitest、i18n（i18next，zh-CN/en）
+- [x] GitHub：`ci.yml`（rust 双平台、deny、web；coverage/e2e/gen-api 随 M1/M5 加入）、Issue/PR 模板、`CODEOWNERS`、Dependabot
+- [x] 开源文件：`LICENSE`（MIT）、`README.md`/`README.en.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、
+      `SECURITY.md`（漏洞私下报告方式）、`THIRD_PARTY_NOTICES.md`、`CHANGELOG.md`（git-cliff 配置 `cliff.toml`）
+- [x] ADR-0001 ~ ADR-0005
 
 演示：PR 上 CI 全绿；故意加一个反向依赖，`check-layers` 失败。
 
