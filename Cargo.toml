@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "xtask"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# Matches the MSRV of mitmproxy_rs (see docs/ARCHITECTURE.md §2).
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/lori255/mitmora"
+homepage = "https://github.com/lori255/mitmora"
+authors = ["Mitmora contributors"]
+# Nothing is published to crates.io yet; this also lets cargo-deny accept path dependencies.
+publish = false
+
+[workspace.dependencies]
+# Internal crates are added here (as `{ path = "crates/..." }`) when first used by another
+# crate; `cargo xtask check-layers` enforces the dependency direction.
+
+# Third-party crates.
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+# `forbid` would make it impossible for mitmora-platform / mitmora-capture to opt in locally,
+# so the workspace denies unsafe code and every other crate adds `#![forbid(unsafe_code)]`.
+# `cargo xtask check-layers` verifies that attribute is present (see ADR-0001).
+unsafe_code = "deny"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

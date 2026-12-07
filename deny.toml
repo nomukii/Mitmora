@@ -1,0 +1,45 @@
+# cargo-deny configuration. See docs/ROADMAP.md M0 and CLAUDE.md "新增第三方依赖前".
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Adding a license here needs a sentence in the PR explaining which crate needs it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+]
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal crates are path dependencies without a version; they are all `publish = false`.
+allow-wildcard-paths = true
+deny = [
+    # TLS goes through rustls only (docs/ARCHITECTURE.md §7).
+    { name = "openssl" },
+    { name = "openssl-sys" },
+    { name = "native-tls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# mitmproxy_rs is the only git dependency allowed (ADR-0003).
+allow-git = ["https://github.com/mitmproxy/mitmproxy_rs"]

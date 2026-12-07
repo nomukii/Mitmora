@@ -1,0 +1,18 @@
+[package]
+name = "mitmora-cli"
+description = "Mitmora headless command-line proxy (similar to mitmdump)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mitmora"
+path = "src/main.rs"
+
+[lints]
+workspace = true
