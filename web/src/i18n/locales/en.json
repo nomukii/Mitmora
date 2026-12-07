@@ -1,0 +1,7 @@
+{
+  "app": {
+    "name": "Mitmora",
+    "tagline": "A native Rust intercepting proxy for debugging",
+    "status": "The project is in early development; the interface will arrive in a later release."
+  }
+}
