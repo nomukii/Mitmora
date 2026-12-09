@@ -8,7 +8,7 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M1: plain HTTP proxy + command line). There is no release yet.
+> Early development (milestone M2 done: HTTP/HTTPS proxy + command line). There is no release yet.
 
 ## Planned features
 
@@ -22,17 +22,26 @@ single executable.
   their actions live
 - Portable single-file exe, NSIS/MSI installers and a command-line build
 
-## Trying it (command line, plain HTTP)
+## Trying it (command line)
 
 ```powershell
 cargo run -p mitmora-cli -- run                         # listen on 127.0.0.1:8080, print flows
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # other port, also print headers
 curl -x http://127.0.0.1:8080 http://example.com/
+curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
 
-Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--set option=value`
-(mitmproxy option names, e.g. `body_size_limit=10m`, `validate_inbound_headers=false`),
-`--flow-detail 0-3`, `-q`, `--showhost`. HTTPS (`CONNECT`) arrives in M2.
+HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
+`mitmproxy-ca-cert.pem/.cer`) in its data directory (`%APPDATA%\Mitmora` by default, or
+`--data-dir`). An existing mitmproxy CA in `~/.mitmproxy` is copied and reused (the original is left
+in place). Clients that trust `mitmproxy-ca-cert.pem` show decrypted traffic. The curl bundled with
+Windows reports `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` for CAs without revocation information; pass
+`--ssl-no-revoke`.
+
+Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data-dir`,
+`--ignore-hosts REGEX`, `--allow-hosts REGEX`, `-k/--ssl-insecure`, `--set option=value`
+(mitmproxy option names, e.g. `body_size_limit=10m`, `upstream_cert=false`, `ignore_hosts=…`),
+`--flow-detail 0-3`, `-q`, `--showhost`.
 
 ## Building from source
 

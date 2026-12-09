@@ -182,7 +182,8 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 最核心的 crate，tokio 驱动。
 
 - `options`：强类型的 `Options` 结构（选项名兼容 mitmproxy），带默认值、校验、
-  `set_from_str(key, value)`；变更通过 `watch` channel 广播。
+  `set(name, values)`（与 mitmproxy 一样，列表选项取全部值，其他选项只接受一个值）；
+  变更通过 `watch` channel 广播。
 - `mode`：`ModeSpec` 解析（与 `mode_specs.py` 一致）；`ModeServer` trait：
   `async fn start(&self, ctx) -> Result<ListenAddrs>`、`stop()`；实现 Regular、Upstream、Reverse、
   Socks5，以及接收外部包源（`mitmora-capture`）提供的连接的通用实现。
@@ -193,11 +194,14 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   对每个请求生成 Flow 并调用钩子。
   层之间通过统一的 `BoxStream`（`AsyncRead + AsyncWrite + Unpin + Send`）传递，测试用
   `tokio::io::duplex`。
-- `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。
+- `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。已有钩子：`client_connected`、
+  `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
+  `request_headers`、`request`、`response_headers`、`response`、`error`。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
-- 引擎对外只暴露：`Proxy::new(options, addons) -> Proxy`、`start_mode`、`stop_mode`、
+- 引擎对外只暴露：`Proxy::new(options, addons, tls: TlsSettings) -> Proxy`（`TlsSettings` 带
+  `CertStore` 和上游根证书，由 runtime 准备，引擎自己不读文件和系统证书库）、`start_mode`、`stop_mode`、
   `flow_control()`、`replay(request)`；不知道存储、界面、平台的存在。
 
 对应 mitmproxy：`proxy/`（`layer.py`、`layers/*`、`server.py`、`mode_servers.py`、`mode_specs.py`、

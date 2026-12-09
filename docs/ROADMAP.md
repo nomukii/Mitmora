@@ -36,13 +36,14 @@
 
 ## M2 HTTPS 拦截
 
-- [ ] `mitmora-tls`：CA 生成/加载（mitmproxy 格式）、签发与缓存、ClientHello 窥视解析 —— FR-TLS-001/003/005
-- [ ] 导入 `~/.mitmproxy` 的 CA（复制）—— FR-TLS-002
-- [ ] `CONNECT` 隧道、TlsLayer、NextLayer（HTTP/1 vs 原始 TCP）
-- [ ] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004
-- [ ] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
-- [ ] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
-- [ ] CI 覆盖率任务（`cargo llvm-cov`，从 M1 顺延）
+- [x] `mitmora-tls`：CA 生成/加载（mitmproxy 格式）、签发与缓存、ClientHello 窥视解析 —— FR-TLS-001/003/005
+      （`.p12` 文件移到 M7，与证书安装一起做）
+- [x] 导入 `~/.mitmproxy` 的 CA（复制）—— FR-TLS-002
+- [x] `CONNECT` 隧道、TlsLayer、NextLayer（HTTP/1 vs 原始 TCP；原始 TCP 先透传，流量记录在 M3）
+- [x] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004（暂只匹配地址、解析后的 IP 和 SNI，明文 Host 头随 M3）
+- [x] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
+- [x] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
+- [x] CI 覆盖率任务（`cargo llvm-cov`，从 M1 顺延）
 
 演示：信任测试 CA 的客户端经代理访问本地 HTTPS 上游，流量里能看到明文。
 
@@ -104,6 +105,7 @@
 - [ ] 自动链式上游（检测已有系统代理）—— FR-MODE-004
 - [ ] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
 - [ ] 便携/安装两种数据目录 —— FR-SYS-008
+- [ ] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
 - [ ] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
 - [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包
 
