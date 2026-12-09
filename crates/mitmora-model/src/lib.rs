@@ -19,7 +19,7 @@ mod message;
 pub mod status;
 
 pub use body::Body;
-pub use connection::{ClientConn, ConnectionId, ServerConn, format_address};
+pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
 pub use flow::{Flow, FlowError, FlowId, HttpFlow};
 pub use headers::Headers;
 pub use message::{Request, Response};

@@ -1,11 +1,12 @@
 //! Client and server connection metadata.
 //!
-//! Behaviour ported from mitmproxy `connection.py` (v12.2.3, MIT). TLS details and process
-//! information are added with HTTPS interception (M2) and local capture (M8).
+//! Behaviour ported from mitmproxy `connection.py` (v12.2.3, MIT). Process information is
+//! added with local capture (M8).
 
 use std::fmt;
 use std::net::SocketAddr;
 
+use bytes::Bytes;
 use uuid::Uuid;
 
 /// Unique identifier of a client or server connection.
@@ -44,6 +45,8 @@ pub struct ClientConn {
     pub timestamp_start: f64,
     /// When the connection was closed.
     pub timestamp_end: Option<f64>,
+    /// TLS details once the client started a TLS handshake.
+    pub tls: Option<TlsInfo>,
 }
 
 impl ClientConn {
@@ -55,6 +58,7 @@ impl ClientConn {
             sockname,
             timestamp_start,
             timestamp_end: None,
+            tls: None,
         }
     }
 }
@@ -76,6 +80,8 @@ pub struct ServerConn {
     pub timestamp_tcp_setup: Option<f64>,
     /// When the connection was closed.
     pub timestamp_end: Option<f64>,
+    /// TLS details once the proxy started a TLS handshake with the server.
+    pub tls: Option<TlsInfo>,
 }
 
 impl ServerConn {
@@ -89,7 +95,39 @@ impl ServerConn {
             timestamp_start: None,
             timestamp_tcp_setup: None,
             timestamp_end: None,
+            tls: None,
         }
+    }
+}
+
+/// TLS details of a connection (mitmproxy `Connection.sni`, `alpn`, `tls_version`, ...).
+///
+/// Offers (`alpn_offers`, `cipher_list`) are what the client sent in its ClientHello; on a
+/// server connection they are what the proxy offered.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TlsInfo {
+    /// The server name indication.
+    pub sni: Option<String>,
+    /// Application protocols offered via ALPN.
+    pub alpn_offers: Vec<Bytes>,
+    /// Cipher suites offered, e.g. `TLS13_AES_128_GCM_SHA256`; unknown ones as `0x1a1a`.
+    pub cipher_list: Vec<String>,
+    /// The negotiated application protocol.
+    pub alpn: Option<Bytes>,
+    /// The negotiated protocol version, e.g. `TLSv1.3`.
+    pub tls_version: Option<String>,
+    /// The negotiated cipher suite.
+    pub cipher: Option<String>,
+    /// The peer's certificate chain in DER, leaf first.
+    pub certificate_list: Vec<Bytes>,
+    /// When the handshake completed; `None` while it runs or after it failed.
+    pub timestamp_tls_setup: Option<f64>,
+}
+
+impl TlsInfo {
+    /// Whether the handshake completed.
+    pub fn established(&self) -> bool {
+        self.timestamp_tls_setup.is_some()
     }
 }
 
