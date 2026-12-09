@@ -13,11 +13,13 @@ const LAYERS: &[(&str, u8)] = &[
     ("mitmora-filter", 1),
     ("mitmora-contentview", 1),
     ("mitmora-formats", 1),
+    ("mitmora-plugin-api", 1),
     ("mitmora-proxy", 2),
     ("mitmora-store", 2),
     ("mitmora-capture", 2),
     ("mitmora-platform", 2),
     ("mitmora-addons", 3),
+    ("mitmora-plugins", 3),
     ("mitmora-runtime", 4),
     ("mitmora-ui", 5),
     ("mitmora-mcp", 5),
@@ -26,7 +28,7 @@ const LAYERS: &[(&str, u8)] = &[
 ];
 
 /// Packages outside the layer stack: they may depend on anything but nothing may depend on them.
-const TOOLING: &[&str] = &["xtask"];
+const TOOLING: &[&str] = &["xtask", "mitmora-tests"];
 
 /// Packages whose internal dependencies are restricted to an explicit list.
 const ONLY_DEPENDS_ON: &[(&str, &[&str])] = &[
@@ -43,6 +45,7 @@ const CONFINED_EXTERNAL: &[(&str, &[&str])] = &[
     ("egui", &["mitmora-ui"]),
     ("egui_extras", &["mitmora-ui"]),
     ("rmcp", &["mitmora-mcp"]),
+    ("rquickjs", &["mitmora-plugins"]),
     ("windows", &["mitmora-platform"]),
     ("windows-sys", &["mitmora-platform"]),
     ("winreg", &["mitmora-platform"]),

@@ -1,9 +1,30 @@
 //! The Mitmora proxy engine (layer L2).
 //!
 //! Proxy modes, per-connection layers (mode, TLS, next-layer, HTTP/1, HTTP/2, WebSocket, TCP),
-//! the `Addon` hook trait, options and interception control. Knows nothing about storage,
+//! the [`Addon`] hook trait, options and interception control. Knows nothing about storage,
 //! user interfaces or the operating system.
+//!
+//! Current scope: regular-mode HTTP/1 proxying with keep-alive and upstream connection reuse,
+//! `CONNECT` tunnels with TLS interception, and `ignore_hosts`/`allow_hosts` passthrough.
+//! Each client connection runs in its own tokio task; protocol parsing is delegated to the
+//! sans-IO codecs in `mitmora-proto`, certificates and TLS settings to `mitmora-tls`.
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod clock;
+mod error;
+mod hooks;
+mod http1;
+mod ignore;
+mod options;
+mod server;
+mod stream;
+mod tls;
+
+pub use error::Error;
+pub use hooks::{Addon, AddonChain, ClientHelloData};
+pub use options::{Options, parse_size};
+pub use server::{Proxy, RunningProxy};
+pub use tls::TlsSettings;

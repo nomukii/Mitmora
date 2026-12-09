@@ -1,10 +1,25 @@
 //! Shared data model for Mitmora (layer L0).
 //!
 //! Flows, requests, responses, order- and case-preserving headers, bodies and connection
-//! metadata. This crate performs no IO and does not depend on tokio.
+//! metadata. This crate performs no IO and does not depend on tokio; timestamps are supplied by
+//! the caller.
 //!
-//! Behaviour ported from mitmproxy `flow.py`, `http.py`, `connection.py` (v12.2.x, MIT).
+//! Behaviour ported from mitmproxy `flow.py`, `http.py`, `connection.py` (v12.2.3, MIT).
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod authority;
+mod body;
+mod connection;
+mod flow;
+mod headers;
+mod message;
+pub mod status;
+
+pub use body::Body;
+pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
+pub use flow::{Flow, FlowError, FlowId, HttpFlow};
+pub use headers::Headers;
+pub use message::{Request, Response};

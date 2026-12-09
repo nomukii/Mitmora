@@ -6,3 +6,8 @@
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod error;
+pub mod http1;
+
+pub use error::Error;

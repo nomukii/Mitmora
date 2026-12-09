@@ -1,0 +1,46 @@
+//! Errors of the protocol codecs.
+
+use thiserror::Error;
+
+/// A protocol violation or a limit exceeded while decoding.
+///
+/// Every variant is a property of untrusted input; none of them indicates a bug.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The request or response head exceeds the configured size limit.
+    #[error("message head exceeds {limit} bytes")]
+    HeadTooLarge {
+        /// The limit that was exceeded.
+        limit: usize,
+    },
+    /// The request line is malformed.
+    #[error("bad HTTP request line: {0:?}")]
+    BadRequestLine(String),
+    /// The status line is malformed.
+    #[error("bad HTTP response line: {0:?}")]
+    BadResponseLine(String),
+    /// A header line is malformed.
+    #[error("invalid header line: {0:?}")]
+    BadHeaderLine(String),
+    /// Header fields are syntactically valid but unsafe or contradictory (request smuggling).
+    #[error("{0}")]
+    InvalidHeaders(String),
+    /// Chunked transfer coding is malformed.
+    #[error("invalid chunked encoding: {0}")]
+    BadChunk(String),
+    /// The peer closed the connection before the body was complete.
+    #[error("connection closed before the message body was complete")]
+    IncompleteBody,
+}
+
+/// Lossy, length-capped rendering of untrusted bytes for error messages.
+pub(crate) fn excerpt(bytes: &[u8]) -> String {
+    const MAX: usize = 100;
+    let shown = &bytes[..bytes.len().min(MAX)];
+    let mut text = String::from_utf8_lossy(shown).into_owned();
+    if bytes.len() > MAX {
+        text.push('…');
+    }
+    text
+}

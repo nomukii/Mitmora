@@ -1,0 +1,361 @@
+//! Prints a summary of every finished flow, like mitmdump.
+//!
+//! Behaviour ported from mitmproxy `addons/dumper.py` and `utils/human.py` `pretty_size`
+//! (v12.2.3, MIT). Output goes to a writer supplied by the application (stdout for the CLI);
+//! the addon never opens the terminal itself. Filter expressions arrive with M4.
+
+use std::io::Write;
+use std::sync::{Mutex, PoisonError};
+
+use async_trait::async_trait;
+use mitmora_model::{Headers, HttpFlow, format_address};
+use mitmora_proxy::Addon;
+
+/// Settings for [`ConsoleDump`], named after the mitmproxy options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DumpOptions {
+    /// 0: nothing; 1: one line per request and response; 2: plus headers; 3: plus bodies
+    /// (truncated).
+    pub flow_detail: u8,
+    /// Use the `Host` header instead of the connection address in URLs.
+    pub showhost: bool,
+    /// Emit ANSI colours.
+    pub color: bool,
+}
+
+impl Default for DumpOptions {
+    fn default() -> Self {
+        Self {
+            flow_detail: 1,
+            showhost: false,
+            color: false,
+        }
+    }
+}
+
+/// Longest body excerpt printed at `flow_detail` 3.
+const BODY_EXCERPT: usize = 2048;
+
+/// The console dump addon.
+pub struct ConsoleDump {
+    options: DumpOptions,
+    out: Mutex<Box<dyn Write + Send>>,
+}
+
+impl std::fmt::Debug for ConsoleDump {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConsoleDump")
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl Addon for ConsoleDump {
+    fn name(&self) -> &str {
+        "console_dump"
+    }
+
+    async fn response(&self, flow: &mut HttpFlow) {
+        self.echo_flow(flow);
+    }
+
+    async fn error(&self, flow: &mut HttpFlow) {
+        self.echo_flow(flow);
+    }
+}
+
+impl ConsoleDump {
+    /// Creates the addon writing to `out`.
+    pub fn new(options: DumpOptions, out: Box<dyn Write + Send>) -> Self {
+        Self {
+            options,
+            out: Mutex::new(out),
+        }
+    }
+
+    /// Writes the lines describing `flow`.
+    pub fn echo_flow(&self, flow: &HttpFlow) {
+        if self.options.flow_detail == 0 {
+            return;
+        }
+        let lines = self.format_flow(flow);
+        let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
+        let written = lines.iter().try_for_each(|line| writeln!(out, "{line}"));
+        if let Err(error) = written.and_then(|()| out.flush()) {
+            tracing::debug!(%error, "console output failed");
+        }
+    }
+
+    /// Formats `flow` into output lines (without trailing newlines).
+    pub fn format_flow(&self, flow: &HttpFlow) -> Vec<String> {
+        let detail = self.options.flow_detail;
+        let mut lines = vec![self.request_line(flow)];
+        if detail >= 2 {
+            self.push_headers(&mut lines, &flow.request.headers);
+        }
+        if detail >= 3 {
+            push_body(&mut lines, flow.request.body.as_bytes());
+        }
+        if let Some(response) = &flow.response {
+            lines.push(self.response_line(flow, response));
+            if detail >= 2 {
+                self.push_headers(&mut lines, &response.headers);
+            }
+            if detail >= 3 {
+                push_body(&mut lines, response.body.as_bytes());
+            }
+        }
+        if let Some(error) = &flow.error {
+            lines.push(self.style(&format!(" << {}", escape(&error.msg)), Some(RED), true));
+        }
+        lines
+    }
+
+    fn request_line(&self, flow: &HttpFlow) -> String {
+        let request = &flow.request;
+        let client = format_address(&flow.client_conn.peername);
+        let method = request.method_str();
+        let color = match method.to_ascii_uppercase().as_str() {
+            "GET" => GREEN,
+            "DELETE" => RED,
+            _ => MAGENTA,
+        };
+        let url = if self.options.showhost {
+            request.pretty_url()
+        } else {
+            request.url()
+        };
+        let response_version = flow.response.as_ref().map(|r| &r.http_version[..]);
+        let version = if !(request.is_http10() || request.is_http11())
+            || response_version.is_some_and(|v| v != &request.http_version[..])
+        {
+            format!(" {}", String::from_utf8_lossy(&request.http_version))
+        } else {
+            String::new()
+        };
+        format!(
+            "{client}: {} {}{version}",
+            self.style(&escape(&method), Some(color), true),
+            self.style(&escape(&url), None, true)
+        )
+    }
+
+    fn response_line(&self, flow: &HttpFlow, response: &mitmora_model::Response) -> String {
+        let code = response.status_code;
+        let color = match code {
+            200..=299 => Some(GREEN),
+            300..=399 => Some(MAGENTA),
+            400..=599 => Some(RED),
+            _ => None,
+        };
+        let version = if !(response.is_http10() || response.is_http11())
+            || flow.request.http_version != response.http_version
+        {
+            format!("{} ", String::from_utf8_lossy(&response.http_version))
+        } else {
+            String::new()
+        };
+        let mut arrows = self.style(" <<", None, true);
+        if self.options.flow_detail == 1 {
+            // Align the status code with the request method.
+            let client = format_address(&flow.client_conn.peername);
+            let pad = client.len().saturating_sub(2 + version.len());
+            arrows = format!("{}{arrows}", " ".repeat(pad));
+        }
+        format!(
+            "{arrows} {version}{} {} {}",
+            self.style(&code.to_string(), color, true),
+            self.style(&escape(&response.reason_str()), color, true),
+            self.style(&pretty_size(response.body.len() as u64), None, true)
+        )
+    }
+
+    fn push_headers(&self, lines: &mut Vec<String>, headers: &Headers) {
+        for (name, value) in headers.iter() {
+            let name = self.style(&escape(&String::from_utf8_lossy(name)), Some(BLUE), false);
+            lines.push(format!(
+                "    {name}: {}",
+                escape(&String::from_utf8_lossy(value))
+            ));
+        }
+    }
+
+    fn style(&self, text: &str, color: Option<&str>, bold: bool) -> String {
+        if !self.options.color || (color.is_none() && !bold) {
+            return text.to_owned();
+        }
+        let color = color.unwrap_or_default();
+        let bold = if bold { "\x1b[1m" } else { "" };
+        format!("{color}{bold}{text}\x1b[0m")
+    }
+}
+
+const RED: &str = "\x1b[31m";
+const GREEN: &str = "\x1b[32m";
+const MAGENTA: &str = "\x1b[35m";
+const BLUE: &str = "\x1b[34m";
+
+fn push_body(lines: &mut Vec<String>, body: &[u8]) {
+    if body.is_empty() {
+        return;
+    }
+    let shown = &body[..body.len().min(BODY_EXCERPT)];
+    match std::str::from_utf8(shown) {
+        Ok(text) => lines.extend(text.lines().map(|line| format!("    {}", escape(line)))),
+        Err(_) => lines.push(format!(
+            "    (binary data, {})",
+            pretty_size(body.len() as u64)
+        )),
+    }
+    if body.len() > BODY_EXCERPT {
+        lines.push(format!(
+            "    (truncated, {} total)",
+            pretty_size(body.len() as u64)
+        ));
+    }
+}
+
+/// Replaces control characters (other than tab) so untrusted data cannot drive the terminal.
+fn escape(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\t' {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Human-readable size of at most five characters, like mitmproxy `pretty_size`.
+pub fn pretty_size(size: u64) -> String {
+    if size < 1024 {
+        return format!("{size}b");
+    }
+    // Precision loss above 2^53 bytes is irrelevant for display.
+    #[expect(clippy::cast_precision_loss, reason = "display only")]
+    let mut value = size as f64;
+    for suffix in ["k", "m", "g", "t"] {
+        value /= 1024.0;
+        if value < 99.95 {
+            return format!("{value:.1}{suffix}");
+        }
+        if value < 1024.0 || suffix == "t" {
+            return format!("{value:.0}{suffix}");
+        }
+    }
+    format!("{value:.0}t")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use mitmora_model::{ClientConn, FlowError, Response, ServerConn};
+
+    use super::*;
+
+    fn flow(response: Option<Response>) -> HttpFlow {
+        let peer: SocketAddr = "127.0.0.1:59519".parse().unwrap();
+        let request = mitmora_model::Request {
+            host: "example.com".into(),
+            port: 80,
+            method: "GET".into(),
+            scheme: "http".into(),
+            authority: "".into(),
+            path: "/".into(),
+            http_version: "HTTP/1.1".into(),
+            headers: [("Host", "example.com")].into_iter().collect(),
+            body: Default::default(),
+            trailers: None,
+            timestamp_start: None,
+            timestamp_end: None,
+        };
+        let mut flow = HttpFlow::new(
+            ClientConn::new(peer, peer, 0.0),
+            ServerConn::new(None),
+            request,
+            0.0,
+        );
+        flow.response = response;
+        flow
+    }
+
+    fn dump(flow_detail: u8) -> ConsoleDump {
+        let options = DumpOptions {
+            flow_detail,
+            ..DumpOptions::default()
+        };
+        ConsoleDump::new(options, Box::new(std::io::sink()))
+    }
+
+    #[test]
+    fn summary_aligns_status_code_with_method_like_mitmdump() {
+        let response = Response::new(304, Headers::new(), "");
+        let lines = dump(1).format_flow(&flow(Some(response)));
+        assert_eq!(
+            lines,
+            [
+                "127.0.0.1:59519: GET http://example.com/",
+                "              << 304 Not Modified 0b"
+            ]
+        );
+    }
+
+    #[test]
+    fn errors_and_headers_are_printed() {
+        let mut failed = flow(None);
+        failed.error = Some(FlowError {
+            msg: "boom\x1b[2J".into(),
+            timestamp: 0.0,
+        });
+        let lines = dump(2).format_flow(&failed);
+        assert_eq!(
+            lines,
+            [
+                "127.0.0.1:59519: GET http://example.com/",
+                "    Host: example.com",
+                " << boom\u{fffd}[2J"
+            ]
+        );
+    }
+
+    #[test]
+    fn bodies_are_truncated_at_detail_three() {
+        let mut response = Response::new(200, Headers::new(), "");
+        response.set_body(vec![b'a'; 3000]);
+        let lines = dump(3).format_flow(&flow(Some(response)));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line == "    (truncated, 2.9k total)")
+        );
+    }
+
+    #[test]
+    fn colors_wrap_styled_parts() {
+        let options = DumpOptions {
+            color: true,
+            ..DumpOptions::default()
+        };
+        let line = ConsoleDump::new(options, Box::new(std::io::sink())).format_flow(&flow(None))[0]
+            .clone();
+        assert!(line.contains("\x1b[32m\x1b[1mGET\x1b[0m"));
+    }
+
+    #[test]
+    fn pretty_size_matches_mitmproxy() {
+        let cases = [
+            (0, "0b"),
+            (1023, "1023b"),
+            (1024, "1.0k"),
+            (102_400, "100k"),
+            (1_048_576, "1.0m"),
+        ];
+        for (size, expected) in cases {
+            assert_eq!(pretty_size(size), expected);
+        }
+    }
+}

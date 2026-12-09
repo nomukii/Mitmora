@@ -1,0 +1,233 @@
+//! Command-line arguments. Flag names follow mitmdump where one exists.
+
+use std::path::PathBuf;
+
+use anyhow::{Context as _, bail};
+use clap::{Args, Parser, Subcommand};
+use mitmora_runtime::{DumpOptions, Options};
+
+/// Mitmora: an intercepting HTTP(S) proxy.
+#[derive(Debug, Parser)]
+#[command(name = "mitmora", version, about)]
+pub(crate) struct Cli {
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum Command {
+    /// Run the proxy without a user interface and print flows (like mitmdump).
+    Run(RunArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct RunArgs {
+    /// Proxy mode; only `regular` is available in this version.
+    #[arg(short = 'm', long = "mode", value_name = "MODE")]
+    mode: Vec<String>,
+    /// Address to listen on, as HOST:PORT (default 127.0.0.1:8080).
+    #[arg(long, value_name = "HOST:PORT")]
+    listen: Option<String>,
+    /// Address to bind to.
+    #[arg(long, value_name = "HOST")]
+    listen_host: Option<String>,
+    /// Port to listen on.
+    #[arg(short = 'p', long, value_name = "PORT")]
+    listen_port: Option<u16>,
+    /// Do not intercept connections to matching `host:port` (regular expression). May be
+    /// repeated.
+    #[arg(long = "ignore-hosts", value_name = "HOST")]
+    ignore_hosts: Vec<String>,
+    /// Intercept only connections to matching `host:port` (regular expression). May be
+    /// repeated.
+    #[arg(long = "allow-hosts", value_name = "HOST")]
+    allow_hosts: Vec<String>,
+    /// Do not verify upstream server certificates.
+    #[arg(short = 'k', long)]
+    ssl_insecure: bool,
+    /// Directory for the CA and other data (default: %APPDATA%\Mitmora on Windows,
+    /// ~/.mitmora elsewhere).
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Set an option, e.g. `--set body_size_limit=10m`. May be repeated; list options such as
+    /// `ignore_hosts` collect every value.
+    #[arg(short = 's', long = "set", value_name = "OPTION=VALUE")]
+    set: Vec<String>,
+    /// Output detail: 0 silent, 1 summary, 2 with headers, 3 with bodies.
+    #[arg(long, value_name = "LEVEL", value_parser = clap::value_parser!(u8).range(0..=4))]
+    flow_detail: Option<u8>,
+    /// Do not print flows (same as `--flow-detail 0`).
+    #[arg(short = 'q', long)]
+    quiet: bool,
+    /// Use the Host header for URLs in the output.
+    #[arg(long)]
+    showhost: bool,
+}
+
+/// Everything `run` needs, resolved from the arguments.
+#[derive(Debug)]
+pub(crate) struct Settings {
+    pub(crate) options: Options,
+    pub(crate) dump: DumpOptions,
+    /// The `--data-dir` override.
+    pub(crate) data_dir: Option<PathBuf>,
+}
+
+impl RunArgs {
+    /// Applies `--set` first, then the dedicated flags, which win.
+    pub(crate) fn into_settings(self) -> anyhow::Result<Settings> {
+        let mut options = Options::default();
+        let mut dump = DumpOptions {
+            color: crate::output::use_color_stdout(),
+            ..DumpOptions::default()
+        };
+        for (name, values) in group_assignments(&self.set)? {
+            match (name, &values[..]) {
+                ("flow_detail", [value]) => {
+                    dump.flow_detail = value.parse().context("invalid flow_detail")?;
+                }
+                ("showhost", [value]) => {
+                    dump.showhost = value.parse().context("invalid showhost")?;
+                }
+                _ => options.set(name, &values)?,
+            }
+        }
+        if !self.mode.is_empty() {
+            options.mode = self.mode;
+        }
+        if let Some(listen) = &self.listen {
+            (options.listen_host, options.listen_port) = parse_listen(listen)?;
+        }
+        if let Some(host) = self.listen_host {
+            options.listen_host = host;
+        }
+        if let Some(port) = self.listen_port {
+            options.listen_port = port;
+        }
+        if let Some(level) = self.flow_detail {
+            dump.flow_detail = level;
+        }
+        if self.quiet {
+            dump.flow_detail = 0;
+        }
+        dump.showhost |= self.showhost;
+        options.ignore_hosts.extend(self.ignore_hosts);
+        options.allow_hosts.extend(self.allow_hosts);
+        options.ssl_insecure |= self.ssl_insecure;
+        Ok(Settings {
+            options,
+            dump,
+            data_dir: self.data_dir,
+        })
+    }
+}
+
+/// Groups `--set name=value` by name, in order of first appearance, like mitmproxy's
+/// `OptManager.set`.
+fn group_assignments(assignments: &[String]) -> anyhow::Result<Vec<(&str, Vec<&str>)>> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for assignment in assignments {
+        let (name, value) = assignment
+            .split_once('=')
+            .with_context(|| format!("--set expects OPTION=VALUE, got {assignment:?}"))?;
+        match groups.iter_mut().find(|(group, _)| *group == name) {
+            Some((_, values)) => values.push(value),
+            None => groups.push((name, vec![value])),
+        }
+    }
+    Ok(groups)
+}
+
+/// Parses `HOST:PORT`, `[IPV6]:PORT` or `:PORT` (all interfaces).
+fn parse_listen(listen: &str) -> anyhow::Result<(String, u16)> {
+    let Some((host, port)) = listen.rsplit_once(':') else {
+        bail!("--listen expects HOST:PORT, got {listen:?}");
+    };
+    let port = port
+        .parse()
+        .with_context(|| format!("invalid port in --listen {listen:?}"))?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let host = if host.is_empty() { "0.0.0.0" } else { host };
+    Ok((host.to_owned(), port))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(args: &[&str]) -> anyhow::Result<Settings> {
+        let mut argv = vec!["mitmora", "run"];
+        argv.extend_from_slice(args);
+        let Command::Run(run) = Cli::try_parse_from(argv)?.command;
+        run.into_settings()
+    }
+
+    #[test]
+    fn defaults_listen_on_loopback_8080() {
+        let settings = settings(&[]).unwrap();
+        assert_eq!(
+            (
+                settings.options.listen_host.as_str(),
+                settings.options.listen_port
+            ),
+            ("127.0.0.1", 8080)
+        );
+        assert_eq!(settings.dump.flow_detail, 1);
+    }
+
+    #[test]
+    fn flags_override_set_options() {
+        let settings = settings(&[
+            "--set",
+            "listen_port=1",
+            "-p",
+            "2",
+            "--set",
+            "flow_detail=3",
+            "-q",
+        ])
+        .unwrap();
+        assert_eq!(settings.options.listen_port, 2);
+        assert_eq!(settings.dump.flow_detail, 0);
+    }
+
+    #[test]
+    fn listen_accepts_ipv6_and_empty_host() {
+        assert_eq!(
+            parse_listen("[::1]:9000").unwrap(),
+            ("::1".to_owned(), 9000)
+        );
+        assert_eq!(parse_listen(":9000").unwrap(), ("0.0.0.0".to_owned(), 9000));
+        assert!(parse_listen("9000").is_err());
+    }
+
+    #[test]
+    fn repeated_list_options_collect_values() {
+        let settings = settings(&[
+            "--set",
+            "ignore_hosts=a",
+            "--set",
+            "ignore_hosts=b",
+            "--ignore-hosts",
+            "c",
+            "-k",
+        ])
+        .unwrap();
+        assert_eq!(settings.options.ignore_hosts, ["a", "b", "c"]);
+        assert!(settings.options.ssl_insecure);
+    }
+
+    #[test]
+    fn repeated_scalar_options_are_an_error() {
+        assert!(settings(&["--set", "listen_port=1", "--set", "listen_port=2"]).is_err());
+    }
+
+    #[test]
+    fn unknown_set_option_is_an_error() {
+        assert!(settings(&["--set", "nope=1"]).is_err());
+        assert!(settings(&["--set", "novalue"]).is_err());
+    }
+}

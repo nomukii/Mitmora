@@ -11,3 +11,16 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+mitmora-addons.workspace = true
+mitmora-model.workspace = true
+mitmora-proxy.workspace = true
+mitmora-store.workspace = true
+mitmora-tls.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }

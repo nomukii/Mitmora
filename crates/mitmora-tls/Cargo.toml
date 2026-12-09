@@ -11,3 +11,15 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+pem.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+x509-parser.workspace = true

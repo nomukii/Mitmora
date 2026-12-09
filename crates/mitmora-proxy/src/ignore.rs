@@ -1,0 +1,93 @@
+//! Which connections pass through without interception (`ignore_hosts` / `allow_hosts`).
+//!
+//! Behaviour ported from mitmproxy `addons/next_layer.py` (`_ignore_connection`, v12.2.3, MIT):
+//! every pattern is searched case-insensitively in `host:port` strings built from the server
+//! address, its resolved IP and the TLS SNI.
+
+use regex::{RegexSet, RegexSetBuilder};
+
+use crate::error::Error;
+use crate::options::Options;
+
+/// Compiled `ignore_hosts` and `allow_hosts` patterns.
+#[derive(Debug, Clone)]
+pub(crate) struct HostFilter {
+    ignore: RegexSet,
+    allow: RegexSet,
+}
+
+impl HostFilter {
+    pub(crate) fn new(options: &Options) -> Result<Self, Error> {
+        Ok(Self {
+            ignore: compile("ignore_hosts", &options.ignore_hosts)?,
+            allow: compile("allow_hosts", &options.allow_hosts)?,
+        })
+    }
+
+    /// Whether a connection known by `destinations` (each `host:port`) must not be
+    /// intercepted.
+    pub(crate) fn ignores<'a>(&self, destinations: impl IntoIterator<Item = &'a str>) -> bool {
+        if self.ignore.is_empty() && self.allow.is_empty() {
+            return false;
+        }
+        let destinations: Vec<&str> = destinations.into_iter().collect();
+        let not_allowed =
+            !self.allow.is_empty() && !destinations.iter().any(|host| self.allow.is_match(host));
+        not_allowed || destinations.iter().any(|host| self.ignore.is_match(host))
+    }
+}
+
+fn compile(option: &str, patterns: &[String]) -> Result<RegexSet, Error> {
+    RegexSetBuilder::new(patterns)
+        .case_insensitive(true)
+        .build()
+        .map_err(|error| Error::InvalidOption {
+            name: option.to_owned(),
+            reason: error.to_string(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(ignore: &[&str], allow: &[&str]) -> HostFilter {
+        let options = Options {
+            ignore_hosts: ignore.iter().map(|&p| p.to_owned()).collect(),
+            allow_hosts: allow.iter().map(|&p| p.to_owned()).collect(),
+            ..Options::default()
+        };
+        HostFilter::new(&options).unwrap()
+    }
+
+    #[test]
+    fn without_patterns_everything_is_intercepted() {
+        assert!(!filter(&[], &[]).ignores(["example.com:443"]));
+    }
+
+    #[test]
+    fn ignore_hosts_search_any_destination_case_insensitively() {
+        let filter = filter(&[r"^example\.com:443$"], &[]);
+        assert!(filter.ignores(["10.0.0.1:443", "EXAMPLE.com:443"]));
+        assert!(!filter.ignores(["example.com:8443"]));
+    }
+
+    #[test]
+    fn allow_hosts_ignore_everything_else() {
+        let filter = filter(&[], &["example"]);
+        assert!(!filter.ignores(["api.example.com:443"]));
+        assert!(filter.ignores(["other.org:443"]));
+    }
+
+    #[test]
+    fn invalid_patterns_are_rejected() {
+        let options = Options {
+            ignore_hosts: vec!["(".to_owned()],
+            ..Options::default()
+        };
+        assert!(matches!(
+            HostFilter::new(&options),
+            Err(Error::InvalidOption { .. })
+        ));
+    }
+}

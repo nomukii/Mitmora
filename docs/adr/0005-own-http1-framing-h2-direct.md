@@ -1,6 +1,6 @@
 # ADR-0005 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2
 
-- 状态：已接受
+- 状态：已接受（决策第 1 条中“用 httparse 解析”被 ADR-0011 修订）
 - 日期：2026-12-07
 - 相关：FR-PROTO-001/002/003、NFR-SEC-003、ARCHITECTURE.md §5（mitmora-model、mitmora-proto）
 

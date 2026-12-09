@@ -9,7 +9,7 @@
 - [x] workspace 根 `Cargo.toml`：成员、`[workspace.package]`（edition 2024、license MIT、repository）、
       `[workspace.dependencies]`、`[workspace.lints]`（`unsafe_code = "deny"` + 各 crate `#![forbid(unsafe_code)]`，
       见 ADR-0001；clippy `unwrap_used`/`expect_used`/`panic`/`dbg_macro`/`todo`/`print_*`/`allow_attributes` 等）
-- [x] `rust-toolchain.toml`（1.100.1，≥ mitmproxy_rs 的 MSRV 1.95）、`rustfmt.toml`（`max_width = 100`）、`clippy.toml`
+- [x] `rust-toolchain.toml`（1.100.1，≥ mitmproxy_rs 的 MSRV 1.88）、`rustfmt.toml`（`max_width = 100`）、`clippy.toml`
 - [x] 按 ARCHITECTURE.md 建空 crate（只有 `lib.rs` 和模块文档）、`apps/` 两个空二进制
 - [x] `xtask`：`ci`、`check-layers`（读取 `cargo metadata`，按层级表校验依赖方向、外部依赖隔离、`forbid(unsafe_code)`）
 - [x] `deny.toml`：许可证白名单、禁止 OpenSSL/native-tls、只允许 mitmproxy_rs 这一个 git 源
@@ -23,25 +23,27 @@
 
 ## M1 明文 HTTP 代理 + CLI（最短路径）
 
-- [ ] `mitmora-model`：Flow、Request/Response、Headers（保序保大小写）、Body、连接信息
-- [ ] `mitmora-proto::http1`：sans-IO 解析/组装，Content-Length、chunked、读到关闭；快照测试 + fuzz 目标 —— FR-PROTO-001/002
-- [ ] `mitmora-proxy`：Options（先实现 `listen_host`/`listen_port`/`mode` 等最小集）、Regular 模式的明文 HTTP
+- [x] `mitmora-model`：Flow、Request/Response、Headers（保序保大小写）、Body、连接信息
+- [x] `mitmora-proto::http1`：sans-IO 解析/组装，Content-Length、chunked、读到关闭；快照测试 + fuzz 目标 —— FR-PROTO-001/002
+- [x] `mitmora-proxy`：Options（先实现 `listen_host`/`listen_port`/`mode` 等最小集）、Regular 模式的明文 HTTP
       （绝对 URI 请求）、上游直连、keep-alive、Addon trait 和 AddonChain
-- [ ] `mitmora-store`：内存存储、事件广播、容量淘汰；ADR-0006
-- [ ] `mitmora-addons::console_dump` —— FR-CLI-002
-- [ ] `mitmora-runtime` 最小组装；`mitmora-cli run` —— FR-CLI-001
-- [ ] e2e 测试基础设施：`tests/support` 的本地上游服务器、走代理的 reqwest 客户端
+- [x] `mitmora-store`：内存存储、事件广播、容量淘汰；ADR-0006
+- [x] `mitmora-addons::console_dump` —— FR-CLI-002
+- [x] `mitmora-runtime` 最小组装；`mitmora-cli run` —— FR-CLI-001
+- [x] e2e 测试基础设施：`tests/`（`mitmora-tests`）的本地 hyper 上游服务器、走代理的 reqwest 客户端
 
 演示：`mitmora run`，`curl -x http://127.0.0.1:8080 http://127.0.0.1:<测试服务器>/` 成功，控制台打印流量。
 
 ## M2 HTTPS 拦截
 
-- [ ] `mitmora-tls`：CA 生成/加载（mitmproxy 格式）、签发与缓存、ClientHello 窥视解析 —— FR-TLS-001/003/005
-- [ ] 导入 `~/.mitmproxy` 的 CA（复制）—— FR-TLS-002
-- [ ] `CONNECT` 隧道、TlsLayer、NextLayer（HTTP/1 vs 原始 TCP）
-- [ ] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004
-- [ ] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
-- [ ] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
+- [x] `mitmora-tls`：CA 生成/加载（mitmproxy 格式）、签发与缓存、ClientHello 窥视解析 —— FR-TLS-001/003/005
+      （`.p12` 文件移到 M7，与证书安装一起做）
+- [x] 导入 `~/.mitmproxy` 的 CA（复制）—— FR-TLS-002
+- [x] `CONNECT` 隧道、TlsLayer、NextLayer（HTTP/1 vs 原始 TCP；原始 TCP 先透传，流量记录在 M3）
+- [x] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004（暂只匹配地址、解析后的 IP 和 SNI，明文 Host 头随 M3）
+- [x] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
+- [x] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
+- [x] CI 覆盖率任务（`cargo llvm-cov`，从 M1 顺延）
 
 演示：信任测试 CA 的客户端经代理访问本地 HTTPS 上游，流量里能看到明文。
 
@@ -53,42 +55,61 @@
 - [ ] `stream_large_bodies`、`body_size_limit`、包体落盘 —— FR-PROTO-008
 - [ ] 原始 TCP 流量记录 —— FR-PROTO-006
 
-## M4 插件体系与规则、更多模式
+## M4 插件框架与规则、更多模式（ADR-0010）
 
+- [ ] `mitmora-plugin-api`：`plugin.json` 描述文件、扩展点/扩展、动作与动作组、权限、兼容范围的类型与校验 —— FR-PLUG-001/002
+- [ ] `mitmora-plugins`：注册表、依赖解析与加载顺序、扩展点注册、消息总线、内置插件 trait、
+      按 `match` 分发并包装成 Addon —— FR-PLUG-001/003/004
+- [ ] 规则引擎作为第一个内置插件；规则包（资源插件）格式 —— FR-PLUG-012
 - [ ] `mitmora-filter` 全语法 + fuzz + 对照 mitmproxy 的表达式用例 —— FR-VIEW-005
 - [ ] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001
 - [ ] 客户端重放 —— FR-ACT-002
-- [ ] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie —— FR-RULE-001~006
+- [ ] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie（规则内置插件）—— FR-RULE-001~006
 - [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
 
 ## M5 原生界面 MVP 与 MCP（ADR-0009）
 
 - [ ] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
-      中文输入法、托盘实现、界面 i18n 库；结论回写 ADR-0009
+      中文输入法、托盘实现；结论回写 ADR-0009
 - [ ] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
 - [ ] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
+- [ ] 界面按扩展点组织：动作与动作组、快捷键、工具窗口、详情标签、列表列、状态栏、设置页；
+      Fluent 语言包（zh-CN、en 为内置语言包插件）、主题令牌（浅色/深色为内置主题插件）—— FR-PLUG-005/011
 - [ ] `mitmora-ui`：主题与图标、流量列表（只布局可见行）、详情、过滤、WebSocket 视图、拦截编辑、重放、
       标记备注、删除清空、对比、复制为 cURL 等、设置页、中英文、深浅色 —— FR-VIEW-*、FR-ACT-*、FR-UI-*
 - [ ] `mitmora-desktop` 最小组装：runtime + 界面窗口，能经代理抓到流量并显示
 - [ ] TLS 失败提示与一键忽略 —— FR-TLS-006；证书下载页 —— FR-TLS-010
 - [ ] 界面测试：视图模型单测 + `egui_kittest`；性能用例：灌入 10 万条流量测列表滚动与过滤 —— FR-VIEW-002
-- [ ] `mitmora-mcp`：除导入/导出外的全部工具、只读模式、禁止修改的选项、默认开启的访问令牌、
+- [ ] `mitmora-mcp`（内置插件，把各插件的 `mitmora.mcp*` 扩展暴露为 MCP 能力）：除导入/导出外的全部工具、只读模式、禁止修改的选项、默认开启的访问令牌、
       `Host`/`Origin` 校验 —— FR-MCP-001~005
 - [ ] 界面里的 MCP 开关、一键复制接入配置；`mitmora run --mcp` —— FR-MCP-001
 - [ ] 界面与 MCP 共用服务层：agent 的操作实时反映在界面上 —— FR-MCP-006
 - [ ] MCP 集成测试：用 rmcp 客户端连 `127.0.0.1:0` 上的服务，列出工具并调用；令牌缺失或 `Origin` 不符时被拒绝
 
-## M6 桌面版与 Windows 集成
+## M6 外部插件（ADR-0010）
+
+- [ ] 资源插件：语言包、主题、快捷键方案、规则包的加载与校验 —— FR-PLUG-011/012
+- [ ] QuickJS 脚本运行时：每插件独立线程、内存与时间上限、权限化 API（流量、存储、受限 fetch、通知）—— FR-PLUG-006/008
+- [ ] 脚本插件可扩展：流量钩子、规则类型、包体编解码、内容视图、过滤谓词、导入导出、“复制为”、动作、界面组件、
+      MCP 工具/提示词/资源、CLI 命令、消息总线订阅 —— FR-PLUG-003/005/007/009
+- [ ] `.mitmora-plugin` 打包、从文件/URL 安装、权限确认、卸载、动态加载/卸载（无需重启）—— FR-PLUG-010
+- [ ] 插件管理页（启用/禁用/排序/设置/日志）、插件仓库（自定义仓库 URL、手动检查更新）—— FR-PLUG-013/014
+- [ ] 开发体验：TypeScript 类型定义、插件模板、示例插件（按域名改写接口返回、日语语言包、主题）、
+      `mitmora run --plugin <目录>` 热重载 —— FR-PLUG-015
+- [ ] 性能用例：装 10 个插件（其中大部分 `match` 不命中）时，转发延迟仍满足 NFR-PERF-001
+
+## M7 桌面版与 Windows 集成
 
 - [ ] `mitmora-platform`：SystemProxy（含恢复记录、异常退出恢复）、CertTrust、NetInfo、Elevation、
       SingleInstance —— FR-SYS-001/002/004/005、FR-TLS-009
 - [ ] 自动链式上游（检测已有系统代理）—— FR-MODE-004
 - [ ] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
 - [ ] 便携/安装两种数据目录 —— FR-SYS-008
+- [ ] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
 - [ ] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
 - [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包
 
-## M7 WireGuard 与本机抓包（复用 mitmproxy_rs）
+## M8 WireGuard 与本机抓包（复用 mitmproxy_rs）
 
 - [ ] 技术验证：固定 mitmproxy_rs commit，验证在本 workspace 的工具链下编译；ADR-0003 补充版本信息
 - [ ] `mitmora-capture` WireGuard：密钥文件兼容、绑定地址、客户端配置与二维码 —— FR-MODE-007/008
@@ -96,13 +117,13 @@
 - [ ] ADR-0008 重定向器分发形式；本机抓包（进程选择、提权、WinDivert 内嵌释放）—— FR-MODE-009
 - [ ] 手动验证清单（手机扫码、开着全局 VPN 时绑定局域网地址可用）写入 `docs/manual-tests.md`
 
-## M8 文件格式
+## M9 文件格式
 
 - [ ] `mitmora-formats::mitm`：tnetstring、与 mitmproxy 12.x 格式互通；双向兼容测试（夹具由真实 mitmproxy 生成）—— FR-FILE-001
 - [ ] HAR 导入导出、导出范围 —— FR-FILE-002/003；CLI `-r`/`-w` —— FR-CLI-004
 - [ ] MCP 导入/导出工具（依赖上面的文件格式）—— FR-MCP-002
 
-## M9 1.0 打磨与发布
+## M10 1.0 打磨与发布
 
 - [ ] 性能基准达到 NFR-PERF，记录到 `docs/benchmarks.md`
 - [ ] fuzz 各目标累计运行无崩溃；安全自查（NFR-SEC）
@@ -111,4 +132,4 @@
 
 ## 1.0 之后（候选）
 
-脚本扩展（FR-RULE-008）、服务端回放、HTTP/3、DNS/TUN 模式、mTLS、Linux/macOS 打包、自动保存会话、开机自启。
+插件签名与官方市场（FR-PLUG-016）、WASM 插件运行时、服务端回放、HTTP/3、DNS/TUN 模式、mTLS、Linux/macOS 打包、自动保存会话、开机自启。

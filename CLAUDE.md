@@ -51,11 +51,12 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 2. **`mitmora-model` 不做 IO**，不依赖 tokio。协议编解码（`mitmora-proto`）、过滤表达式
    （`mitmora-filter`）、文件格式（`mitmora-formats`）也不做网络 IO，只处理字节和数据结构。
 3. **外部不稳定依赖只允许出现在一个 crate 里**：mitmproxy_rs 只能被 `mitmora-capture` 依赖；
-   egui/eframe 只能被 `mitmora-ui` 依赖；rmcp 只能被 `mitmora-mcp` 依赖；
+   egui/eframe 只能被 `mitmora-ui` 依赖；rmcp 只能被 `mitmora-mcp` 依赖；rquickjs 只能被 `mitmora-plugins` 依赖；
    Windows 注册表/证书库 API 只能出现在 `mitmora-platform`。其他 crate 通过这些 crate 暴露的 trait 使用它们。
 4. **界面和 MCP 只通过 `mitmora-runtime` 的服务 trait 访问后端**（进程内调用，ADR-0009）。
    没有 Web 界面和 REST API；对其他 agent 的唯一对外接口是 MCP。界面与 MCP 共用同一套服务层，
    不直接依赖引擎内部 crate。
+   新功能优先做成插件（ADR-0010）：先看有没有合适的扩展点，没有就先定义扩展点，再以内置插件实现功能。
 5. **组装只在 `apps/` 和 `mitmora-runtime` 里做**。库 crate 不读全局配置、不读环境变量、
    不起后台线程，依赖都通过构造函数传入。
 6. **没有全局可变状态**（`static mut`、全局 `Mutex`、`lazy_static` 存业务状态都不允许）。

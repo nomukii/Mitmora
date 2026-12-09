@@ -6,3 +6,7 @@
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+pub mod console_dump;
+
+pub use console_dump::{ConsoleDump, DumpOptions};

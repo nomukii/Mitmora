@@ -78,11 +78,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
         # Linux 上排除仅 Windows 的 crate 特性，由 xtask 处理 feature 组合
       - run: cargo test --workspace --all-features --locked
-      - name: coverage (windows only)
-        if: matrix.os == 'windows-latest'
-        run: cargo llvm-cov --workspace --lcov --output-path lcov.info
-      - uses: codecov/codecov-action@<sha>
-        if: matrix.os == 'windows-latest'
+
+  coverage:                             # 只在 Windows 跑；结果作为 lcov 制品上传，不依赖外部服务
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@<sha>
+      - run: rustup toolchain install && rustup component add llvm-tools-preview
+      - uses: Swatinem/rust-cache@<sha>
+      - uses: taiki-e/install-action@<sha>  # tool: cargo-llvm-cov
+      - run: cargo llvm-cov --workspace --all-features --locked --lcov --output-path lcov.info
+      - run: cargo llvm-cov report --summary-only
+      - uses: actions/upload-artifact@<sha>
 
   deny:
     runs-on: ubuntu-latest
@@ -93,8 +99,7 @@ jobs:
 ```
 
 说明：
-- M0 已落地的实际文件见 `.github/workflows/ci.yml`：rust（Windows + Linux）、deny 两个 job。
-  coverage 在 M1 有实际代码后加入。界面测试（`egui_kittest`）随 `cargo test` 一起跑，不需要单独的 job。
+- 实际文件见 `.github/workflows/ci.yml`：rust（Windows + Linux）、coverage（M2 加入）、deny 三个 job。界面测试（`egui_kittest`）随 `cargo test` 一起跑，不需要单独的 job。
 - 所有 job 不修改系统代理、不装证书、不需要管理员；平台相关的 `#[ignore]` 测试不在 CI 跑。
 - 依赖 mitmproxy_rs 的 `mitmora-capture` 在 Windows 上编译测试；Linux 上编译其跨平台部分。
 - `fuzz` 另开定时工作流（每晚，每个目标跑固定时长），不阻塞 PR。
