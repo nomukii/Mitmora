@@ -458,3 +458,39 @@ async fn killed_streams_are_reset_without_reaching_the_server() {
     assert_eq!((other.status, &other.body[..]), (200, &b"served"[..]));
     proxy.shutdown().await;
 }
+
+/// Sends `/moved` requests to `target` instead, like mitmproxy map-remote.
+struct Redirect {
+    target: String,
+}
+
+#[async_trait]
+impl Addon for Redirect {
+    fn name(&self) -> &str {
+        "redirect"
+    }
+    async fn request(&self, flow: &mut HttpFlow) {
+        if &flow.request.path[..] == b"/moved" {
+            flow.request.set_url(&self.target).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn redirected_streams_get_their_own_server_connection() {
+    let server_ca = authority("test server CA");
+    let handler: Handler = Arc::new(|_, _| Some(Reply::ok("h2 server")));
+    let upstream = H2Upstream::start(handler, &server_ca).await;
+    let other = Upstream::start(Arc::new(|_| ok("redirected"))).await;
+    let target = format!("http://127.0.0.1:{}/new", other.port);
+    let addons: Vec<Arc<dyn Addon>> = vec![Arc::new(Redirect { target })];
+    let (proxy, roots) = intercepting_proxy(Options::default(), addons, &server_ca).await;
+    let client = h2_client(&proxy, upstream.port, roots).await;
+
+    let moved = fetch(&client, get("/moved"), b"").await;
+    assert_eq!((moved.status, &moved.body[..]), (200, &b"redirected"[..]));
+    assert!(other.request_heads()[0].starts_with("GET /new HTTP/1.1\r\n"));
+    let stayed = fetch(&client, get("/stay"), b"").await;
+    assert_eq!(&stayed.body[..], b"h2 server");
+    proxy.shutdown().await;
+}

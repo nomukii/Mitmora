@@ -78,6 +78,27 @@ impl Destination {
         })
     }
 
+    /// Where a request goes: to `established` (a tunnel's destination, which keeps its
+    /// server name) while the request still targets it, else to the request's own host and
+    /// port, which an addon may have changed (map remote). Like mitmproxy, the connection is
+    /// chosen per request.
+    pub(crate) fn for_request(
+        request: &Request,
+        established: Option<&Destination>,
+    ) -> Result<Self, Failure> {
+        match established {
+            Some(destination) if destination.is_target_of(request) => Ok(destination.clone()),
+            _ => Self::of(request),
+        }
+    }
+
+    fn is_target_of(&self, request: &Request) -> bool {
+        let (host, port) = &self.address;
+        host.eq_ignore_ascii_case(&request.host)
+            && *port == request.port
+            && self.server_name.is_some() == (&request.scheme[..] == b"https")
+    }
+
     /// Whether `server` is a connection to this destination.
     fn is_served_by(&self, server: &ServerConn) -> bool {
         server.address.as_ref() == Some(&self.address)

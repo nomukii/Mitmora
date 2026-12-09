@@ -94,10 +94,7 @@ impl Session {
     /// Makes sure an upstream connection to the request's destination exists; returns whether
     /// it was reused.
     async fn connect_upstream(&mut self, flow: &mut HttpFlow) -> Result<bool, Failure> {
-        let destination = match &self.tunnel {
-            Some(tunnel) => tunnel.clone(),
-            None => Destination::of(&flow.request)?,
-        };
+        let destination = Destination::for_request(&flow.request, self.tunnel.as_ref())?;
         if let Some(upstream) = &self.upstream
             && destination.is_served_by(&upstream.info)
         {

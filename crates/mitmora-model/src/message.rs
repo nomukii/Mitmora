@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use bytes::Bytes;
 
-use crate::authority::{host_port, split_host_port};
+use crate::authority::{InvalidUrl, host_port, parse_url, split_host_port};
 use crate::{Body, Headers};
 
 /// An HTTP request.
@@ -168,6 +168,25 @@ impl Request {
         )
     }
 
+    /// Points the request at another URL: sets scheme, host, port and path, and rewrites the
+    /// `Host` header and the authority if the request has them (mitmproxy `Request.url`
+    /// setter).
+    pub fn set_url(&mut self, url: &str) -> Result<(), InvalidUrl> {
+        let parts = parse_url(url)?;
+        self.scheme = parts.scheme.into();
+        self.host = parts.host;
+        self.port = parts.port;
+        self.path = parts.path.into();
+        let host = host_port(&self.scheme, &self.host, self.port);
+        if !self.authority.is_empty() {
+            self.authority = host.clone().into();
+        }
+        if self.headers.contains("host") {
+            self.headers.set("host", host);
+        }
+        Ok(())
+    }
+
     /// Replaces the raw body and updates `Content-Length` (see [`Response::set_body`]).
     pub fn set_body(&mut self, body: impl Into<Body>) {
         replace_body(&mut self.headers, &mut self.body, body.into());
@@ -241,6 +260,27 @@ mod tests {
             timestamp_start: None,
             timestamp_end: None,
         }
+    }
+
+    #[test]
+    fn set_url_moves_the_request_and_its_host_header() {
+        let mut request = request();
+        request.set_url("https://new.test/x?y").unwrap();
+        assert_eq!(request.url(), "https://new.test/x?y");
+        assert_eq!(request.headers.get_str("Host"), Some("new.test"));
+        assert!(
+            request.authority.is_empty(),
+            "origin-form requests stay origin-form"
+        );
+
+        let mut h2 = self::request();
+        h2.authority = Bytes::from_static(b"example.com:8080");
+        h2.headers.remove("host");
+        h2.set_url("http://other.test:81/").unwrap();
+        assert_eq!(&h2.authority[..], b"other.test:81");
+        assert!(!h2.headers.contains("host"), "no Host header is added");
+        assert!(h2.set_url("not a url").is_err());
+        assert_eq!(h2.host, "other.test", "a failed set_url changes nothing");
     }
 
     #[test]

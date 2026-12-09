@@ -5,7 +5,8 @@
 //! opens a connection offering `h2` and `http/1.1` (or takes the one `upstream_cert` opened).
 //! If the server picks `h2`, every stream of the client connection shares that connection;
 //! otherwise each request gets a new HTTP/1.1 connection, used once, so no request waits for
-//! another.
+//! another. A request an addon sent elsewhere (map remote) gets its own HTTP/1.1 connection,
+//! used once.
 
 use bytes::Bytes;
 use h2::client::{ResponseFuture, SendRequest};
@@ -83,6 +84,12 @@ impl Servers {
         context: &Context,
         flow: &mut HttpFlow,
     ) -> Result<Server, Failure> {
+        let destination = Destination::for_request(&flow.request, Some(&self.destination))?;
+        if destination != self.destination {
+            let upstream = open(context, &destination, None, false).await?;
+            flow.server_conn = upstream.info.clone();
+            return Ok(Server::Http1(Box::new(upstream)));
+        }
         let mut state = self.state.lock().await;
         match &*state {
             State::Http2 {
@@ -95,7 +102,7 @@ impl Servers {
             }
             State::Http1 => {
                 drop(state);
-                let upstream = self.open(context, None, false).await?;
+                let upstream = open(context, &self.destination, None, false).await?;
                 flow.server_conn = upstream.info.clone();
                 return Ok(Server::Http1(Box::new(upstream)));
             }
@@ -106,9 +113,13 @@ impl Servers {
             State::New(upstream) => upstream,
             State::Http2 { .. } | State::Http1 => None,
         };
-        let upstream = self
-            .open(context, preconnected, context.options.http2)
-            .await?;
+        let upstream = open(
+            context,
+            &self.destination,
+            preconnected,
+            context.options.http2,
+        )
+        .await?;
         flow.server_conn = upstream.info.clone();
         let alpn = upstream
             .info
@@ -136,30 +147,30 @@ impl Servers {
         };
         Ok(Server::Http2(sender))
     }
+}
 
-    /// A connection to the destination: `preconnected` (with TLS started if it is still plain
-    /// TCP) or a new one.
-    async fn open(
-        &self,
-        context: &Context,
-        preconnected: Option<Upstream>,
-        offer_h2: bool,
-    ) -> Result<Upstream, Failure> {
-        let bad_gateway = |message| Failure::respond(502, message);
-        let upstream = match preconnected {
-            Some(upstream) => upstream,
-            None => Upstream::connect(&self.destination.address)
-                .await
-                .map_err(bad_gateway)?,
-        };
-        match &self.destination.server_name {
-            None => Ok(upstream),
-            Some(_) if upstream.info.tls.is_some() => Ok(upstream),
-            Some(name) => upstream
-                .start_tls(context.upstream_tls.offering(offer_h2), name.clone())
-                .await
-                .map_err(bad_gateway),
-        }
+/// A connection to `destination`: `preconnected` (with TLS started if it is still plain TCP)
+/// or a new one.
+async fn open(
+    context: &Context,
+    destination: &Destination,
+    preconnected: Option<Upstream>,
+    offer_h2: bool,
+) -> Result<Upstream, Failure> {
+    let bad_gateway = |message| Failure::respond(502, message);
+    let upstream = match preconnected {
+        Some(upstream) => upstream,
+        None => Upstream::connect(&destination.address)
+            .await
+            .map_err(bad_gateway)?,
+    };
+    match &destination.server_name {
+        None => Ok(upstream),
+        Some(_) if upstream.info.tls.is_some() => Ok(upstream),
+        Some(name) => upstream
+            .start_tls(context.upstream_tls.offering(offer_h2), name.clone())
+            .await
+            .map_err(bad_gateway),
     }
 }
 
