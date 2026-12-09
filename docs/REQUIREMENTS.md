@@ -226,7 +226,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | WireGuard 密钥 | 读写 mitmproxy 的 `wireguard.conf`（JSON：`server_key`、`client_key`） |
 | 流量文件 | tnetstring，`FLOW_FORMAT_VERSION` 与 mitmproxy 12.x 一致；读取时支持其兼容升级链覆盖的版本（至少 12.x 生成的文件） |
 | 过滤语法 | `mitmproxy/flowfilter.py` 中的全部表达式 |
-| 选项名 | 同名同义：`listen_host`、`listen_port`、`mode`、`ignore_hosts`、`allow_hosts`、`ssl_insecure`、`upstream_cert`、`http2`、`websocket`、`stream_large_bodies`、`body_size_limit`、`anticache`、`anticomp`、`showhost`、`map_local`、`map_remote`、`modify_headers`、`modify_body`、`block_list`、`intercept` 等 |
+| 选项名 | 同名同义：`listen_host`、`listen_port`、`mode`、`ignore_hosts`、`allow_hosts`、`ssl_insecure`、`upstream_cert`、`http2`、`websocket`、`rawtcp`、`tcp_hosts`、`show_ignored_hosts`、`stream_large_bodies`、`body_size_limit`、`anticache`、`anticomp`、`showhost`、`map_local`、`map_remote`、`modify_headers`、`modify_body`、`block_list`、`intercept` 等 |
 | 模式规格 | 与 `mitmproxy/proxy/mode_specs.py` 一致 |
 
 ## 7. 非功能需求

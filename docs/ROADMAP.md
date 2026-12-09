@@ -40,7 +40,7 @@
       （`.p12` 文件移到 M7，与证书安装一起做）
 - [x] 导入 `~/.mitmproxy` 的 CA（复制）—— FR-TLS-002
 - [x] `CONNECT` 隧道、TlsLayer、NextLayer（HTTP/1 vs 原始 TCP；原始 TCP 先透传，流量记录在 M3）
-- [x] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004（暂只匹配地址、解析后的 IP 和 SNI，明文 Host 头随 M3）
+- [x] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004（匹配地址、解析后的 IP、SNI 和明文 HTTP 的 Host 头；Host 头在 M3 补上）
 - [x] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
 - [x] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
 - [x] CI 覆盖率任务（`cargo llvm-cov`，从 M1 顺延）
@@ -56,7 +56,8 @@
 - [x] `stream_large_bodies`、`body_size_limit`；流式包体只保留前 64 KiB（`store_streamed_bodies`
       可改为全量保留）—— FR-PROTO-008
 - [ ] 包体落盘（流式已避免大包体常驻内存，落盘随 M5 流量存储一起做）
-- [ ] 原始 TCP 流量记录 —— FR-PROTO-006
+- [x] 原始 TCP 流量记录（`rawtcp`、`tcp_hosts`、`show_ignored_hosts`；两个方向并发转发，每条流量
+      默认只保留前 1 MiB 内容）—— FR-PROTO-006
 
 ## M4 插件框架与规则、更多模式（ADR-0010）
 

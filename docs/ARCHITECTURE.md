@@ -117,6 +117,8 @@ L0                         mitmora-model
 - `ClientConn`/`ServerConn`：地址、TLS 信息（SNI、ALPN、版本、套件、证书链摘要）、
   ClientHello 摘要、时间戳、进程信息（本机模式）。
 - `WebSocketMessage`、`TcpMessage`、`UdpMessage`、`DnsMessage`。
+- `MessageLog<T>`：WebSocket/TCP 消息的分块日志（每 64 条封成一个 `Arc<[T]>` 块），克隆一条长连接的
+  流量快照只复制块指针，避免每条消息都做一次 O(n) 快照；超过保留上限的消息只计数（`Omitted`）。
 - 不放行为逻辑（除了纯计算的辅助方法，如 `Request::url()`、`Headers::get_all()`）。
 
 对应 mitmproxy：`flow.py`、`http.py`、`connection.py`、`tcp.py`、`udp.py`、`dns.py`、
@@ -198,10 +200,14 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `tokio::io::duplex`。
 - `body`：与协议无关的包体收发（`BodySource`/`BodySink`）：`body_size_limit`、`stream_large_bodies`
   的判断和流式包体只保留前缀，HTTP/1 与 HTTP/2 共用。
+- `http1::tunnel`/`http1::intercept`：`CONNECT` 隧道里的协议判定（TLS、HTTP、原始 TCP；请求行或 TLS
+  记录头被拆包时会等齐再判断）和 TLS 拦截（握手后按 ALPN 交给 HTTP/2、HTTP/1 或原始 TCP）。
+- `tcp`：原始 TCP 中继，两个方向并发转发，只在调用钩子时持锁；每条流量默认只保留前 1 MiB 内容。
 - `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。已有钩子：`client_connected`、
   `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
   `request_headers`、`request`、`response_headers`、`response`、`error`、`websocket_start`、
-  `websocket_message`（可改写或丢弃消息）、`websocket_end`。
+  `websocket_message`（可改写或丢弃消息）、`websocket_end`、`tcp_start`、`tcp_message`（可改写消息）、
+  `tcp_end`、`tcp_error`。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
@@ -329,7 +335,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 客户端 ──CONNECT host:443──▶ ModeLayer(Regular)
     ◀── 200 Connection Established
 客户端 ──ClientHello──▶ TlsLayer: peek → 解析 SNI/ALPN → 钩子 tls_clienthello
-    ├─ host 命中 ignore_hosts → 透传原始 TCP（记录 TcpFlow 可选）
+    ├─ host 命中 ignore_hosts → 透传原始 TCP（`show_ignored_hosts` 时记录为 TcpFlow）
+    ├─ host 命中 tcp_hosts，或首字节既不是 TLS 也不是 HTTP → 原始 TCP（`rawtcp` 时记录为 TcpFlow）
     └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手（ALPN 选择见 ADR-0013）
 NextLayer: ALPN=h2 → Http2Layer：每个 stream 一条流量，钩子顺序同 Http1Layer；上游选了 h2 就共用
     一条连接，否则每个请求一条 HTTP/1.1 连接；否则 Http1Layer；101 + Upgrade: websocket（且 `websocket` 选项开启）
