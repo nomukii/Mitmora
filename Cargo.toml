@@ -54,12 +54,14 @@ x509-parser = "0.18"
 zstd = "0.14"
 
 # Test-only crates.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 insta = "1.49"
 proptest = "1.12"
 reqwest = { version = "0.13", default-features = false }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [workspace.lints.rust]
 # `forbid` would make it impossible for mitmora-platform / mitmora-capture to opt in locally,

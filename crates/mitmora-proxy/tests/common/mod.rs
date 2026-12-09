@@ -273,6 +273,29 @@ impl Addon for Recorder {
         self.events.lock().unwrap().push("error".into());
         self.flows.lock().unwrap().push(flow.clone());
     }
+    async fn websocket_start(&self, _flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_start".into());
+    }
+    async fn websocket_message(&self, _flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_message".into());
+    }
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_end".into());
+        self.flows.lock().unwrap().push(flow.clone());
+    }
+}
+
+impl Recorder {
+    /// Waits until `count` flows were recorded and returns the last one.
+    pub(crate) async fn wait_for_flows(&self, count: usize) -> HttpFlow {
+        for _ in 0..500 {
+            if let Some(flow) = self.flows.lock().unwrap().get(count - 1) {
+                return flow.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{count} flows were not recorded");
+    }
 }
 
 /// Starts a proxy on an ephemeral loopback port with the given addons and a throwaway CA.

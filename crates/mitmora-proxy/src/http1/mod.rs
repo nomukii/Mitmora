@@ -10,18 +10,23 @@
 //! `request` → (unless an addon set a response) forward upstream, `response_headers`, read body
 //! → `response` → write to client. A body above `stream_large_bodies` is forwarded while it
 //! arrives instead, and the `request`/`response` hook runs once it is through.
-//! `101 Switching Protocols` turns the connection into a raw bidirectional pipe.
+//! `101 Switching Protocols` hands the connection to the [`websocket`] layer for a WebSocket
+//! upgrade (unless the `websocket` option is off) and turns it into a raw bidirectional pipe
+//! otherwise.
 
 mod connect;
 mod forward;
 mod request;
 mod transfer;
 mod upstream;
+mod websocket;
 mod wire;
 
 use std::sync::Arc;
 
-use mitmora_model::{ClientConn, FlowError, HttpFlow, Request, Response, ServerConn};
+use mitmora_model::{
+    ClientConn, FlowError, HttpFlow, Request, Response, ServerConn, WebSocketData,
+};
 use mitmora_proto::http1::{
     BodySize, connection_close, encode_response_head, error_response, expected_body_size,
 };
@@ -178,7 +183,12 @@ impl Session {
         addons.request_headers(flow).await;
         self.answer_expect_continue(flow).await?;
         let delivery = self.receive_request(flow).await?;
-        flow.live = false;
+        if delivery == Delivery::Tunnel && self.upgrades_to_websocket(flow) {
+            // Set before the response hook so addons know a WebSocket connection follows.
+            flow.websocket = Some(WebSocketData::default());
+        } else {
+            flow.live = false;
+        }
         addons.response(flow).await;
         let Some(response) = flow.response.as_ref() else {
             return Err(Failure::respond(502, "An addon removed the response."));
@@ -196,12 +206,34 @@ impl Session {
             }
         };
         if delivery == Delivery::Tunnel
-            && let Some(upstream) = self.upstream.take()
+            && let Some(mut upstream) = self.upstream.take()
         {
-            self.pipe(upstream).await;
+            if flow.websocket.is_some() {
+                let max_message = self.context.options.body_size_limit;
+                let max_message = max_message.map_or(usize::MAX, |limit| {
+                    usize::try_from(limit).unwrap_or(usize::MAX)
+                });
+                websocket::relay(
+                    &mut self.client,
+                    &mut upstream.conn,
+                    flow,
+                    &addons,
+                    max_message,
+                )
+                .await;
+            } else {
+                self.pipe(upstream).await;
+            }
             return Ok(Next::Close);
         }
         Ok(Next::keep_alive_if(keep_alive))
+    }
+
+    fn upgrades_to_websocket(&self, flow: &HttpFlow) -> bool {
+        self.context.options.websocket
+            && flow.response.as_ref().is_some_and(|response| {
+                mitmora_proto::websocket::is_upgrade(&flow.request, response)
+            })
     }
 
     /// Reads the request body, runs the `request` hook and, unless an addon answered, gets the

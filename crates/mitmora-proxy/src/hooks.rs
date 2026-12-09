@@ -60,6 +60,16 @@ pub trait Addon: Send + Sync + 'static {
 
     /// The flow failed; `flow.error` is set and `flow.live` is `false`.
     async fn error(&self, _flow: &mut HttpFlow) {}
+
+    /// A WebSocket connection has started; `flow.websocket` is set.
+    async fn websocket_start(&self, _flow: &mut HttpFlow) {}
+
+    /// A WebSocket message arrived; it is the last of `flow.websocket.messages` and may be
+    /// modified or dropped before it is forwarded.
+    async fn websocket_message(&self, _flow: &mut HttpFlow) {}
+
+    /// A WebSocket connection has ended; `flow.websocket.close_code` tells why.
+    async fn websocket_end(&self, _flow: &mut HttpFlow) {}
 }
 
 /// The ordered list of addons the engine calls.
@@ -145,6 +155,24 @@ impl AddonChain {
     pub(crate) async fn error(&self, flow: &mut HttpFlow) {
         for addon in self.addons.iter() {
             addon.error(flow).await;
+        }
+    }
+
+    pub(crate) async fn websocket_start(&self, flow: &mut HttpFlow) {
+        for addon in self.addons.iter() {
+            addon.websocket_start(flow).await;
+        }
+    }
+
+    pub(crate) async fn websocket_message(&self, flow: &mut HttpFlow) {
+        for addon in self.addons.iter() {
+            addon.websocket_message(flow).await;
+        }
+    }
+
+    pub(crate) async fn websocket_end(&self, flow: &mut HttpFlow) {
+        for addon in self.addons.iter() {
+            addon.websocket_end(flow).await;
         }
     }
 }

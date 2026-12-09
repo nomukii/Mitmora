@@ -34,6 +34,9 @@ pub struct Options {
     /// Connect to the server before answering the client's TLS handshake, so the generated
     /// certificate can copy the names of the real one.
     pub upstream_cert: bool,
+    /// Intercept WebSocket connections and record their messages; when disabled, upgraded
+    /// connections are passed through as raw bytes.
+    pub websocket: bool,
 }
 
 impl Default for Options {
@@ -50,6 +53,7 @@ impl Default for Options {
             allow_hosts: Vec::new(),
             ssl_insecure: false,
             upstream_cert: true,
+            websocket: true,
         }
     }
 }
@@ -85,6 +89,7 @@ impl Options {
             "ssl_insecure" => self.ssl_insecure = boolean()?,
             "upstream_cert" => self.upstream_cert = boolean()?,
             "store_streamed_bodies" => self.store_streamed_bodies = boolean()?,
+            "websocket" => self.websocket = boolean()?,
             "body_size_limit" => self.body_size_limit = optional_size(name, value)?,
             "stream_large_bodies" => self.stream_large_bodies = optional_size(name, value)?,
             _ => return Err(Error::UnknownOption(name.to_owned())),
@@ -169,6 +174,8 @@ mod tests {
         options.set("stream_large_bodies", &["10k"]).unwrap();
         options.set("validate_inbound_headers", &["false"]).unwrap();
         options.set("ssl_insecure", &["true"]).unwrap();
+        options.set("websocket", &["false"]).unwrap();
+        assert!(!options.websocket);
         assert_eq!(options.listen_port, 9090);
         assert_eq!(options.body_size_limit, Some(1024 * 1024));
         assert_eq!(options.stream_large_bodies, Some(10 * 1024));

@@ -45,4 +45,12 @@ impl Addon for StoreRecorder {
     async fn error(&self, flow: &mut HttpFlow) {
         self.record(flow);
     }
+
+    async fn websocket_message(&self, flow: &mut HttpFlow) {
+        self.record(flow);
+    }
+
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        self.record(flow);
+    }
 }
