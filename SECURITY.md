@@ -7,10 +7,10 @@
 ## 报告漏洞 / Reporting a vulnerability
 
 **请不要公开提 issue。** 请通过 GitHub 的私密漏洞报告提交：
-[Report a vulnerability](https://github.com/lori255/mitmora/security/advisories/new)。
+[Report a vulnerability](https://github.com/nomukii/Mitmora/security/advisories/new)。
 
 **Please do not open a public issue.** Use GitHub private vulnerability reporting:
-[Report a vulnerability](https://github.com/lori255/mitmora/security/advisories/new).
+[Report a vulnerability](https://github.com/nomukii/Mitmora/security/advisories/new).
 
 请尽量包含：受影响的版本、复现步骤或概念验证、影响评估。我们会在 7 天内确认收到，
 修复发布前与你协调披露时间。

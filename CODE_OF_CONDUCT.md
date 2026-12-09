@@ -10,9 +10,9 @@ as its code of conduct.
 ## 报告 / Reporting
 
 如果遇到违反行为准则的情况，请通过 GitHub 私下联系维护者
-（[@lori255](https://github.com/lori255)），不要在公开 issue 中讨论。维护者会对报告者身份保密，
+（[@nomukii](https://github.com/nomukii)），不要在公开 issue 中讨论。维护者会对报告者身份保密，
 并按 Contributor Covenant 的执行指南处理。
 
 To report a violation, contact the maintainers privately on GitHub
-([@lori255](https://github.com/lori255)) rather than in a public issue. Reports are kept
+([@nomukii](https://github.com/nomukii)) rather than in a public issue. Reports are kept
 confidential and handled according to the Contributor Covenant enforcement guidelines.
