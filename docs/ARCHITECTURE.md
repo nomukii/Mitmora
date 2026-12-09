@@ -157,8 +157,14 @@ L0                         mitmora-model
 
 ### L1 `mitmora-filter`
 
-mitmproxy 过滤表达式：`winnow` 或手写递归下降解析为 AST，`Filter::matches(&Flow) -> bool`。
-错误带位置信息。包体匹配接受一个“解码器”回调，避免依赖 `mitmora-proto`。
+mitmproxy 过滤表达式：手写递归下降解析为 AST（优先级 `!` > `&` > `|` > 并列，与 mitmproxy 一致），
+`Filter::parse(&str)`、`Filter::matches(flow)` / `matches_with(flow, &dyn ContentDecoder)`，`flow` 是
+`FlowRef`（`&HttpFlow` 或 `&TcpFlow`）。错误是 `ParseError { offset, column, kind }`，`ErrorKind` 供界面翻译。
+包体匹配通过 `ContentDecoder` trait 解码（由上层用 `mitmora-proto::encoding` 实现），不依赖同层的 proto；
+一次匹配里解码后的包体和序列化的头部只算一次，且只在用到时才算（mitmproxy 每个 `~b` 都重新解码）。
+正则用 Rust `regex`（线性时间，不可信的表达式也卡不住代理），默认不区分大小写，编译大小上限 1 MiB。
+与 mitmproxy 的差异（`~h` 里 `$` 能匹配行尾、括号里可以直接放 `~q` 等）写在 crate 文档里；
+对照测试的夹具由真实 mitmproxy 生成（`tests/fixtures/mitmproxy/generate_filters.py`）。
 对应 mitmproxy：`flowfilter.py`。
 
 ### L1 `mitmora-contentview`

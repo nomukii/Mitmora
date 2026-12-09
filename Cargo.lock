@@ -1108,6 +1108,17 @@ version = "0.0.0"
 [[package]]
 name = "mitmora-filter"
 version = "0.0.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "memchr",
+ "mitmora-model",
+ "proptest",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "mitmora-formats"
