@@ -28,7 +28,7 @@ const LAYERS: &[(&str, u8)] = &[
 ];
 
 /// Packages outside the layer stack: they may depend on anything but nothing may depend on them.
-const TOOLING: &[&str] = &["xtask"];
+const TOOLING: &[&str] = &["xtask", "mitmora-tests"];
 
 /// Packages whose internal dependencies are restricted to an explicit list.
 const ONLY_DEPENDS_ON: &[(&str, &[&str])] = &[
