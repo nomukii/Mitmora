@@ -62,8 +62,9 @@
 ## M4 插件框架与规则、更多模式（ADR-0010）
 
 - [x] `mitmora-plugin-api`：`plugin.json` 描述文件、扩展点/扩展、动作与动作组、权限、兼容范围的类型与校验 —— FR-PLUG-001/002
-- [ ] `mitmora-plugins`：注册表、依赖解析与加载顺序、扩展点注册、消息总线、内置插件 trait、
+- [x] `mitmora-plugins`：注册表、依赖解析与加载顺序、扩展点注册、内置插件 trait、
       按 `match` 分发并包装成 Addon —— FR-PLUG-001/003/004
+- [ ] 消息总线（等第一个使用者 `mitmora.listener` / 界面事件一起做，M5）
 - [ ] 规则引擎作为第一个内置插件；规则包（资源插件）格式 —— FR-PLUG-012
 - [x] `mitmora-filter` 全语法 + fuzz + 对照 mitmproxy 的表达式用例 —— FR-VIEW-005
 - [ ] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001

@@ -5,6 +5,22 @@
 //! `mitmora-proxy` addon, the sandboxed QuickJS runtime and `.mitmora-plugin` package handling
 //! (ADR-0010).
 //!
+//! Built so far: bundled plugins ([`BuiltinPlugin`]) loaded by a [`PluginHost`] in dependency
+//! order, with every plugin that cannot load explained ([`LoadFailure`]); the extension point
+//! registry ([`PluginHost::extensions`]); and [`FlowHookAddon`], which runs `mitmora.flowHook`
+//! extensions for the flows their `match` selects. The message bus, resource and script
+//! plugins and packages arrive with the milestones that use them (M5, M6).
+//!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod builtin;
+mod dispatch;
+mod host;
+mod resolve;
+
+pub use builtin::{BuiltinPlugin, EncodingDecoder, FlowHookHandler};
+pub use dispatch::FlowHookAddon;
+pub use host::{Plugin, PluginHost, PluginHostBuilder, Rejected};
+pub use resolve::{LoadFailure, PluginStatus};

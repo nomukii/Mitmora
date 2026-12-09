@@ -24,6 +24,8 @@ mitmora-proxy = { path = "crates/mitmora-proxy" }
 mitmora-store = { path = "crates/mitmora-store" }
 mitmora-tls = { path = "crates/mitmora-tls" }
 mitmora-addons = { path = "crates/mitmora-addons" }
+mitmora-filter = { path = "crates/mitmora-filter" }
+mitmora-plugin-api = { path = "crates/mitmora-plugin-api" }
 mitmora-runtime = { path = "crates/mitmora-runtime" }
 
 # Third-party crates.

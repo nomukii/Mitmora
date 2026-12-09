@@ -11,3 +11,18 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+mitmora-filter.workspace = true
+mitmora-model.workspace = true
+mitmora-plugin-api.workspace = true
+mitmora-proto.workspace = true
+mitmora-proxy.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bytes.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

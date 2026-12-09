@@ -295,6 +295,12 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - 注册表：内置插件（Rust，实现 `BuiltinPlugin` trait，由 apps 注册）、资源插件、脚本插件统一管理；
   依赖解析决定加载顺序；启用/禁用/卸载动态生效。
+  `PluginHost::builder().bundled(..).disable(..).build()` 解析描述文件、编译 `match` 过滤器、按依赖拓扑排序；
+  加载不了的插件记录原因（`LoadFailure`：id 重复、API 不兼容、`match` 无效、缺少依赖、版本不符、依赖被禁用或失败、
+  依赖成环——环上每个插件都报告整条环），并传递给依赖它的插件；可选依赖只影响顺序，缺失时指向它扩展点的扩展不生效并给出警告。
+- 流量分发：`FlowHookAddon` 在构建时按阶段分好桶，每个阶段只遍历声明了该阶段的钩子，先用 `match` 过滤再调用；
+  过滤器解码包体用 `mitmora-proto::encoding`（上限 16 MiB）。`tlsClienthello` 钩子的 `match` 把连接当作 TCP 流量看
+  （`~src`、`~dst`、`~all` 有意义）。
 - 扩展点注册与查询：核心 `mitmora.*` 扩展点和插件自定义扩展点。
 - 消息总线：主题订阅与发布（流量、选项、模式、插件状态）。
 - 流量分发：把所有 `mitmora.flowHook` 扩展按顺序包装成一个 `mitmora-proxy` 的 Addon，按 `match` 预过滤。
