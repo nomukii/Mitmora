@@ -162,7 +162,7 @@ async fn addons_can_modify_and_drop_messages() {
     let websocket = recorder.wait_for_flows(2).await.websocket.unwrap();
     let dropped: Vec<_> = websocket.messages.iter().map(|m| m.dropped).collect();
     assert_eq!(dropped, [true, false, false]);
-    assert_eq!(&websocket.messages[1].content[..], b"HI");
+    assert_eq!(&websocket.messages.get(1).unwrap().content[..], b"HI");
     assert_eq!(
         websocket.close_code,
         Some(1005),
@@ -277,7 +277,7 @@ async fn compressed_messages_are_recorded_decompressed_and_recompressed() {
     assert!(matches!(event, Some(Event::Message { content, .. }) if &content[..] == b"Hello"));
 
     let websocket = recorder.wait_for_flows(2).await.websocket.unwrap();
-    assert_eq!(&websocket.messages[0].content[..], b"Hello");
+    assert_eq!(&websocket.messages.get(0).unwrap().content[..], b"Hello");
     assert_eq!(
         websocket.closed_by_client,
         Some(false),

@@ -4,6 +4,8 @@
 
 use bytes::Bytes;
 
+use crate::message_log::{LoggedMessage, MessageLog};
+
 /// The kind of a WebSocket data message (RFC 6455 opcodes 1 and 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MessageKind {
@@ -72,11 +74,17 @@ impl WebSocketMessage {
     }
 }
 
+impl LoggedMessage for WebSocketMessage {
+    fn content_len(&self) -> usize {
+        self.content.len()
+    }
+}
+
 /// The WebSocket part of an HTTP flow whose request was upgraded.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WebSocketData {
     /// Messages in the order they were received.
-    pub messages: Vec<WebSocketMessage>,
+    pub messages: MessageLog<WebSocketMessage>,
     /// Whether the client initiated the close (unknown while open or after an abort).
     pub closed_by_client: Option<bool>,
     /// The close code (RFC 6455 section 7.4) once closed.

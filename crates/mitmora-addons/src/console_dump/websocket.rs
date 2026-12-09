@@ -110,7 +110,7 @@ mod tests {
     fn messages_show_their_direction_and_content_at_detail_three() {
         let message = WebSocketMessage::new(MessageKind::Text, false, "hi there".into(), 0.0);
         let flow = websocket_flow(WebSocketData {
-            messages: vec![message],
+            messages: [message].into_iter().collect(),
             ..WebSocketData::default()
         });
         assert_eq!(

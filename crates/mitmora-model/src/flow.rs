@@ -1,13 +1,13 @@
 //! Flows: one recorded exchange (for HTTP: a request and its response).
 //!
-//! Behaviour ported from mitmproxy `flow.py` and `http.py` `HTTPFlow` (v12.2.3, MIT). TCP, UDP
-//! and DNS flows are added with the milestones that capture them.
+//! Behaviour ported from mitmproxy `flow.py` and `http.py` `HTTPFlow` (v12.2.3, MIT). UDP and
+//! DNS flows are added with the milestones that capture them; TCP flows are in [`crate::tcp`].
 
 use std::fmt;
 
 use uuid::Uuid;
 
-use crate::{ClientConn, Request, Response, ServerConn, WebSocketData};
+use crate::{ClientConn, Request, Response, ServerConn, TcpFlow, WebSocketData};
 
 /// Unique identifier of a flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -97,9 +97,16 @@ impl HttpFlow {
 /// Any kind of recorded flow.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "flows are stored behind an Arc already; boxing a variant would add an allocation \
+              to every snapshot"
+)]
 pub enum Flow {
     /// An HTTP exchange.
     Http(HttpFlow),
+    /// A raw TCP connection.
+    Tcp(TcpFlow),
 }
 
 impl Flow {
@@ -107,6 +114,7 @@ impl Flow {
     pub fn id(&self) -> FlowId {
         match self {
             Flow::Http(flow) => flow.id,
+            Flow::Tcp(flow) => flow.id,
         }
     }
 
@@ -114,17 +122,12 @@ impl Flow {
     pub fn body_size(&self) -> usize {
         match self {
             Flow::Http(flow) => {
-                let messages = flow.websocket.as_ref().map_or(0, |websocket| {
-                    websocket
-                        .messages
-                        .iter()
-                        .map(|message| message.content.len())
-                        .sum()
-                });
+                let messages = flow.websocket.as_ref();
                 flow.request.body.len()
                     + flow.response.as_ref().map_or(0, |r| r.body.len())
-                    + messages
+                    + messages.map_or(0, |websocket| websocket.messages.content_len())
             }
+            Flow::Tcp(flow) => flow.messages.content_len(),
         }
     }
 }
