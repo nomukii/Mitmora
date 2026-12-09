@@ -366,7 +366,7 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | 用途 | 选型 | 备注 |
 | --- | --- | --- |
 | 异步运行时 | tokio | 全项目统一 |
-| TLS | rustls + rcgen + webpki-roots / rustls-native-certs | 不用 OpenSSL |
+| TLS | rustls + rcgen + webpki-roots / rustls-native-certs，加密后端 aws-lc-rs（ADR-0012） | 不用 OpenSSL |
 | HTTP/1 解析 | 自己实现（ADR-0011） | 宽容解析、保留原始头，分帧与请求走私校验对齐 mitmproxy |
 | HTTP/2 | h2 | 直接用 h2，不经过 hyper，避免头部被规范化 |
 | HTTP 服务 | 由 rmcp 的 Streamable HTTP 传输决定 | 只用于 MCP，不提供 REST API |

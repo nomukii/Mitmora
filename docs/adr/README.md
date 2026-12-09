@@ -16,3 +16,4 @@
 | [0009](0009-native-egui-ui-and-mcp.md) | 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口 | 已接受 |
 | [0010](0010-plugin-system.md) | 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件 | 已接受 |
 | [0011](0011-http1-head-parser-without-httparse.md) | HTTP/1 头部解析自己实现，不使用 httparse | 已接受 |
+| [0012](0012-tls-crypto-backend-aws-lc-rs.md) | TLS 与证书统一使用 rustls + aws-lc-rs 加密后端 | 已接受 |

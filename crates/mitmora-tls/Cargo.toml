@@ -11,3 +11,12 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+pem.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+time.workspace = true
+x509-parser.workspace = true

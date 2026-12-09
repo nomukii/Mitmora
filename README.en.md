@@ -37,7 +37,8 @@ Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--set 
 ## Building from source
 
 Requires Rust (version pinned in `rust-toolchain.toml`; rustup installs it automatically).
-On Windows you also need the C++ workload of Visual Studio Build Tools.
+You also need a C compiler (for the aws-lc-rs TLS crypto library): on Windows, the C++ workload of
+Visual Studio Build Tools.
 
 ```powershell
 cargo build --workspace

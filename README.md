@@ -32,7 +32,7 @@ curl -x http://127.0.0.1:8080 http://example.com/
 ## 从源码构建
 
 需要 Rust（版本由 `rust-toolchain.toml` 固定，rustup 会自动安装）。
-Windows 上还需要 Visual Studio Build Tools 的 C++ 组件。
+还需要 C 编译器（TLS 加密库 aws-lc-rs 需要）：Windows 上装 Visual Studio Build Tools 的 C++ 组件。
 
 ```powershell
 cargo build --workspace
