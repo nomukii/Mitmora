@@ -1,0 +1,221 @@
+//! HTTP requests and responses.
+//!
+//! Behaviour ported from mitmproxy `http.py` `Request`/`Response` (v12.2.3, MIT). Byte fields
+//! keep exactly what was on the wire; string views are lossy conveniences.
+
+use std::borrow::Cow;
+
+use bytes::Bytes;
+
+use crate::authority::host_port;
+use crate::{Body, Headers};
+
+/// An HTTP request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    /// Target host (from the request target or the `Host` header).
+    pub host: String,
+    /// Target port.
+    pub port: u16,
+    /// Request method, e.g. `GET`.
+    pub method: Bytes,
+    /// `http`, `https`, or empty for origin-form requests not yet resolved.
+    pub scheme: Bytes,
+    /// Authority of absolute-form and CONNECT requests; empty for origin-form.
+    pub authority: Bytes,
+    /// Path including the query string; empty for CONNECT.
+    pub path: Bytes,
+    /// HTTP version, e.g. `HTTP/1.1`.
+    pub http_version: Bytes,
+    /// Header fields.
+    pub headers: Headers,
+    /// Raw body.
+    pub body: Body,
+    /// Trailer fields, if any were sent.
+    pub trailers: Option<Headers>,
+    /// When the first byte of the request was received (seconds since the Unix epoch).
+    pub timestamp_start: Option<f64>,
+    /// When the last byte of the request was received.
+    pub timestamp_end: Option<f64>,
+}
+
+/// An HTTP response.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Response {
+    /// HTTP version, e.g. `HTTP/1.1`.
+    pub http_version: Bytes,
+    /// Status code.
+    pub status_code: u16,
+    /// Reason phrase as sent by the server.
+    pub reason: Bytes,
+    /// Header fields.
+    pub headers: Headers,
+    /// Raw body.
+    pub body: Body,
+    /// Trailer fields, if any were sent.
+    pub trailers: Option<Headers>,
+    /// When the first byte of the response was received (seconds since the Unix epoch).
+    pub timestamp_start: Option<f64>,
+    /// When the last byte of the response was received.
+    pub timestamp_end: Option<f64>,
+}
+
+fn is_version(version: &[u8], expected: &[u8]) -> bool {
+    version == expected
+}
+
+/// Replaces the body and keeps `Content-Length` consistent, as mitmproxy's `set_content` does:
+/// the header is (re)written unless a `Transfer-Encoding` header is present.
+fn replace_body(headers: &mut Headers, body: &mut Body, new_body: Body) {
+    if !headers.contains("transfer-encoding") {
+        headers.set("content-length", new_body.len().to_string());
+    }
+    *body = new_body;
+}
+
+impl Request {
+    /// The method as text (lossy for non-UTF-8 bytes).
+    pub fn method_str(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.method)
+    }
+
+    /// Whether the method equals `method`, ignoring ASCII case.
+    pub fn is_method(&self, method: &str) -> bool {
+        self.method.eq_ignore_ascii_case(method.as_bytes())
+    }
+
+    /// Whether this is an HTTP/1.0 request.
+    pub fn is_http10(&self) -> bool {
+        is_version(&self.http_version, b"HTTP/1.0")
+    }
+
+    /// Whether this is an HTTP/1.1 request.
+    pub fn is_http11(&self) -> bool {
+        is_version(&self.http_version, b"HTTP/1.1")
+    }
+
+    /// The `Host` header value, if present.
+    pub fn host_header(&self) -> Option<&[u8]> {
+        self.headers.get("host")
+    }
+
+    /// The full URL built from scheme, host, port and path (mitmproxy `Request.url`).
+    pub fn url(&self) -> String {
+        if self.is_method("CONNECT") {
+            return format!("{}:{}", self.host, self.port);
+        }
+        let scheme = String::from_utf8_lossy(&self.scheme);
+        let authority = host_port(&self.scheme, &self.host, self.port);
+        format!("{scheme}://{authority}{}", String::from_utf8_lossy(&self.path))
+    }
+
+    /// Like [`Request::url`], but using the `Host` header as the host when present
+    /// (mitmproxy `Request.pretty_url`).
+    pub fn pretty_url(&self) -> String {
+        let Some(host_header) = self.host_header() else {
+            return self.url();
+        };
+        if self.is_method("CONNECT") {
+            return String::from_utf8_lossy(host_header).into_owned();
+        }
+        format!(
+            "{}://{}{}",
+            String::from_utf8_lossy(&self.scheme),
+            String::from_utf8_lossy(host_header),
+            String::from_utf8_lossy(&self.path)
+        )
+    }
+
+    /// Replaces the raw body and updates `Content-Length` (see [`Response::set_body`]).
+    pub fn set_body(&mut self, body: impl Into<Body>) {
+        replace_body(&mut self.headers, &mut self.body, body.into());
+    }
+}
+
+impl Response {
+    /// Creates a response with the standard reason phrase, the given headers and body.
+    /// `Content-Length` is set from the body unless `Transfer-Encoding` is present.
+    pub fn new(status_code: u16, headers: Headers, body: impl Into<Body>) -> Self {
+        let mut response = Response {
+            http_version: Bytes::from_static(b"HTTP/1.1"),
+            status_code,
+            reason: Bytes::from_static(crate::status::reason_phrase(status_code).as_bytes()),
+            headers,
+            body: Body::Empty,
+            trailers: None,
+            timestamp_start: None,
+            timestamp_end: None,
+        };
+        response.set_body(body);
+        response
+    }
+
+    /// The reason phrase as text (lossy for non-UTF-8 bytes).
+    pub fn reason_str(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.reason)
+    }
+
+    /// Whether this is an HTTP/1.0 response.
+    pub fn is_http10(&self) -> bool {
+        is_version(&self.http_version, b"HTTP/1.0")
+    }
+
+    /// Whether this is an HTTP/1.1 response.
+    pub fn is_http11(&self) -> bool {
+        is_version(&self.http_version, b"HTTP/1.1")
+    }
+
+    /// Replaces the raw body and keeps `Content-Length` consistent: the header is (re)written
+    /// unless `Transfer-Encoding` is present (mitmproxy `Message.set_content`, without
+    /// re-applying `Content-Encoding`, which arrives with content decoding in M3).
+    pub fn set_body(&mut self, body: impl Into<Body>) {
+        replace_body(&mut self.headers, &mut self.body, body.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request() -> Request {
+        Request {
+            host: "example.com".into(),
+            port: 8080,
+            method: Bytes::from_static(b"GET"),
+            scheme: Bytes::from_static(b"http"),
+            authority: Bytes::new(),
+            path: Bytes::from_static(b"/a?b=1"),
+            http_version: Bytes::from_static(b"HTTP/1.1"),
+            headers: [("Host", "alias.test")].into_iter().collect(),
+            body: Body::Empty,
+            trailers: None,
+            timestamp_start: None,
+            timestamp_end: None,
+        }
+    }
+
+    #[test]
+    fn url_uses_host_and_non_default_port() {
+        assert_eq!(request().url(), "http://example.com:8080/a?b=1");
+        assert_eq!(request().pretty_url(), "http://alias.test/a?b=1");
+    }
+
+    #[test]
+    fn set_body_updates_content_length_unless_chunked() {
+        let mut req = request();
+        req.set_body("hello");
+        assert_eq!(req.headers.get("content-length"), Some(&b"5"[..]));
+
+        let mut chunked = request();
+        chunked.headers.append("Transfer-Encoding", "chunked");
+        chunked.set_body("hello");
+        assert!(!chunked.headers.contains("content-length"));
+    }
+
+    #[test]
+    fn new_response_uses_standard_reason() {
+        let response = Response::new(404, Headers::new(), "nope");
+        assert_eq!(response.reason_str(), "Not Found");
+        assert_eq!(response.headers.get("content-length"), Some(&b"4"[..]));
+    }
+}
