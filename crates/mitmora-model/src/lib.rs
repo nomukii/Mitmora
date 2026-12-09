@@ -24,5 +24,5 @@ pub use body::Body;
 pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
 pub use flow::{Flow, FlowError, FlowId, HttpFlow};
 pub use headers::Headers;
-pub use message::{Request, Response};
+pub use message::{HTTP_2, Request, Response};
 pub use websocket::{MessageKind, WebSocketData, WebSocketMessage};

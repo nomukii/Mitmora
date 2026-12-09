@@ -1126,6 +1126,7 @@ dependencies = [
  "brotli",
  "bytes",
  "flate2",
+ "http",
  "insta",
  "memchr",
  "mitmora-model",

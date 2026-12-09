@@ -51,6 +51,9 @@ pub enum Error {
         /// What went wrong.
         message: &'static str,
     },
+    /// A message cannot be represented in HTTP/2.
+    #[error("cannot convert message for HTTP/2: {0}")]
+    Http2(String),
     /// The decoded body would exceed the size limit.
     #[error("decoded body exceeds {limit} bytes")]
     DecodedBodyTooLarge {

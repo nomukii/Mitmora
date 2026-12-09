@@ -66,6 +66,9 @@ pub struct Response {
     pub timestamp_end: Option<f64>,
 }
 
+/// The version mitmproxy records for HTTP/2 messages.
+pub const HTTP_2: &[u8] = b"HTTP/2.0";
+
 fn is_version(version: &[u8], expected: &[u8]) -> bool {
     version == expected
 }
@@ -100,8 +103,17 @@ impl Request {
         is_version(&self.http_version, b"HTTP/1.1")
     }
 
-    /// The `Host` header value, if present.
+    /// Whether this is an HTTP/2 request.
+    pub fn is_http2(&self) -> bool {
+        is_version(&self.http_version, HTTP_2)
+    }
+
+    /// The `Host` header value, or for HTTP/2 the `:authority` pseudo-header when present
+    /// (mitmproxy `Request.host_header`).
     pub fn host_header(&self) -> Option<&[u8]> {
+        if self.is_http2() && !self.authority.is_empty() {
+            return Some(&self.authority);
+        }
         self.headers.get("host")
     }
 
@@ -170,6 +182,11 @@ impl Response {
         is_version(&self.http_version, b"HTTP/1.0")
     }
 
+    /// Whether this is an HTTP/2 response.
+    pub fn is_http2(&self) -> bool {
+        is_version(&self.http_version, HTTP_2)
+    }
+
     /// Whether this is an HTTP/1.1 response.
     pub fn is_http11(&self) -> bool {
         is_version(&self.http_version, b"HTTP/1.1")
@@ -209,6 +226,17 @@ mod tests {
     fn url_uses_host_and_non_default_port() {
         assert_eq!(request().url(), "http://example.com:8080/a?b=1");
         assert_eq!(request().pretty_url(), "http://alias.test/a?b=1");
+    }
+
+    #[test]
+    fn http2_requests_use_the_authority_as_host_header() {
+        let mut h2 = request();
+        h2.http_version = Bytes::from_static(HTTP_2);
+        h2.authority = Bytes::from_static(b"h2.test");
+        assert!(h2.is_http2());
+        assert_eq!(h2.pretty_url(), "http://h2.test/a?b=1");
+        h2.authority = Bytes::new();
+        assert_eq!(h2.host_header(), Some(&b"alias.test"[..]));
     }
 
     #[test]

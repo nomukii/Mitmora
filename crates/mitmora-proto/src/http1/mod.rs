@@ -9,7 +9,7 @@ mod head;
 
 pub use assemble::{
     encode_chunk, encode_last_chunk, encode_request_head, encode_response_head, error_response,
-    is_chunked,
+    is_chunked, make_error_response,
 };
 pub use body::{BodyDecoder, BodyEvent};
 pub use framing::{

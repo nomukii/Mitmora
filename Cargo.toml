@@ -33,6 +33,7 @@ brotli = "9"
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
 flate2 = "1.1"
+http = "1.4"
 memchr = "2.8"
 pem = "4"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem", "x509-parser"] }
