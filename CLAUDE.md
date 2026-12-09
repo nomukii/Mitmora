@@ -23,15 +23,12 @@ Mitmora 是一个用 Rust 原生实现的抓包/调试代理，以 mitmproxy 为
 ## 常用命令
 
 ```powershell
-cargo xtask ci            # 本地完整检查：fmt、clippy、test、deny、依赖分层检查、前端检查
+cargo xtask ci            # 本地完整检查：fmt、依赖分层检查、clippy、test、deny
 cargo xtask check-layers  # 只检查 crate 依赖方向是否符合 ARCHITECTURE.md
 cargo test -p mitmora-proto            # 单个 crate 的测试
 cargo run -p mitmora-cli -- run --listen 127.0.0.1:8080   # 无界面运行（类似 mitmdump）
-cargo run -p mitmora-desktop           # 桌面版（需先 pnpm -C web build）
-pnpm -C web dev           # 前端开发服务器，代理到本地 API
-pnpm -C web test          # 前端单测（Vitest）
-pnpm -C web e2e           # 端到端测试（Playwright）
-cargo xtask gen-api       # 由 Rust 侧 OpenAPI 生成前端 TS 类型，CI 会检查是否过期
+cargo run -p mitmora-desktop           # 桌面版（原生 egui 界面）
+cargo test -p mitmora-ui               # 界面视图模型与 egui_kittest 测试
 ```
 
 声称“完成”之前必须跑过 `cargo xtask ci` 且全部通过；没跑或跑不了（例如需要管理员权限的测试）
@@ -41,8 +38,7 @@ cargo xtask gen-api       # 由 Rust 侧 OpenAPI 生成前端 TS 类型，CI 会
 
 ```
 crates/   库 crate，按分层组织，每个 crate 一个职责
-apps/     mitmora-cli（无界面）和 mitmora-desktop（Tauri 桌面壳），只做组装
-web/      前端（TypeScript + React + Vite），只通过 HTTP/WebSocket API 访问后端
+apps/     mitmora-cli（无界面）和 mitmora-desktop（原生桌面版），只做组装
 xtask/    构建与检查脚本（Rust 编写，不写 shell/PowerShell 脚本）
 docs/     需求、架构、路线图、打包、ADR
 tests/    跨 crate 的集成测试与测试夹具（fixtures）
@@ -55,10 +51,11 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 2. **`mitmora-model` 不做 IO**，不依赖 tokio。协议编解码（`mitmora-proto`）、过滤表达式
    （`mitmora-filter`）、文件格式（`mitmora-formats`）也不做网络 IO，只处理字节和数据结构。
 3. **外部不稳定依赖只允许出现在一个 crate 里**：mitmproxy_rs 只能被 `mitmora-capture` 依赖；
-   Tauri 只能被 `mitmora-desktop` 依赖；Windows 注册表/证书库 API 只能出现在
-   `mitmora-platform`。其他 crate 通过这些 crate 暴露的 trait 使用它们。
-4. **前端与后端只通过版本化的 HTTP/WS API（`/api/v1`）通信**。桌面版也一样，不用 Tauri IPC
-   承载业务接口。这样浏览器模式、桌面模式、MCP 共用同一套服务层。
+   egui/eframe 只能被 `mitmora-ui` 依赖；rmcp 只能被 `mitmora-mcp` 依赖；
+   Windows 注册表/证书库 API 只能出现在 `mitmora-platform`。其他 crate 通过这些 crate 暴露的 trait 使用它们。
+4. **界面和 MCP 只通过 `mitmora-runtime` 的服务 trait 访问后端**（进程内调用，ADR-0009）。
+   没有 Web 界面和 REST API；对其他 agent 的唯一对外接口是 MCP。界面与 MCP 共用同一套服务层，
+   不直接依赖引擎内部 crate。
 5. **组装只在 `apps/` 和 `mitmora-runtime` 里做**。库 crate 不读全局配置、不读环境变量、
    不起后台线程，依赖都通过构造函数传入。
 6. **没有全局可变状态**（`static mut`、全局 `Mutex`、`lazy_static` 存业务状态都不允许）。
@@ -86,13 +83,13 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 - 新增第三方依赖前：确认维护状态、许可证（必须在 `deny.toml` 白名单内）、是否已有同类依赖；
   在 PR 描述里写一句为什么需要它。优先用 workspace 统一声明版本（`[workspace.dependencies]`）。
 
-## 前端规范
+## 界面规范（`mitmora-ui`，egui）
 
-- TypeScript `strict`，ESLint + Prettier，组件函数式写法。
-- API 类型由 `cargo xtask gen-api` 生成，不手写接口类型，不手写 fetch URL 字符串散落各处，
-  统一走 `web/src/api/` 客户端。
-- 大列表必须虚拟滚动（目标 10 万条流量不卡）。
-- 所有用户可见文字走 i18n（默认 `zh-CN`，另有 `en`），不在组件里硬编码中文或英文。
+- 每个视图分成“视图模型”（纯数据 + 动作，不碰 egui，可单测）和“绘制”（egui 代码），业务判断不写在绘制里。
+- 界面线程不做耗时工作：过滤、搜索、包体解码、导入导出放后台任务，结果回来后请求重绘。
+- 大列表只布局可见行（目标 10 万条流量不卡）。
+- 外观走 `theme` 模块的统一配色、圆角、间距和字号，不在视图里写死颜色和尺寸；深浅色跟随系统。
+- 所有用户可见文字走 i18n（默认 `zh-CN`，另有 `en`），不在界面代码里硬编码中文或英文。
 
 ## 测试规范
 
@@ -105,7 +102,7 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
   用真实客户端（`reqwest`、`tokio-tungstenite`、`h2`）走代理断言结果。不依赖外网。
 - 与 mitmproxy 行为对齐的地方，写“对照测试”：夹具由真实 mitmproxy 生成并提交到
   `tests/fixtures/`，同时提交生成脚本和 mitmproxy 版本号。
-- 前端：Vitest 单测；Playwright e2e 跑在真实后端（`mitmora-cli` 启动）上。
+- 界面：视图模型写普通单元测试；交互与渲染用 `egui_kittest`（含快照），不需要真实窗口。
 
 ## 本机环境与安全红线（测试和开发时必须遵守）
 
@@ -118,7 +115,8 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 - 不准删除或覆盖用户数据目录（`mitmora-data`、`%APPDATA%\Mitmora`、`~/.mitmproxy`）里的
   CA 私钥和 WireGuard 密钥；迁移/导入一律复制，不移动。
 - 测试监听端口用 `127.0.0.1:0` 让系统分配，不要占用 8080/8000 等常用端口。
-- 本地 API 默认只监听 `127.0.0.1`，必须带访问令牌并校验 `Host`/`Origin`；任何放宽都要有 ADR。
+- MCP 服务默认只监听 `127.0.0.1`，必须带访问令牌并校验 `Host`/`Origin`；任何放宽都要有 ADR。
+  测试里的 MCP 服务同样用 `127.0.0.1:0`。
 
 ## 从 mitmproxy 移植的规则
 
@@ -143,7 +141,7 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
    ARCHITECTURE.md。
 3. 先写测试，再实现；小步提交，一个提交只做一件事。
 4. 跑 `cargo xtask ci`。
-5. 同步文档：用户可见行为改了更新 README/用户文档；API 改了重新生成类型；
+5. 同步文档：用户可见行为改了更新 README/用户文档；MCP 工具变了更新 REQUIREMENTS FR-MCP-002；
    完成的路线图条目打勾。
 6. 提交信息用 Conventional Commits，英文：`feat(proxy): support HTTP CONNECT tunneling`。
    范围用 crate 名去掉 `mitmora-` 前缀。
@@ -157,7 +155,7 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 ## 完成的定义（Definition of Done）
 
 - [ ] 需求的验收标准逐条满足，并有测试覆盖
-- [ ] `cargo xtask ci` 全绿（含 clippy、deny、分层检查、前端检查）
+- [ ] `cargo xtask ci` 全绿（含 clippy、deny、分层检查）
 - [ ] 没有新增 `unwrap`/`unsafe`/`allow` 例外，或例外都有注释说明
 - [ ] 公共 API 有文档注释；架构/接口变化已更新文档或 ADR
 - [ ] 没有修改本机真实环境（系统代理、证书库、用户数据目录）

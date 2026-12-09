@@ -6,8 +6,8 @@
 
 ## 背景
 
-Mitmora 要同时服务桌面界面、浏览器界面、CLI 和 MCP，还要包住几个不稳定的外部依赖
-（mitmproxy_rs、桌面壳、Windows API）。如果代码放在一个 crate 里，模块之间的依赖只能靠自觉，
+Mitmora 要同时服务桌面界面、CLI 和 MCP，还要包住几个不稳定的外部依赖
+（mitmproxy_rs、界面框架、Windows API）。如果代码放在一个 crate 里，模块之间的依赖只能靠自觉，
 时间一长就会出现引擎直接调界面、模型层做 IO 之类的耦合，测试和替换都会变难。
 
 ## 决策
@@ -18,9 +18,9 @@ Mitmora 要同时服务桌面界面、浏览器界面、CLI 和 MCP，还要包�
    `cargo metadata --no-deps` 检查，CI 每次都跑。规则包括：
    - 只能依赖严格更低的层，同层互不依赖（普通、构建和开发依赖都检查）；
    - `mitmora-platform` 不依赖任何 Mitmora crate；`mitmora-capture` 只依赖 `mitmora-model`；
-     `mitmora-api`、`mitmora-mcp` 只依赖 `mitmora-runtime` 和 `mitmora-model`；
+     `mitmora-ui`、`mitmora-mcp` 只依赖 `mitmora-runtime` 和 `mitmora-model`（ADR-0009 前为 `mitmora-api`）；
    - 任何 crate 不得依赖 `xtask`；
-   - 外部依赖隔离：`mitmproxy` 只在 capture，`tauri` 只在 desktop，`windows`/`windows-sys`/`winreg`
+   - 外部依赖隔离：`mitmproxy` 只在 capture，`egui`/`eframe`/`egui_extras` 只在 ui（ADR-0009 前为 `tauri` 只在 desktop），`rmcp` 只在 mcp，`windows`/`windows-sys`/`winreg`
      只在 platform，`anyhow` 只在 apps 和 xtask（开发依赖不受此限）；`mitmora-model` 不得依赖 tokio；
    - 除 platform、capture 外，每个 crate 根文件必须有 `#![forbid(unsafe_code)]`；
    - workspace 里的包必须登记在层级表中。

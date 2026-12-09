@@ -13,8 +13,8 @@
 - [x] 按 ARCHITECTURE.md 建空 crate（只有 `lib.rs` 和模块文档）、`apps/` 两个空二进制
 - [x] `xtask`：`ci`、`check-layers`（读取 `cargo metadata`，按层级表校验依赖方向、外部依赖隔离、`forbid(unsafe_code)`）
 - [x] `deny.toml`：许可证白名单、禁止 OpenSSL/native-tls、只允许 mitmproxy_rs 这一个 git 源
-- [x] `web/` 初始化：pnpm、Vite、React、TypeScript strict、ESLint、Prettier、Vitest、i18n（i18next，zh-CN/en）
-- [x] GitHub：`ci.yml`（rust 双平台、deny、web；coverage/e2e/gen-api 随 M1/M5 加入）、Issue/PR 模板、`CODEOWNERS`、Dependabot
+- [x] ~~`web/` 初始化：pnpm、Vite、React、TypeScript strict、ESLint、Prettier、Vitest、i18n~~（已按 ADR-0009 移除，改为原生界面）
+- [x] GitHub：`ci.yml`（rust 双平台、deny；coverage 随 M1 加入）、Issue/PR 模板、`CODEOWNERS`、Dependabot
 - [x] 开源文件：`LICENSE`（MIT）、`README.md`/`README.en.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、
       `SECURITY.md`（漏洞私下报告方式）、`THIRD_PARTY_NOTICES.md`、`CHANGELOG.md`（git-cliff 配置 `cliff.toml`）
 - [x] ADR-0001 ~ ADR-0005
@@ -61,24 +61,24 @@
 - [ ] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie —— FR-RULE-001~006
 - [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
 
-## M5 API 与 Web 界面 MVP
+## M5 原生界面 MVP（egui，ADR-0009）
 
-- [ ] `mitmora-api`：鉴权中间件（令牌 + Host/Origin）、REST、事件 WebSocket、OpenAPI、内嵌静态资源
-- [ ] `cargo xtask gen-api`，CI 检查前端类型未过期
+- [ ] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
+      中文输入法、托盘实现、界面 i18n 库；结论回写 ADR-0009
+- [ ] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
 - [ ] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
-- [ ] 前端：流量列表（虚拟滚动）、详情、过滤、WebSocket 视图、拦截编辑、重放、标记备注、删除清空、对比、
-      复制为 cURL 等、设置页、中英文、深浅色 —— FR-VIEW-*、FR-ACT-*、FR-UI-*
+- [ ] `mitmora-ui`：主题与图标、流量列表（只布局可见行）、详情、过滤、WebSocket 视图、拦截编辑、重放、
+      标记备注、删除清空、对比、复制为 cURL 等、设置页、中英文、深浅色 —— FR-VIEW-*、FR-ACT-*、FR-UI-*
+- [ ] `mitmora-desktop` 最小组装：runtime + 界面窗口，能经代理抓到流量并显示
 - [ ] TLS 失败提示与一键忽略 —— FR-TLS-006；证书下载页 —— FR-TLS-010
-- [ ] `mitmora run --web` —— FR-CLI-003
-- [ ] Playwright e2e；性能用例：灌入 10 万条流量测列表与过滤 —— FR-VIEW-002
+- [ ] 界面测试：视图模型单测 + `egui_kittest`；性能用例：灌入 10 万条流量测列表滚动与过滤 —— FR-VIEW-002
 
 ## M6 桌面版与 Windows 集成
 
-- [ ] ADR-0007 桌面壳选型
 - [ ] `mitmora-platform`：SystemProxy（含恢复记录、异常退出恢复）、CertTrust、NetInfo、Elevation、
       SingleInstance —— FR-SYS-001/002/004/005、FR-TLS-009
 - [ ] 自动链式上游（检测已有系统代理）—— FR-MODE-004
-- [ ] `mitmora-desktop`：窗口、托盘、关闭到托盘、WebView2 缺失回退 —— FR-SYS-003/006
+- [ ] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
 - [ ] 便携/安装两种数据目录 —— FR-SYS-008
 - [ ] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
 - [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包

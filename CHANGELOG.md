@@ -9,4 +9,6 @@ All notable changes to this project are documented in this file. It is generated
 ### Features
 
 - Repository skeleton: Rust workspace with layered crates, `cargo xtask ci` and `check-layers`,
-  web frontend scaffold with i18n, CI workflow (milestone M0)
+  CI workflow (milestone M0)
+- Native egui user interface and MCP as the external interface replace the planned web UI and
+  REST API (ADR-0009)

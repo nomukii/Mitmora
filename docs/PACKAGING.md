@@ -1,6 +1,6 @@
 # Mitmora 构建、打包与发布
 
-> 状态：v0.1 草案（2026-12-07）。下面的 YAML 是骨架，实现时以能跑通为准，并把实际文件回写到这里的要点中。
+> 状态：v0.2 草案（2026-12-09，按 ADR-0009 去掉 Web 前端与 Tauri）。下面的 YAML 是骨架，实现时以能跑通为准，并把实际文件回写到这里的要点中。
 
 ## 1. 产物
 
@@ -19,25 +19,25 @@
 
 ## 2. 单文件的实现要点
 
-- **前端资源内嵌**：`web/dist` 由 `mitmora-api` 用 `rust-embed` 编进二进制；桌面窗口加载本地 API 地址。
+- **原生界面**：界面由 `mitmora-ui`（egui）直接编译进 exe，没有前端资源、没有 WebView2 依赖（ADR-0009）。
+  中文字体运行时读取系统字体，不打包进 exe。
 - **静态 CRT**：`.cargo/config.toml` 中
   ```toml
   [target.x86_64-pc-windows-msvc]
   rustflags = ["-C", "target-feature=+crt-static"]
   ```
   使 exe 不依赖 VC++ 运行库。
-- **WebView2**：Windows 11 自带；Windows 10 多数已安装。便携版检测不到 WebView2 时用系统浏览器打开界面
-  （FR-SYS-006）；安装包配置为内嵌 WebView2 引导程序，缺失时自动安装。
 - **WinDivert（本机抓包）**：CI 下载固定版本的 WinDivert 发行包并校验 SHA256，放到
   `crates/mitmora-capture/assets/`（git 忽略），`include_bytes!` 编入（feature `local-capture`）；
   运行时释放到 `<数据目录>\bin\windivert-<版本>\` 再启动重定向器。WinDivert 为 LGPLv3/GPLv2 双许可，
   作为独立文件分发，在 `THIRD_PARTY_NOTICES.md` 中声明并附许可文本。
-- **图标与版本信息**：通过 Tauri 配置（桌面版）和 `winresource`（CLI）写入 exe 资源（图标、产品名、版本号）。
+- **图标与版本信息**：桌面版和 CLI 都用 `winresource`（build script）写入 exe 资源（图标、产品名、版本号）；
+  桌面版另设 `windows_subsystem = "windows"`，不弹控制台窗口。
 
 ## 3. 版本号
 
 - 单一来源：根 `Cargo.toml` 的 `[workspace.package] version`，所有 crate 用 `version.workspace = true`；
-  Tauri 配置与 `web/package.json` 的版本由 `cargo xtask bump <ver>` 同步修改。
+  安装包脚本（NSIS/WiX）中的版本由 `xtask dist` 在构建时从 workspace 版本注入，不手写。
 - 发布流程：`cargo xtask bump 0.3.0` → 生成 CHANGELOG（git-cliff，基于 Conventional Commits）→ PR 合并 →
   在 main 上打 `v0.3.0` tag → release 工作流自动构建并创建 **草稿** Release → 人工检查后发布。
 - release 工作流第一步校验 tag 与 workspace 版本一致，不一致直接失败。
@@ -90,32 +90,11 @@ jobs:
       - uses: actions/checkout@<sha>
       - uses: EmbarkStudios/cargo-deny-action@<sha>
 
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@<sha>
-      - uses: pnpm/action-setup@<sha>
-      - uses: actions/setup-node@<sha>
-        with: { node-version-file: web/.nvmrc, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
-      - run: pnpm -C web install --frozen-lockfile
-      - run: pnpm -C web lint
-      - run: pnpm -C web typecheck
-      - run: pnpm -C web test
-      - run: cargo xtask gen-api --check   # 前端 API 类型与后端 OpenAPI 一致
-      - run: pnpm -C web build
-
-  e2e:
-    needs: [rust, web]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@<sha>
-      # 构建 web + mitmora-cli，Playwright 启动 `mitmora run --web --data-dir <临时目录>` 跑界面测试
-      - run: cargo xtask e2e
 ```
 
 说明：
-- M0 已落地的实际文件见 `.github/workflows/ci.yml`：rust（Windows + Linux）、deny、web 三个 job。
-  coverage 在 M1 有实际代码后加入，`gen-api --check` 与 e2e 在 M5 加入。
+- M0 已落地的实际文件见 `.github/workflows/ci.yml`：rust（Windows + Linux）、deny 两个 job。
+  coverage 在 M1 有实际代码后加入。界面测试（`egui_kittest`）随 `cargo test` 一起跑，不需要单独的 job。
 - 所有 job 不修改系统代理、不装证书、不需要管理员；平台相关的 `#[ignore]` 测试不在 CI 跑。
 - 依赖 mitmproxy_rs 的 `mitmora-capture` 在 Windows 上编译测试；Linux 上编译其跨平台部分。
 - `fuzz` 另开定时工作流（每晚，每个目标跑固定时长），不阻塞 PR。
@@ -136,11 +115,8 @@ jobs:
       SIGNING_ENABLED: ${{ secrets.SIGNING_ENABLED }}   # job 级 env，step 的 if 才能读到
     steps:
       - uses: actions/checkout@<sha>
-      - uses: dtolnay/rust-toolchain@<sha>
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@<sha>
-      - uses: pnpm/action-setup@<sha>
-      - uses: actions/setup-node@<sha>
-        with: { node-version-file: web/.nvmrc, cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
 
       - name: verify tag matches workspace version
         run: cargo xtask verify-version "${{ github.ref_name }}"
@@ -148,13 +124,8 @@ jobs:
       - name: fetch WinDivert (pinned + sha256)
         run: cargo xtask fetch-windivert
 
-      - name: build web
-        run: |
-          pnpm -C web install --frozen-lockfile
-          pnpm -C web build
-
       - name: installers (NSIS + MSI)
-        run: cargo xtask dist installers      # 内部调用 tauri build --bundles nsis,msi
+        run: cargo xtask dist installers      # 内部调用 makensis（NSIS）和 WiX 工具链生成安装包
 
       - name: portable exe
         run: cargo xtask dist portable        # cargo build -p mitmora-desktop --release --features portable
@@ -187,7 +158,7 @@ jobs:
 
 ## 6. 安装包细节
 
-- NSIS：`installMode = currentUser`（默认）/ 可选 `both`；开始菜单快捷方式；卸载时询问是否删除用户数据
+- NSIS：仓库内维护 `.nsi` 脚本，由 xtask 注入版本与文件列表；默认仅当前用户安装（免管理员）/ 可选所有用户；开始菜单快捷方式；卸载时询问是否删除用户数据
   （默认保留，CA 私钥在里面）；卸载前若系统代理指向本程序，先恢复。
 - MSI：WiX 生成，提供中英文两个包。
 - 升级：安装包覆盖安装保持数据目录不变；升级前通过单实例机制通知运行中的实例退出。
@@ -196,7 +167,6 @@ jobs:
 ## 7. 本地复现
 
 ```powershell
-pnpm -C web install; pnpm -C web build
 cargo xtask fetch-windivert
 cargo xtask dist all      # 产物在 target\dist\
 cargo xtask smoke target\dist

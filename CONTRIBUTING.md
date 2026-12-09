@@ -12,10 +12,9 @@
 
 ```powershell
 cargo xtask ci              # 提交 PR 前必须全部通过
-cargo xtask ci --rust-only  # 只跑 Rust 部分
 cargo xtask check-layers    # 只检查依赖方向
 cargo test -p mitmora-proto # 单个 crate 的测试
-pnpm -C web dev             # 前端开发服务器
+cargo run -p mitmora-desktop # 运行桌面版
 ```
 
 需要先安装 `cargo install cargo-deny --locked`。

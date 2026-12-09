@@ -1,6 +1,6 @@
 # ADR-0004 前后端只走 HTTP/WS API，桌面壳不承载业务 IPC
 
-- 状态：已接受
+- 状态：已被 [ADR-0009](0009-native-egui-ui-and-mcp.md) 取代（2026-12-09）
 - 日期：2026-12-07
 - 相关：FR-CLI-003、FR-MCP-*、NFR-SEC-001、NFR-MAINT-004、ARCHITECTURE.md §1、§5（mitmora-api）
 

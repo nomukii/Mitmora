@@ -22,8 +22,8 @@ We aim to acknowledge reports within 7 days and will coordinate disclosure with 
 
 特别关注 / Of particular interest:
 
-- 本地 API、Web 界面、MCP 服务器的访问控制绕过（令牌、`Host`/`Origin` 校验、DNS 重绑定）
-  / Access-control bypasses of the local API, web UI or MCP server
+- MCP 服务器的访问控制绕过（令牌、`Host`/`Origin` 校验、DNS 重绑定）
+  / Access-control bypasses of the MCP server
 - CA 私钥泄露（文件权限、日志、导出）/ Leaks of the CA private key
 - 解析网络输入时的崩溃或无界内存分配 / Crashes or unbounded allocation when parsing network input
 - 系统代理未能恢复导致的断网 / Failing to restore the system proxy

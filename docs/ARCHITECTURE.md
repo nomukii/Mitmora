@@ -1,6 +1,6 @@
 # Mitmora 架构文档
 
-> 状态：v0.1 草案（2026-12-07）。改 crate 边界、公共 trait、依赖方向时必须同步更新本文件。
+> 状态：v0.2 草案（2026-12-09，按 ADR-0009 改为原生 egui 界面）。改 crate 边界、公共 trait、依赖方向时必须同步更新本文件。
 
 ## 1. 设计原则
 
@@ -10,10 +10,10 @@
    用字节和结构体做输入输出；IO 由上层驱动。这样大部分代码可以用快照测试和 fuzz 覆盖。
 3. **依赖倒置**：上层需要的能力（系统代理、证书库、存储、时钟）由使用方定义 trait，
    具体实现由 `apps/` 组装时注入；测试注入假实现。
-4. **把不稳定的外部依赖关进笼子**：mitmproxy_rs（git 依赖、无 crates.io 发布）、Tauri、
-   Windows API 各自只出现在一个 crate 里，替换时影响面最小。
-5. **一个后端，多个前端**：桌面窗口、浏览器、CLI、MCP 都调用同一个服务层（`mitmora-runtime`），
-   界面通过 `/api/v1` 访问。
+4. **把不稳定的外部依赖关进笼子**：mitmproxy_rs（git 依赖、无 crates.io 发布）、egui、
+   rmcp、Windows API 各自只出现在一个 crate 里，替换时影响面最小。
+5. **一个服务层，多个入口**：原生界面、CLI、MCP 都在进程内调用同一个服务层（`mitmora-runtime`）。
+   没有 Web 界面和 REST API；对外（给其他 agent）只暴露 MCP（ADR-0009）。
 
 ## 2. 参考基线
 
@@ -50,13 +50,12 @@ mitmora/
 │  ├─ mitmora-platform/      # L2 操作系统集成（系统代理、证书信任、网卡、提权、单实例）
 │  ├─ mitmora-addons/        # L3 内置插件（拦截、规则、重放、导出到控制台…）
 │  ├─ mitmora-runtime/       # L4 组装与服务层（对外的 Service trait）
-│  ├─ mitmora-api/           # L5 HTTP/WS API + 静态资源（axum）
-│  └─ mitmora-mcp/           # L5 MCP 服务器（rmcp）
+│  ├─ mitmora-ui/            # L5 原生界面（egui/eframe）
+│  └─ mitmora-mcp/           # L5 MCP 服务器（rmcp），对外唯一接口
 ├─ apps/
 │  ├─ mitmora-cli/           # L6 二进制 `mitmora`
-│  └─ mitmora-desktop/       # L6 二进制 `Mitmora`（Tauri 2 壳）
-├─ web/                       # 前端（pnpm、Vite、React、TypeScript）
-├─ xtask/                     # cargo xtask：ci、check-layers、gen-api、dist、bench
+│  └─ mitmora-desktop/       # L6 二进制 `Mitmora`（组装 runtime + 界面 + 托盘）
+├─ xtask/                     # cargo xtask：ci、check-layers、dist、bench
 ├─ tests/                     # 跨 crate 集成测试、fixtures（含 mitmproxy 生成的夹具和生成脚本）
 ├─ fuzz/                      # cargo-fuzz 目标
 └─ docs/
@@ -67,7 +66,7 @@ mitmora/
 ```
 L6  apps/mitmora-cli   apps/mitmora-desktop
         │                      │
-L5  mitmora-api        mitmora-mcp
+L5  mitmora-ui         mitmora-mcp
         └──────────┬───────────┘
 L4           mitmora-runtime
      ┌──────────┬──┴───────┬────────────┬─────────────┐
@@ -87,10 +86,10 @@ L0                         mitmora-model
   例外需写 ADR 并加入 xtask 白名单。
 - `mitmora-platform` 不依赖任何 `mitmora-*` crate（它是纯 OS 适配层）。
 - `mitmora-capture` 只依赖 `mitmora-model` 和 mitmproxy_rs，对外暴露与 mitmproxy_rs 无关的类型。
-- `mitmora-api` 与 `mitmora-mcp` 只依赖 `mitmora-runtime` 的公共服务接口和 `mitmora-model`，
+- `mitmora-ui` 与 `mitmora-mcp` 只依赖 `mitmora-runtime` 的公共服务接口和 `mitmora-model`，
   不直接依赖引擎内部 crate。
 - 允许的跨层“向上”通信只有两种：下层定义 trait 由上层实现；下层发事件（channel）。
-- 外部依赖隔离：`mitmproxy`（mitmproxy_rs）只在 `mitmora-capture`，`tauri` 只在 `mitmora-desktop`，
+- 外部依赖隔离：`mitmproxy`（mitmproxy_rs）只在 `mitmora-capture`，`egui`/`eframe`/`egui_extras` 只在 `mitmora-ui`，`rmcp` 只在 `mitmora-mcp`，
   `windows`/`windows-sys`/`winreg` 只在 `mitmora-platform`，`anyhow` 只在 `apps/` 和 `xtask`；
   `mitmora-model` 不依赖 tokio。
 - 除 `mitmora-platform`、`mitmora-capture` 外，每个 crate 根文件都有 `#![forbid(unsafe_code)]`。
@@ -157,7 +156,7 @@ mitmproxy 过滤表达式：`winnow` 或手写递归下降解析为 AST，`Filte
 
 `trait ContentView { fn name(); fn should_render(&ContentType, &[u8]) -> Priority; fn render(&[u8]) -> View }`，
 内置 JSON、XML/HTML、URL 编码表单、multipart、图片元信息、JavaScript/CSS 美化、protobuf（无 schema 解析）、
-msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，前端负责渲染。
+msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界面负责渲染。
 对应 mitmproxy：`contentviews/`、mitmproxy_rs 的 `mitmproxy-contentviews`。
 
 ### L1 `mitmora-formats`
@@ -251,43 +250,39 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
   proxy、capture，把 store 接到 proxy 的 sink 上。
-- 对外服务 trait（API、MCP、桌面壳都只用这些）：
+- 对外服务 trait（界面、MCP、CLI 都只用这些）：
   `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，
   带“禁止修改”名单供 MCP 用）、`SystemService`（系统代理、证书、局域网地址）、`EventService`（事件订阅）。
 - 数据目录解析（便携版 / 安装版，见 PACKAGING.md）、配置文件加载保存（TOML）、日志初始化不在这里
   （日志初始化属于 apps）。
 
-### L5 `mitmora-api`
+### L5 `mitmora-ui`
 
-- axum：`/api/v1/...` REST + `/api/v1/events` WebSocket；静态资源用 `rust-embed` 内嵌 `web/dist`。
-- 鉴权中间件：令牌（启动时生成，桌面壳通过 URL 片段传入，前端存于内存/会话）、`Host`/`Origin` 校验。
-- `utoipa` 生成 OpenAPI，`cargo xtask gen-api` 导出 `web/src/api/schema.ts`。
-- 资源概览：
-  - `GET /flows?filter=&cursor=&limit=`、`GET /flows/{id}`、`PATCH /flows/{id}`、`DELETE /flows/{id}`、
-    `DELETE /flows`
-  - `GET /flows/{id}/{request|response}/content?view=auto|raw|json|...`
-  - `POST /flows/{id}/{resume|kill|replay|duplicate|revert}`、`POST /flows/resume-all`
-  - `GET/PATCH /options`、`GET /options/schema`
-  - `GET/POST/DELETE /modes`、`GET /modes/{id}/wireguard-config`
-  - `GET/PUT /system/proxy`、`GET/POST/DELETE /system/cert`、`GET /system/lan-addresses`
-  - `POST /import`、`GET /export?format=mitm|har&filter=`
-  - `GET /events`（WebSocket，消息 `{"type":"flow.added","data":{...}}` 等，可带过滤订阅）
+- 原生界面（egui/eframe，ADR-0009），唯一可以依赖 egui 的 crate。只依赖 `mitmora-runtime` 和
+  `mitmora-model`，在进程内调用服务 trait。
+- 结构：`theme`（配色、圆角、间距、深浅色跟随系统）、`i18n`（zh-CN 默认、en）、各视图
+  （流量列表、详情、过滤栏、拦截编辑、规则、模式与 WireGuard 二维码、设置、MCP 开关与接入说明）。
+- 每个视图分为“视图模型”（纯数据 + 动作，可单测）和“绘制”（egui 代码）。耗时工作（过滤、
+  搜索、包体解码、导入导出）交给后台任务，界面线程只读结果，事件到达时请求重绘。
+- 大列表只布局可见行（`egui_extras` 表格 / `ScrollArea::show_rows`），目标 10 万条流量不卡。
+- 中文字体运行时加载系统字体，字体路径由调用方（desktop 组装时从 `mitmora-platform` 取）传入。
 
 ### L5 `mitmora-mcp`
 
-- 基于官方 Rust SDK `rmcp`，Streamable HTTP 传输。
+- Mitmora 对其他 agent 的唯一对外接口（ADR-0009）。基于官方 Rust SDK `rmcp`，Streamable HTTP 传输，
+  默认只监听 `127.0.0.1`，要求访问令牌并校验 `Host`/`Origin`。
 - 工具与 mitmproxy-MCP `addon.py` 对齐（REQUIREMENTS FR-MCP-002），每个工具是 `FlowService` 等服务
   接口上的一层薄包装；只读模式只注册查询工具；`set_option` 使用 `OptionService` 的禁止名单。
+- 桌面版和 CLI 都可以开启；界面里的操作和 MCP 的操作走同一个服务层，结果互相可见。
 
 ### L6 `apps/`
 
 - `mitmora-cli`（`mitmora.exe`）：`clap` 解析命令行，初始化 `tracing`，构建 runtime，按参数启动
-  API/MCP，前台运行直到 Ctrl+C，退出时恢复系统代理。子命令：`run`、`cert`、`selftest`、`redirector`（内部用）。
+  MCP，前台运行直到 Ctrl+C，退出时恢复系统代理。子命令：`run`、`cert`、`selftest`、`redirector`（内部用）。
 - `mitmora-desktop`（`Mitmora.exe`；Cargo 二进制名为 `mitmora-desktop`，避免非 snake_case 的 crate 名，
-  打包时改名）：Tauri 2 壳。启动 runtime + API（随机端口 + 令牌），窗口加载
-  `http://127.0.0.1:<port>/#token=...`；托盘、单实例、关闭到托盘、WebView2 缺失时用系统浏览器打开。
-  **不实现任何业务逻辑**。
+  打包时改名）：初始化日志，构建 runtime，按设置启动 MCP，从 `mitmora-platform` 取字体路径和单实例锁，
+  调用 `mitmora-ui` 打开窗口；托盘、关闭到托盘。**不实现任何业务逻辑**。
 
 ## 6. 关键数据流
 
@@ -303,7 +298,7 @@ NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；Upgrade: websocket → W
 Http1Layer 每个请求：
     request_headers 钩子 → 读包体（或流式）→ request 钩子（拦截可能在此挂起）
     → 发往上游 → response_headers 钩子 → 读包体 → response 钩子 → 回写客户端
-每个钩子节点：Flow 快照 → FlowSink(store) → StoreEvent → API WebSocket → 界面
+每个钩子节点：Flow 快照 → FlowSink(store) → StoreEvent → EventService（channel）→ 界面重绘 / MCP
 ```
 
 ### 6.2 拦截
@@ -311,8 +306,8 @@ Http1Layer 每个请求：
 ```
 intercept 插件在 request 钩子中判定匹配 → flow.intercepted = true，注册 oneshot
 → 推送快照（界面显示“已拦截”）→ 连接任务 await
-界面 PATCH 修改 → FlowService 通过 FlowControl 修改挂起中的流量
-界面 POST resume → oneshot 发送 Resume → 连接任务继续；kill → 返回错误并断开
+界面或 MCP 调用 FlowService 修改 → FlowService 通过 FlowControl 修改挂起中的流量
+界面或 MCP 调用 resume → oneshot 发送 Resume → 连接任务继续；kill → 返回错误并断开
 ```
 
 ### 6.3 Addon 钩子
@@ -346,8 +341,8 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | TLS | rustls + rcgen + webpki-roots / rustls-native-certs | 不用 OpenSSL |
 | HTTP/1 解析 | httparse | 自己实现分帧，保留原始头 |
 | HTTP/2 | h2 | 直接用 h2，不经过 hyper，避免头部被规范化 |
-| HTTP 服务（API） | axum | 只用于本地 API |
-| WebSocket（API 和测试） | tokio-tungstenite | 被代理流量的 WebSocket 帧用自己的 sans-IO 实现 |
+| HTTP 服务 | 由 rmcp 的 Streamable HTTP 传输决定 | 只用于 MCP，不提供 REST API |
+| WebSocket（测试客户端） | tokio-tungstenite | 被代理流量的 WebSocket 帧用自己的 sans-IO 实现 |
 | DNS | hickory-resolver / hickory-proto | 与 mitmproxy_rs 一致 |
 | 包源 | mitmproxy_rs（git） | `mitmproxy = { git = "https://github.com/mitmproxy/mitmproxy_rs", rev = "<commit>" }`，`deny.toml` 只允许这一个 git 源 |
 | MCP | rmcp | 官方 Rust SDK |
@@ -355,8 +350,9 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | 错误 | thiserror（库）、anyhow（apps） | |
 | 日志 | tracing、tracing-subscriber、tracing-appender | 日志文件按天滚动存数据目录 |
 | CLI | clap（derive） | |
-| 桌面 | Tauri 2 + 官方 single-instance 插件 | 待 ADR 确认 |
-| 测试 | insta、proptest、criterion、cargo-fuzz、reqwest | |
+| 界面 | egui + eframe + egui_extras | ADR-0009；渲染后端（glow/wgpu）与托盘实现 M5 选定 |
+| 界面 i18n | 候选 rust-i18n / fluent | M5 选定 |
+| 测试 | insta、proptest、criterion、cargo-fuzz、reqwest、egui_kittest | |
 
 升级 mitmproxy_rs 的流程：在 `../reference/mitmproxy_rs` 看变更日志 → 改 rev → 跑
 `mitmora-capture` 测试和手动 WireGuard/本机抓包验证 → 在 PR 中记录新旧版本。
@@ -367,8 +363,8 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - **数据目录**：便携版 `<exe 目录>\mitmora-data\`，安装版 `%APPDATA%\Mitmora\`；
   CLI 可用 `--data-dir` 覆盖。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
   `sessions/`、`bin/`（释放的驱动）、`proxy-restore.json`。
-- **错误展示**：服务层错误带稳定的错误码（`snake_case` 字符串）和可本地化的消息参数，前端按错误码翻译。
-- **国际化**：后端不产出界面文案，只产出错误码和参数；前端负责翻译。CLI 输出用英文。
+- **错误展示**：服务层错误带稳定的错误码（`snake_case` 字符串）和可本地化的消息参数，界面按错误码翻译。
+- **国际化**：后端不产出界面文案，只产出错误码和参数；界面（`mitmora-ui`）负责翻译。CLI 输出用英文。
 - **可观测性**：`tracing` span 以连接 ID、流量 ID 为字段；界面“日志”面板订阅 WARN 以上事件。
 - **关闭流程**：Ctrl+C / 托盘退出 / 系统关机 → 停止接受新连接 → 恢复系统代理 → 等待在途连接（超时 3 s）→ 退出。
 
@@ -382,7 +378,7 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | 引擎集成 | `crates/mitmora-proxy/tests/` | duplex 流驱动连接任务，无真实 socket |
 | 端到端 | `tests/e2e/` | 真实监听端口 + 本地上游（`tests/support` 提供测试 CA、HTTP/1/2/WS 上游服务器）+ 真实客户端 |
 | 兼容 | `tests/fixtures/mitmproxy/` | mitmproxy 生成的流量文件、CA 文件，含生成脚本与版本号 |
-| 界面 | `web/` Vitest、Playwright | Playwright 启动 `mitmora-cli --web --data-dir <临时目录>` |
+| 界面 | `crates/mitmora-ui` | 视图模型单元测试（无窗口）；`egui_kittest` 交互与快照测试 |
 | 平台 | `mitmora-platform` `#[ignore]` 测试 | 需真实注册表/证书库/管理员，手动运行，使用测试注册表键 |
 
 ## 10. 架构决策记录（ADR）
@@ -392,8 +388,9 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0001 使用 Rust workspace 多 crate 分层，CI 强制依赖方向
 - ADR-0002 协议解析 sans-IO，连接编排 async/await（不照搬 mitmproxy 命令/事件模型）
 - ADR-0003 mitmproxy_rs 以 git 依赖固定 commit，仅 `mitmora-capture` 可依赖
-- ADR-0004 前后端只走 HTTP/WS API，桌面壳不承载业务 IPC
+- ADR-0004 前后端只走 HTTP/WS API，桌面壳不承载业务 IPC（已被 ADR-0009 取代）
 - ADR-0005 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2
 - ADR-0006 流量存储：内存索引 + 大包体落盘（M1）
-- ADR-0007 桌面壳选型（M6 前）
+- ADR-0007 桌面壳选型（已由 ADR-0009 决定，不再单独编写）
 - ADR-0008 本机抓包重定向器的分发形式（M7 前）
+- ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
