@@ -43,6 +43,14 @@ pub enum Error {
         /// What went wrong.
         message: String,
     },
+    /// A WebSocket peer broke the protocol; the connection must be closed with `code`.
+    #[error("WebSocket error: {message}")]
+    WebSocket {
+        /// The close code to send (RFC 6455 section 7.4.1).
+        code: u16,
+        /// What went wrong.
+        message: &'static str,
+    },
     /// The decoded body would exceed the size limit.
     #[error("decoded body exceeds {limit} bytes")]
     DecodedBodyTooLarge {
