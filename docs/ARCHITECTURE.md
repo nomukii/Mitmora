@@ -132,7 +132,9 @@ L0                         mitmora-model
 - `http2`：对 `h2` crate 的适配。`h2` 需要 `AsyncRead + AsyncWrite`，因此这里提供
   “把 h2 连接跑在任意流上”的帮助函数和 `Headers`/伪头之间的转换，本模块是 L1 中唯一用到 tokio 的部分
   （只用 `io` trait，不起任务）。
-- `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate（P1）。
+- `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate。`Reader` 从一端读出完整消息与控制帧，
+  `Writer` 为另一端生成帧（未改动的消息沿用原分片大小；对端窗口小于 15 位时改发不压缩消息，
+  RFC 7692 允许）。
 - `encoding`：gzip/deflate/br/zstd 解码与编码。
 - `dns`：DNS 报文解析（基于 `hickory-proto`），用于 DNS 流量展示。
 
@@ -196,7 +198,8 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `tokio::io::duplex`。
 - `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。已有钩子：`client_connected`、
   `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
-  `request_headers`、`request`、`response_headers`、`response`、`error`。
+  `request_headers`、`request`、`response_headers`、`response`、`error`、`websocket_start`、
+  `websocket_message`（可改写或丢弃消息）、`websocket_end`。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
@@ -326,7 +329,9 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 客户端 ──ClientHello──▶ TlsLayer: peek → 解析 SNI/ALPN → 钩子 tls_clienthello
     ├─ host 命中 ignore_hosts → 透传原始 TCP（记录 TcpFlow 可选）
     └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手
-NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；Upgrade: websocket → WebSocketLayer
+NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；101 + Upgrade: websocket（且 `websocket` 选项开启）
+    → WebSocketLayer：websocket_start → 每条消息 websocket_message → 关闭时 websocket_end；
+    其他 101 → 原始字节透传
 Http1Layer 每个请求：
     request_headers 钩子 → 读包体（或流式）→ request 钩子（拦截可能在此挂起）
     → 发往上游 → response_headers 钩子 → 读包体 → response 钩子 → 回写客户端

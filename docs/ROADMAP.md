@@ -50,7 +50,7 @@
 ## M3 HTTP/2、WebSocket、编码、流式
 
 - [ ] HTTP/2 双侧（客户端 ALPN h2 ↔ 上游 h2/http1 降级），每个 stream 一条流量 —— FR-PROTO-003
-- [ ] WebSocket 升级与消息记录 —— FR-PROTO-004
+- [x] WebSocket 升级与消息记录（含 permessage-deflate，插件可改写/丢弃消息；注入消息随 M5 服务层做）—— FR-PROTO-004
 - [x] 内容编码解码（gzip/deflate/br/zstd）—— FR-PROTO-005
 - [x] `stream_large_bodies`、`body_size_limit`；流式包体只保留前 64 KiB（`store_streamed_bodies`
       可改为全量保留）—— FR-PROTO-008
