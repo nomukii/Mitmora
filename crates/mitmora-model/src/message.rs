@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use bytes::Bytes;
 
-use crate::authority::host_port;
+use crate::authority::{host_port, split_host_port};
 use crate::{Body, Headers};
 
 /// An HTTP request.
@@ -115,6 +115,27 @@ impl Request {
             return Some(&self.authority);
         }
         self.headers.get("host")
+    }
+
+    /// The host named by the `Host` header (or `:authority`), else [`Request::host`]
+    /// (mitmproxy `Request.pretty_host`). A header that is not a valid authority is used as it
+    /// is, as mitmproxy does.
+    pub fn pretty_host(&self) -> Cow<'_, str> {
+        let Some(authority) = self.host_header().filter(|authority| !authority.is_empty()) else {
+            return Cow::Borrowed(&self.host);
+        };
+        let host = std::str::from_utf8(authority)
+            .ok()
+            .and_then(split_host_port)
+            .map(|(host, _)| {
+                host.strip_prefix('[')
+                    .and_then(|host| host.strip_suffix(']'))
+                    .unwrap_or(host)
+            });
+        match host {
+            Some(host) => Cow::Borrowed(host),
+            None => String::from_utf8_lossy(authority),
+        }
     }
 
     /// The full URL built from scheme, host, port and path (mitmproxy `Request.url`).
@@ -226,6 +247,26 @@ mod tests {
     fn url_uses_host_and_non_default_port() {
         assert_eq!(request().url(), "http://example.com:8080/a?b=1");
         assert_eq!(request().pretty_url(), "http://alias.test/a?b=1");
+    }
+
+    #[test]
+    fn pretty_host_prefers_the_host_header_without_its_port() {
+        let host = |header: &str| {
+            let mut request = request();
+            request.headers.set("host", header.to_owned());
+            request.pretty_host().into_owned()
+        };
+        assert_eq!(host("alias.test:8443"), "alias.test");
+        assert_eq!(host("[::1]:80"), "::1");
+        assert_eq!(
+            host("bad:port"),
+            "bad:port",
+            "used as it is, like mitmproxy"
+        );
+        assert_eq!(host(""), "example.com");
+        let mut no_header = request();
+        no_header.headers.remove("host");
+        assert_eq!(no_header.pretty_host(), "example.com");
     }
 
     #[test]

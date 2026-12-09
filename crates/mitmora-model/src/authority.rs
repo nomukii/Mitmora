@@ -35,7 +35,7 @@ pub fn parse_authority(authority: &[u8]) -> Result<(String, Option<u16>), Invali
 }
 
 /// Mirrors `^(?P<host>[^:]+|\[.+\])(?::(?P<port>\d+))?$`.
-fn split_host_port(text: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn split_host_port(text: &str) -> Option<(&str, Option<&str>)> {
     let (host, rest) = if text.starts_with('[') {
         let end = text.rfind(']')?;
         let (host, rest) = text.split_at(end + 1);
