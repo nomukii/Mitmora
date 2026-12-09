@@ -28,15 +28,17 @@ use mitmora_model::{
     ClientConn, FlowError, HttpFlow, Request, Response, ServerConn, WebSocketData,
 };
 use mitmora_proto::http1::{
-    BodySize, connection_close, encode_response_head, error_response, expected_body_size,
+    BodyDecoder, BodySize, connection_close, encode_response_head, error_response,
+    expected_body_size,
 };
 use rustls_pki_types::ServerName;
 use tokio::io::AsyncWriteExt;
 
 use self::request::{Failure, prepare_request};
-use self::transfer::{BodyLimits, Received, receive, write_body};
+use self::transfer::{Http1Body, announced_length, write_body};
 use self::upstream::Upstream;
 use self::wire::Conn;
+use crate::body::{BodyLimits, Received, receive};
 use crate::clock::now;
 use crate::server::Context;
 use crate::stream::BoxStream;
@@ -242,9 +244,19 @@ impl Session {
         let size = expected_body_size(&flow.request, None)
             .map_err(|error| Failure::respond(400, error.to_string()))?;
         let limits = BodyLimits::new(&self.context.options);
-        let received = receive(&mut self.client, size, flow.request.stream, limits)
-            .await
-            .map_err(Failure::from_client_read)?;
+        let mut decoder = BodyDecoder::new(size);
+        let mut source = Http1Body {
+            conn: &mut self.client,
+            decoder: &mut decoder,
+        };
+        let received = receive(
+            &mut source,
+            announced_length(size),
+            flow.request.stream,
+            limits,
+        )
+        .await
+        .map_err(Failure::from_client_read)?;
         let streamed = match received {
             Received::Complete { body, trailers } => {
                 flow.request.body = body.into();
@@ -253,7 +265,8 @@ impl Session {
                 false
             }
             Received::Streaming(pending) => {
-                self.stream_request(flow, pending, limits).await?;
+                self.stream_request(flow, pending, (size, &mut decoder))
+                    .await?;
                 true
             }
         };

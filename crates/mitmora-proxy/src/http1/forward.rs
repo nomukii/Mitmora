@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use mitmora_model::{HttpFlow, Response};
 use mitmora_proto::http1::{
-    becomes_tunnel, encode_response_head, expected_body_size, parse_response_head,
+    BodyDecoder, BodySize, becomes_tunnel, encode_response_head, expected_body_size,
+    parse_response_head,
 };
 
 use super::request::Failure;
-use super::transfer::{BodyLimits, PendingBody, Received, RelayError, receive};
+use super::transfer::{Http1Body, Http1Sink, announced_length};
 use super::upstream::Upstream;
-use super::wire::ReadError;
 use super::{Delivery, Destination, Session, reusable};
+use crate::body::{BodyLimits, PendingBody, ReadError, Received, RelayError, receive};
 use crate::clock::now;
 
 /// Why a round trip to the upstream server failed.
@@ -53,13 +54,15 @@ impl Session {
         }
     }
 
-    /// Sends the request head upstream and relays the body while the client sends it.
+    /// Sends the request head upstream and relays the body, framed as `size` and partly decoded
+    /// by `decoder`, while the client sends it.
     pub(super) async fn stream_request(
         &mut self,
         flow: &mut HttpFlow,
         pending: PendingBody,
-        limits: BodyLimits,
+        (size, decoder): (BodySize, &mut BodyDecoder),
     ) -> Result<(), Failure> {
+        let limits = BodyLimits::new(&self.context.options);
         flow.request.stream = true;
         self.connect_upstream(flow).await?;
         let upstream = connected(&mut self.upstream).map_err(Failure::from)?;
@@ -69,8 +72,16 @@ impl Session {
             .send_head(&flow.request)
             .await
             .map_err(server_failed)?;
+        let mut source = Http1Body {
+            conn: &mut self.client,
+            decoder,
+        };
+        let mut sink = Http1Sink {
+            conn: &mut upstream.conn,
+            size,
+        };
         let relayed = pending
-            .relay(&mut self.client, &mut upstream.conn, limits)
+            .relay(&mut source, &mut sink, limits)
             .await
             .map_err(|error| match error {
                 RelayError::Read(error) => Failure::from_client_read(error),
@@ -142,7 +153,12 @@ impl Session {
             .map_err(|error| bad_gateway(format!("Cannot parse HTTP response: {error}")))?;
         let limits = BodyLimits::new(&self.context.options);
         let upstream = connected(&mut self.upstream)?;
-        let received = receive(&mut upstream.conn, size, response.stream, limits)
+        let mut decoder = BodyDecoder::new(size);
+        let mut source = Http1Body {
+            conn: &mut upstream.conn,
+            decoder: &mut decoder,
+        };
+        let received = receive(&mut source, announced_length(size), response.stream, limits)
             .await
             .map_err(|error| match error {
                 ReadError::TooLarge => {
@@ -162,9 +178,11 @@ impl Session {
                 encode_response_head(response, &mut head);
                 let relayed = async {
                     self.client.write(&head).await.map_err(RelayError::Write)?;
-                    pending
-                        .relay(&mut upstream.conn, &mut self.client, limits)
-                        .await
+                    let mut sink = Http1Sink {
+                        conn: &mut self.client,
+                        size,
+                    };
+                    pending.relay(&mut source, &mut sink, limits).await
                 };
                 let relayed = relayed.await.map_err(|error| {
                     let message = match error {

@@ -6,22 +6,10 @@ use bytes::{Bytes, BytesMut};
 use mitmora_proto::http1::{BodyDecoder, BodyEvent, DEFAULT_MAX_HEAD_SIZE, HeadScan, scan_head};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::body::ReadError;
 use crate::stream::{BoxStream, Prefixed};
 
 const READ_CHUNK: usize = 16 * 1024;
-
-/// Why reading a message failed.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ReadError {
-    #[error("{0}")]
-    Io(#[from] io::Error),
-    #[error("{0}")]
-    Protocol(#[from] mitmora_proto::Error),
-    #[error("connection closed in the middle of a message")]
-    Closed,
-    #[error("body exceeds the body_size_limit option")]
-    TooLarge,
-}
 
 /// A stream plus the bytes read from it but not consumed yet.
 #[derive(Debug)]
