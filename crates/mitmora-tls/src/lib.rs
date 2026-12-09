@@ -9,7 +9,13 @@
 #![warn(missing_docs)]
 
 mod authority;
+mod cert_store;
+mod client_hello;
 mod error;
 
 pub use authority::{AltName, CertificateAuthority, LeafSpec};
+pub use cert_store::CertStore;
+pub use client_hello::{
+    ClientHello, InvalidClientHello, parse_client_hello, starts_like_tls_record,
+};
 pub use error::Error;
