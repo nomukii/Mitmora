@@ -126,8 +126,9 @@ L0                         mitmora-model
 
 协议编解码，**sans-IO**：输入字节、输出事件/字节，不持有 socket。
 
-- `http1`：基于 `httparse` 的请求/响应头解析、包体分帧（Content-Length、chunked、读到关闭）、
-  组装（按原始头顺序输出）。状态机式 API：`feed(&[u8]) -> Vec<Http1Event>`。
+- `http1`：自己实现的按行请求/响应头解析（ADR-0011）、包体分帧（Content-Length、chunked、读到关闭）、
+  组装（按原始头顺序输出）。API：`scan_head` 定位头部 → `parse_request_head`/`parse_response_head`
+  → `expected_body_size` → `BodyDecoder::decode(&mut BytesMut) -> Option<BodyEvent>` 增量解码包体。
 - `http2`：对 `h2` crate 的适配。`h2` 需要 `AsyncRead + AsyncWrite`，因此这里提供
   “把 h2 连接跑在任意流上”的帮助函数和 `Headers`/伪头之间的转换，本模块是 L1 中唯一用到 tokio 的部分
   （只用 `io` trait，不起任务）。
@@ -196,7 +197,7 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
-- 引擎对外只暴露：`Proxy::new(options, addons, sinks) -> Proxy`、`start_mode`、`stop_mode`、
+- 引擎对外只暴露：`Proxy::new(options, addons) -> Proxy`、`start_mode`、`stop_mode`、
   `flow_control()`、`replay(request)`；不知道存储、界面、平台的存在。
 
 对应 mitmproxy：`proxy/`（`layer.py`、`layers/*`、`server.py`、`mode_servers.py`、`mode_specs.py`、
@@ -215,7 +216,8 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `subscribe() -> broadcast::Receiver<StoreEvent>`（`Added/Updated/Removed/Cleared`）；
   订阅者落后时收到 `Lagged`，自行全量重拉。
 - 查询：`list(filter, cursor, limit)`、`get(id)`、`count(filter)`。
-- 实现引擎定义的 `FlowSink` trait（由 runtime 接线），引擎每个钩子节点把快照推给 sink。
+- 不依赖引擎：由 runtime 注册的记录插件（实现引擎的 `Addon` trait，排在插件链最后）在各钩子节点
+  把快照写入存储（ADR-0006）。
 对应 mitmproxy：`addons/view.py`。
 
 ### L2 `mitmora-capture`
@@ -270,7 +272,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 组装层与服务接口：
 
 - `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
-  proxy、capture，把 store 接到 proxy 的 sink 上。
+  proxy、capture，把写入 store 的记录插件注册到插件链末尾。
 - 对外服务 trait（界面、MCP、CLI 都只用这些）：
   `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，
@@ -324,7 +326,7 @@ NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；Upgrade: websocket → W
 Http1Layer 每个请求：
     request_headers 钩子 → 读包体（或流式）→ request 钩子（拦截可能在此挂起）
     → 发往上游 → response_headers 钩子 → 读包体 → response 钩子 → 回写客户端
-每个钩子节点：Flow 快照 → FlowSink(store) → StoreEvent → EventService（channel）→ 界面重绘 / MCP
+每个钩子节点：Flow 快照 → 记录插件 → store → StoreEvent → EventService（channel）→ 界面重绘 / MCP
 ```
 
 ### 6.2 拦截
@@ -365,7 +367,7 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | --- | --- | --- |
 | 异步运行时 | tokio | 全项目统一 |
 | TLS | rustls + rcgen + webpki-roots / rustls-native-certs | 不用 OpenSSL |
-| HTTP/1 解析 | httparse | 自己实现分帧，保留原始头 |
+| HTTP/1 解析 | 自己实现（ADR-0011） | 宽容解析、保留原始头，分帧与请求走私校验对齐 mitmproxy |
 | HTTP/2 | h2 | 直接用 h2，不经过 hyper，避免头部被规范化 |
 | HTTP 服务 | 由 rmcp 的 Streamable HTTP 传输决定 | 只用于 MCP，不提供 REST API |
 | WebSocket（测试客户端） | tokio-tungstenite | 被代理流量的 WebSocket 帧用自己的 sans-IO 实现 |

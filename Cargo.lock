@@ -364,6 +364,10 @@ version = "0.0.0"
 [[package]]
 name = "mitmora-store"
 version = "0.0.0"
+dependencies = [
+ "mitmora-model",
+ "tokio",
+]
 
 [[package]]
 name = "mitmora-tests"
