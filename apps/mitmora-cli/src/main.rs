@@ -6,10 +6,11 @@
 
 mod args;
 mod output;
+mod paths;
 
 use anyhow::Context as _;
 use clap::Parser as _;
-use mitmora_runtime::{ConsoleConfig, Runtime, RuntimeConfig};
+use mitmora_runtime::{CaSource, ConsoleConfig, Runtime, RuntimeConfig};
 
 use crate::args::{Cli, Command, RunArgs};
 
@@ -28,8 +29,16 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         options: settings.dump,
         output: output::flow_output(),
     });
+    let data_dir = settings
+        .data_dir
+        .or_else(paths::default_data_dir)
+        .context("cannot determine the data directory, pass --data-dir")?;
     let config = RuntimeConfig {
         options: settings.options,
+        ca: CaSource::Directory {
+            dir: data_dir,
+            import_from: paths::mitmproxy_dir(),
+        },
         console,
         ..RuntimeConfig::default()
     };

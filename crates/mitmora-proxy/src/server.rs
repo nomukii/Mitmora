@@ -7,6 +7,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use mitmora_model::ClientConn;
+use mitmora_tls::{CertStore, UpstreamTls};
+use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, lookup_host};
 use tokio::sync::watch;
@@ -15,14 +17,20 @@ use tokio::task::{JoinHandle, JoinSet};
 use crate::clock::now;
 use crate::error::Error;
 use crate::hooks::AddonChain;
-use crate::http1::Session;
+use crate::http1::{HTTP_1_1, Session};
+use crate::ignore::HostFilter;
 use crate::options::Options;
+use crate::tls::TlsSettings;
 
 /// Shared, read-only state of all connection tasks.
 #[derive(Debug)]
 pub(crate) struct Context {
     pub(crate) options: Options,
     pub(crate) addons: AddonChain,
+    pub(crate) hosts: HostFilter,
+    pub(crate) certificates: Arc<CertStore>,
+    /// TLS settings for connections to servers.
+    pub(crate) upstream_tls: Arc<ClientConfig>,
 }
 
 /// The proxy engine: options plus addons. Cheap to clone.
@@ -33,10 +41,23 @@ pub struct Proxy {
 
 impl Proxy {
     /// Creates an engine. Fails if the options cannot be run.
-    pub fn new(options: Options, addons: AddonChain) -> Result<Self, Error> {
+    pub fn new(options: Options, addons: AddonChain, tls: TlsSettings) -> Result<Self, Error> {
         options.validate()?;
+        let upstream_tls = if options.ssl_insecure {
+            UpstreamTls::insecure()
+        } else {
+            UpstreamTls::verified(tls.trusted_roots)
+        }?
+        .client_config(vec![HTTP_1_1.to_vec()]);
+        let context = Context {
+            hosts: HostFilter::new(&options)?,
+            options,
+            addons,
+            certificates: tls.certificates,
+            upstream_tls,
+        };
         Ok(Self {
-            context: Arc::new(Context { options, addons }),
+            context: Arc::new(context),
         })
     }
 
@@ -83,12 +104,12 @@ impl Proxy {
     /// Used by the accept loop and by other connection sources (e.g. packet capture).
     pub async fn serve_connection<S>(&self, stream: S, peername: SocketAddr, sockname: SocketAddr)
     where
-        S: AsyncRead + AsyncWrite + Unpin + Send,
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let addons = &self.context.addons;
-        let mut client = ClientConn::new(peername, sockname, now());
+        let client = ClientConn::new(peername, sockname, now());
         addons.client_connected(&client).await;
-        Session::new(Arc::clone(&self.context), stream, client.clone())
+        let mut client = Session::new(Arc::clone(&self.context), Box::new(stream), client)
             .run()
             .await;
         client.timestamp_end = Some(now());

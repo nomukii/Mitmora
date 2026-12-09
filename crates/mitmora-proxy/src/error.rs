@@ -31,6 +31,9 @@ pub enum Error {
         /// Underlying error.
         source: io::Error,
     },
+    /// The TLS configuration could not be built.
+    #[error(transparent)]
+    Tls(#[from] mitmora_tls::Error),
     /// Binding the listen socket failed.
     #[error("cannot listen on {address}: {source}")]
     Bind {

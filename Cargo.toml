@@ -22,6 +22,7 @@ mitmora-model = { path = "crates/mitmora-model" }
 mitmora-proto = { path = "crates/mitmora-proto" }
 mitmora-proxy = { path = "crates/mitmora-proxy" }
 mitmora-store = { path = "crates/mitmora-store" }
+mitmora-tls = { path = "crates/mitmora-tls" }
 mitmora-addons = { path = "crates/mitmora-addons" }
 mitmora-runtime = { path = "crates/mitmora-runtime" }
 

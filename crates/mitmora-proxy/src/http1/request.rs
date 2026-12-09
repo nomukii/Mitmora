@@ -9,6 +9,7 @@ use mitmora_model::Request;
 use mitmora_model::authority::parse_authority;
 use mitmora_proto::http1::{MessageKind, parse_request_head, validate_headers};
 
+use super::Destination;
 use super::wire::ReadError;
 use crate::options::Options;
 
@@ -48,33 +49,20 @@ impl Failure {
     }
 }
 
-/// Parses and validates a request head received in regular proxy mode and resolves its
-/// destination. The returned request has origin-form (empty authority), which is what the
+/// Parses and validates a request head and resolves its destination: from the request itself
+/// in regular proxy mode, or the tunnel's destination inside a `CONNECT` tunnel. Except for
+/// `CONNECT`, the returned request has origin-form (empty authority), which is what the
 /// upstream server receives.
-pub(crate) fn prepare_request(head: &[u8], options: &Options) -> Result<Request, Failure> {
+pub(crate) fn prepare_request(
+    head: &[u8],
+    options: &Options,
+    tunnel: Option<&Destination>,
+) -> Result<Request, Failure> {
     let mut request =
         parse_request_head(head).map_err(|error| Failure::respond(400, error.to_string()))?;
-    if request.is_method("CONNECT") {
-        return Err(Failure::respond(
-            501,
-            "CONNECT tunnels are not supported yet.",
-        ));
-    }
-    match &request.scheme[..] {
-        b"" | b"http" => {}
-        b"https" => {
-            return Err(Failure::respond(
-                501,
-                "HTTPS requests are not supported yet.",
-            ));
-        }
-        other => {
-            let scheme = String::from_utf8_lossy(other);
-            return Err(Failure::respond(
-                400,
-                format!("Invalid request scheme: {scheme}"),
-            ));
-        }
+    match tunnel {
+        None => route_proxy_request(&mut request)?,
+        Some(destination) => route_tunneled_request(&mut request, destination)?,
     }
     if options.validate_inbound_headers {
         validate_headers(
@@ -87,11 +75,30 @@ pub(crate) fn prepare_request(head: &[u8], options: &Options) -> Result<Request,
                 400,
                 format!(
                     "Received {error} from client, refusing to prevent request smuggling \
-                         attacks. Disable the validate_inbound_headers option to skip this \
-                         security check."
+                     attacks. Disable the validate_inbound_headers option to skip this \
+                     security check."
                 ),
             )
         })?;
+    }
+    if !request.is_method("CONNECT") {
+        // Some servers do not support absolute-form requests (mitmproxy issue #1759).
+        request.authority = Bytes::new();
+    }
+    Ok(request)
+}
+
+/// Regular mode: absolute-form, `CONNECT` authority-form, or origin-form with a Host header.
+fn route_proxy_request(request: &mut Request) -> Result<(), Failure> {
+    match &request.scheme[..] {
+        b"" | b"http" | b"https" => {}
+        other => {
+            let scheme = String::from_utf8_lossy(other);
+            return Err(Failure::respond(
+                400,
+                format!("Invalid request scheme: {scheme}"),
+            ));
+        }
     }
     if request.host.is_empty() {
         let (host, port) = request
@@ -104,17 +111,39 @@ pub(crate) fn prepare_request(head: &[u8], options: &Options) -> Result<Request,
         request.port = port.unwrap_or(80);
         request.scheme = Bytes::from_static(b"http");
     }
-    // Some servers do not support absolute-form requests (mitmproxy issue #1759).
-    request.authority = Bytes::new();
-    Ok(request)
+    Ok(())
+}
+
+/// Inside a tunnel the destination is fixed and requests must be origin-form.
+fn route_tunneled_request(request: &mut Request, destination: &Destination) -> Result<(), Failure> {
+    if !request.host.is_empty() {
+        let form = if request.scheme.is_empty() {
+            "authority"
+        } else {
+            "absolute"
+        };
+        return Err(Failure::respond(
+            400,
+            format!("Invalid HTTP request form (expected: relative, got: {form})"),
+        ));
+    }
+    (request.host, request.port) = destination.address.clone();
+    request.scheme = Bytes::from_static(if destination.server_name.is_some() {
+        b"https"
+    } else {
+        b"http"
+    });
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use rustls_pki_types::ServerName;
+
     use super::*;
 
     fn prepare(head: &[u8]) -> Result<Request, Failure> {
-        prepare_request(head, &Options::default())
+        prepare_request(head, &Options::default(), None)
     }
 
     #[test]
@@ -136,13 +165,37 @@ mod tests {
     fn rejects_requests_the_proxy_cannot_handle() {
         let status = |head: &[u8]| prepare(head).unwrap_err().status;
         assert_eq!(status(b"GET /x HTTP/1.1\r\n\r\n"), Some(400));
-        assert_eq!(status(b"CONNECT a:443 HTTP/1.1\r\n\r\n"), Some(501));
         assert_eq!(status(b"GET ftp://a/ HTTP/1.1\r\n\r\n"), Some(400));
         assert_eq!(
             status(
                 b"POST http://a/ HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
             ),
             Some(400)
+        );
+    }
+
+    #[test]
+    fn connect_keeps_its_authority() {
+        let request = prepare(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!((request.host.as_str(), request.port), ("example.com", 443));
+        assert_eq!(&request.authority[..], b"example.com:443");
+    }
+
+    #[test]
+    fn tunneled_requests_go_to_the_tunnel_destination() {
+        let destination = Destination {
+            address: ("example.com".to_owned(), 8443),
+            server_name: Some(ServerName::try_from("example.com").unwrap()),
+        };
+        let tunneled = |head: &[u8]| prepare_request(head, &Options::default(), Some(&destination));
+
+        let request = tunneled(b"GET /x HTTP/1.1\r\nHost: other\r\n\r\n").unwrap();
+        assert_eq!(request.url(), "https://example.com:8443/x");
+
+        let failure = tunneled(b"GET http://a/ HTTP/1.1\r\n\r\n").unwrap_err();
+        assert_eq!(
+            failure.message,
+            "Invalid HTTP request form (expected: relative, got: absolute)"
         );
     }
 }

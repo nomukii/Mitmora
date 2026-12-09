@@ -1,4 +1,5 @@
-//! Test support: a scripted local upstream server, a raw HTTP/1 client and a recording addon.
+//! Test support: a scripted local upstream server (plain or TLS), a raw HTTP/1 client, test
+//! certificate authorities and a recording addon.
 
 #![allow(
     dead_code,
@@ -15,9 +16,16 @@ use mitmora_proto::http1::{
     BodyDecoder, BodyEvent, HeadScan, expected_body_size, parse_request_head, parse_response_head,
     scan_head,
 };
-use mitmora_proxy::{Addon, AddonChain, Options, Proxy, RunningProxy};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use mitmora_proxy::{
+    Addon, AddonChain, ClientHelloData, Options, Proxy, RunningProxy, TlsSettings,
+};
+use mitmora_tls::{AltName, CertStore, CertificateAuthority, LeafSpec, UpstreamTls, server_config};
+use rustls::RootCertStore;
+use rustls_pki_types::ServerName;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 /// What the upstream does with a request.
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Vec<u8> + Send + Sync>;
@@ -34,6 +42,21 @@ pub(crate) struct Upstream {
 
 impl Upstream {
     pub(crate) async fn start(handler: Handler) -> Self {
+        Self::start_with(handler, None).await
+    }
+
+    /// An HTTPS upstream presenting a certificate for `localhost` issued by `authority`.
+    pub(crate) async fn start_tls(handler: Handler, authority: &CertificateAuthority) -> Self {
+        let spec = LeafSpec {
+            common_name: Some("localhost".to_owned()),
+            alt_names: vec![AltName::from_host("localhost")],
+            organization: None,
+        };
+        let config = server_config(authority.issue(&spec).unwrap(), Some(b"http/1.1".to_vec()));
+        Self::start_with(handler, Some(TlsAcceptor::from(config.unwrap()))).await
+    }
+
+    async fn start_with(handler: Handler, tls: Option<TlsAcceptor>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let connections = Arc::new(AtomicUsize::new(0));
@@ -42,7 +65,17 @@ impl Upstream {
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 count.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(serve(stream, Arc::clone(&handler), Arc::clone(&log)));
+                let (handler, log, tls) = (Arc::clone(&handler), Arc::clone(&log), tls.clone());
+                tokio::spawn(async move {
+                    match tls {
+                        None => serve(stream, handler, log).await,
+                        Some(tls) => {
+                            if let Ok(stream) = tls.accept(stream).await {
+                                serve(stream, handler, log).await;
+                            }
+                        }
+                    }
+                });
             }
         });
         Self {
@@ -62,7 +95,11 @@ impl Upstream {
     }
 }
 
-async fn serve(mut stream: TcpStream, handler: Handler, log: RequestLog) {
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    handler: Handler,
+    log: RequestLog,
+) {
     let mut buf = BytesMut::new();
     loop {
         let Some(head) = read_head(&mut stream, &mut buf).await else {
@@ -79,7 +116,7 @@ async fn serve(mut stream: TcpStream, handler: Handler, log: RequestLog) {
         }
         if reply.starts_with(b"HTTP/1.1 101") {
             // Echo everything after the upgrade.
-            let (mut read, mut write) = stream.split();
+            let (mut read, mut write) = tokio::io::split(stream);
             write.write_all(&buf).await.unwrap();
             let _ = tokio::io::copy(&mut read, &mut write).await;
             return;
@@ -88,7 +125,10 @@ async fn serve(mut stream: TcpStream, handler: Handler, log: RequestLog) {
 }
 
 /// Reads a message head; `None` on a clean close.
-pub(crate) async fn read_head(stream: &mut TcpStream, buf: &mut BytesMut) -> Option<Vec<u8>> {
+pub(crate) async fn read_head(
+    stream: &mut (impl AsyncRead + Unpin),
+    buf: &mut BytesMut,
+) -> Option<Vec<u8>> {
     loop {
         if let HeadScan::Complete { start, end } = scan_head(buf, 64 * 1024).unwrap() {
             let head = buf.split_to(end);
@@ -102,7 +142,7 @@ pub(crate) async fn read_head(stream: &mut TcpStream, buf: &mut BytesMut) -> Opt
 
 /// Reads a body with the given decoder.
 pub(crate) async fn read_body(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncRead + Unpin),
     buf: &mut BytesMut,
     mut decoder: BodyDecoder,
 ) -> (Vec<u8>, Option<mitmora_model::Headers>) {
@@ -123,9 +163,9 @@ pub(crate) async fn read_body(
     }
 }
 
-/// A raw HTTP/1 client connection to the proxy.
-pub(crate) struct Client {
-    pub(crate) stream: TcpStream,
+/// A raw HTTP/1 client connection to the proxy, possibly TLS inside a tunnel.
+pub(crate) struct Client<S = TcpStream> {
+    pub(crate) stream: S,
     pub(crate) buf: BytesMut,
 }
 
@@ -138,6 +178,40 @@ impl Client {
         }
     }
 
+    /// Opens a `CONNECT` tunnel to `target` and checks that the proxy accepted it.
+    pub(crate) async fn tunnel(proxy: &RunningProxy, target: &str) -> Self {
+        let mut client = Self::connect(proxy).await;
+        client
+            .send(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes())
+            .await;
+        let response = client.response("CONNECT").await;
+        assert_eq!(response.status_code, 200, "tunnel to {target} refused");
+        assert!(response.headers.is_empty(), "like mitmproxy, no headers");
+        client
+    }
+
+    /// Starts TLS for `server_name`, trusting only `roots`.
+    pub(crate) async fn start_tls(
+        self,
+        roots: RootCertStore,
+        server_name: &str,
+    ) -> std::io::Result<Client<TlsStream<TcpStream>>> {
+        assert!(self.buf.is_empty());
+        let config = UpstreamTls::verified(roots)
+            .unwrap()
+            .client_config(vec![b"http/1.1".to_vec()]);
+        let server_name = ServerName::try_from(server_name.to_owned()).unwrap();
+        let stream = TlsConnector::from(config)
+            .connect(server_name, self.stream)
+            .await?;
+        Ok(Client {
+            stream,
+            buf: BytesMut::new(),
+        })
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
     pub(crate) async fn send(&mut self, bytes: &[u8]) {
         self.stream.write_all(bytes).await.unwrap();
     }
@@ -176,6 +250,12 @@ impl Addon for Recorder {
     fn name(&self) -> &str {
         "recorder"
     }
+    async fn http_connect(&self, _flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("http_connect".into());
+    }
+    async fn tls_clienthello(&self, _data: &mut ClientHelloData) {
+        self.events.lock().unwrap().push("tls_clienthello".into());
+    }
     async fn request_headers(&self, _flow: &mut HttpFlow) {
         self.events.lock().unwrap().push("request_headers".into());
     }
@@ -195,18 +275,43 @@ impl Addon for Recorder {
     }
 }
 
-/// Starts a proxy on an ephemeral loopback port with the given addons.
+/// Starts a proxy on an ephemeral loopback port with the given addons and a throwaway CA.
 pub(crate) async fn start_proxy(options: Options, addons: Vec<Arc<dyn Addon>>) -> RunningProxy {
+    let tls = TlsSettings {
+        certificates: Arc::new(CertStore::new(authority("proxy CA"))),
+        trusted_roots: RootCertStore::empty(),
+    };
+    start_proxy_with_tls(options, addons, tls).await
+}
+
+/// Starts a proxy on an ephemeral loopback port.
+pub(crate) async fn start_proxy_with_tls(
+    options: Options,
+    addons: Vec<Arc<dyn Addon>>,
+    tls: TlsSettings,
+) -> RunningProxy {
     let options = Options {
         listen_host: "127.0.0.1".into(),
         listen_port: 0,
         ..options
     };
-    Proxy::new(options, AddonChain::new(addons))
+    Proxy::new(options, AddonChain::new(addons), tls)
         .unwrap()
         .start()
         .await
         .unwrap()
+}
+
+/// A freshly generated certificate authority.
+pub(crate) fn authority(name: &str) -> CertificateAuthority {
+    CertificateAuthority::generate(name).unwrap()
+}
+
+/// A root store trusting only `authority`.
+pub(crate) fn roots(authority: &CertificateAuthority) -> RootCertStore {
+    let mut roots = RootCertStore::empty();
+    roots.add(authority.certificate_der().clone()).unwrap();
+    roots
 }
 
 /// A `200 OK` response with the given body.

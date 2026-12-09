@@ -9,6 +9,8 @@ use mitmora_proto::http1::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::stream::{BoxStream, Prefixed};
+
 const READ_CHUNK: usize = 16 * 1024;
 
 /// Why reading a message failed.
@@ -39,8 +41,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         }
     }
 
+    /// The stream and the bytes read from it but not consumed.
+    pub(crate) fn into_parts(self) -> (S, Bytes) {
+        (self.stream, self.buf.freeze())
+    }
+
     /// Reads more bytes into the buffer; `false` on end of stream.
-    async fn fill(&mut self) -> io::Result<bool> {
+    pub(crate) async fn fill(&mut self) -> io::Result<bool> {
         self.buf.reserve(READ_CHUNK);
         Ok(self.stream.read_buf(&mut self.buf).await? > 0)
     }
@@ -108,6 +115,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     /// Flushes buffered writes.
     pub(crate) async fn flush(&mut self) -> io::Result<()> {
         self.stream.flush().await
+    }
+}
+
+impl Conn<BoxStream> {
+    /// Takes the stream out, with the unread bytes in front of it, e.g. to wrap it in TLS.
+    /// The connection is left closed until a new stream is put in.
+    pub(crate) fn take(&mut self) -> Prefixed<BoxStream> {
+        let stream = std::mem::replace(&mut self.stream, Box::new(tokio::io::empty()));
+        Prefixed::new(self.buf.split().freeze(), stream)
     }
 }
 

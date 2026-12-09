@@ -14,26 +14,58 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use mitmora_runtime::{Options, RunningProxy, Runtime, RuntimeConfig};
+use mitmora_runtime::{CaSource, Options, RunningProxy, Runtime, RuntimeConfig};
+use mitmora_tls::{AltName, CertificateAuthority, LeafSpec, server_config};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
 
 /// Starts a hyper HTTP/1 server that answers every request with
 /// `"<METHOD> <path> <body>"` and an `X-Upstream: hyper` header.
 pub async fn spawn_echo_upstream() -> std::io::Result<SocketAddr> {
+    spawn_upstream(None).await
+}
+
+/// Like [`spawn_echo_upstream`], over TLS with a certificate for `localhost` issued by
+/// `authority`.
+pub async fn spawn_echo_upstream_tls(
+    authority: &CertificateAuthority,
+) -> Result<SocketAddr, Box<dyn std::error::Error>> {
+    let spec = LeafSpec {
+        common_name: Some("localhost".to_owned()),
+        alt_names: vec![AltName::from_host("localhost")],
+        organization: None,
+    };
+    let config = server_config(authority.issue(&spec)?, Some(b"http/1.1".to_vec()))?;
+    Ok(spawn_upstream(Some(TlsAcceptor::from(config))).await?)
+}
+
+async fn spawn_upstream(tls: Option<TlsAcceptor>) -> std::io::Result<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
+            let tls = tls.clone();
             tokio::spawn(async move {
-                let service = service_fn(echo);
-                // Connection errors only mean the client went away.
-                let _ = http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), service)
-                    .await;
+                match tls {
+                    None => serve_echo(stream).await,
+                    Some(tls) => {
+                        if let Ok(stream) = tls.accept(stream).await {
+                            serve_echo(stream).await;
+                        }
+                    }
+                }
             });
         }
     });
     Ok(address)
+}
+
+async fn serve_echo(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static) {
+    // Connection errors only mean the client went away.
+    let _ = http1::Builder::new()
+        .serve_connection(TokioIo::new(stream), service_fn(echo))
+        .await;
 }
 
 async fn echo(request: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infallible> {
@@ -56,16 +88,25 @@ async fn echo(request: Request<Incoming>) -> Result<Response<Full<Bytes>>, Infal
     Ok(response)
 }
 
-/// Builds a runtime listening on an ephemeral loopback port, without console output, and
-/// starts its proxy.
+/// Builds a runtime listening on an ephemeral loopback port, without console output and with
+/// a throwaway CA, and starts its proxy.
 pub async fn start_runtime() -> Result<(Runtime, RunningProxy), mitmora_runtime::Error> {
+    start_runtime_with(Options::default(), CaSource::Ephemeral).await
+}
+
+/// Like [`start_runtime`], with the given options (the listen address is overridden) and CA.
+pub async fn start_runtime_with(
+    options: Options,
+    ca: CaSource,
+) -> Result<(Runtime, RunningProxy), mitmora_runtime::Error> {
     let options = Options {
         listen_host: "127.0.0.1".into(),
         listen_port: 0,
-        ..Options::default()
+        ..options
     };
     let runtime = Runtime::build(RuntimeConfig {
         options,
+        ca,
         ..RuntimeConfig::default()
     })?;
     let proxy = runtime.start().await?;

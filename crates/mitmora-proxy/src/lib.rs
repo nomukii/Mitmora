@@ -4,9 +4,10 @@
 //! the [`Addon`] hook trait, options and interception control. Knows nothing about storage,
 //! user interfaces or the operating system.
 //!
-//! M1 scope: regular-mode plain HTTP/1 proxying with keep-alive and upstream connection reuse.
+//! Current scope: regular-mode HTTP/1 proxying with keep-alive and upstream connection reuse,
+//! `CONNECT` tunnels with TLS interception, and `ignore_hosts`/`allow_hosts` passthrough.
 //! Each client connection runs in its own tokio task; protocol parsing is delegated to the
-//! sans-IO codecs in `mitmora-proto`.
+//! sans-IO codecs in `mitmora-proto`, certificates and TLS settings to `mitmora-tls`.
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
@@ -16,10 +17,14 @@ mod clock;
 mod error;
 mod hooks;
 mod http1;
+mod ignore;
 mod options;
 mod server;
+mod stream;
+mod tls;
 
 pub use error::Error;
-pub use hooks::{Addon, AddonChain};
+pub use hooks::{Addon, AddonChain, ClientHelloData};
 pub use options::{Options, parse_size};
 pub use server::{Proxy, RunningProxy};
+pub use tls::TlsSettings;

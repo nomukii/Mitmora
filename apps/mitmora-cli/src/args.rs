@@ -1,5 +1,7 @@
 //! Command-line arguments. Flag names follow mitmdump where one exists.
 
+use std::path::PathBuf;
+
 use anyhow::{Context as _, bail};
 use clap::{Args, Parser, Subcommand};
 use mitmora_runtime::{DumpOptions, Options};
@@ -32,7 +34,23 @@ pub(crate) struct RunArgs {
     /// Port to listen on.
     #[arg(short = 'p', long, value_name = "PORT")]
     listen_port: Option<u16>,
-    /// Set an option, e.g. `--set body_size_limit=10m`. May be repeated.
+    /// Do not intercept connections to matching `host:port` (regular expression). May be
+    /// repeated.
+    #[arg(long = "ignore-hosts", value_name = "HOST")]
+    ignore_hosts: Vec<String>,
+    /// Intercept only connections to matching `host:port` (regular expression). May be
+    /// repeated.
+    #[arg(long = "allow-hosts", value_name = "HOST")]
+    allow_hosts: Vec<String>,
+    /// Do not verify upstream server certificates.
+    #[arg(short = 'k', long)]
+    ssl_insecure: bool,
+    /// Directory for the CA and other data (default: %APPDATA%\Mitmora on Windows,
+    /// ~/.mitmora elsewhere).
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+    /// Set an option, e.g. `--set body_size_limit=10m`. May be repeated; list options such as
+    /// `ignore_hosts` collect every value.
     #[arg(short = 's', long = "set", value_name = "OPTION=VALUE")]
     set: Vec<String>,
     /// Output detail: 0 silent, 1 summary, 2 with headers, 3 with bodies.
@@ -51,6 +69,8 @@ pub(crate) struct RunArgs {
 pub(crate) struct Settings {
     pub(crate) options: Options,
     pub(crate) dump: DumpOptions,
+    /// The `--data-dir` override.
+    pub(crate) data_dir: Option<PathBuf>,
 }
 
 impl RunArgs {
@@ -61,14 +81,15 @@ impl RunArgs {
             color: crate::output::use_color_stdout(),
             ..DumpOptions::default()
         };
-        for assignment in &self.set {
-            let (name, value) = assignment
-                .split_once('=')
-                .with_context(|| format!("--set expects OPTION=VALUE, got {assignment:?}"))?;
-            match name {
-                "flow_detail" => dump.flow_detail = value.parse().context("invalid flow_detail")?,
-                "showhost" => dump.showhost = value.parse().context("invalid showhost")?,
-                _ => options.set_from_str(name, value)?,
+        for (name, values) in group_assignments(&self.set)? {
+            match (name, &values[..]) {
+                ("flow_detail", [value]) => {
+                    dump.flow_detail = value.parse().context("invalid flow_detail")?;
+                }
+                ("showhost", [value]) => {
+                    dump.showhost = value.parse().context("invalid showhost")?;
+                }
+                _ => options.set(name, &values)?,
             }
         }
         if !self.mode.is_empty() {
@@ -90,8 +111,31 @@ impl RunArgs {
             dump.flow_detail = 0;
         }
         dump.showhost |= self.showhost;
-        Ok(Settings { options, dump })
+        options.ignore_hosts.extend(self.ignore_hosts);
+        options.allow_hosts.extend(self.allow_hosts);
+        options.ssl_insecure |= self.ssl_insecure;
+        Ok(Settings {
+            options,
+            dump,
+            data_dir: self.data_dir,
+        })
     }
+}
+
+/// Groups `--set name=value` by name, in order of first appearance, like mitmproxy's
+/// `OptManager.set`.
+fn group_assignments(assignments: &[String]) -> anyhow::Result<Vec<(&str, Vec<&str>)>> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for assignment in assignments {
+        let (name, value) = assignment
+            .split_once('=')
+            .with_context(|| format!("--set expects OPTION=VALUE, got {assignment:?}"))?;
+        match groups.iter_mut().find(|(group, _)| *group == name) {
+            Some((_, values)) => values.push(value),
+            None => groups.push((name, vec![value])),
+        }
+    }
+    Ok(groups)
 }
 
 /// Parses `HOST:PORT`, `[IPV6]:PORT` or `:PORT` (all interfaces).
@@ -158,6 +202,27 @@ mod tests {
         );
         assert_eq!(parse_listen(":9000").unwrap(), ("0.0.0.0".to_owned(), 9000));
         assert!(parse_listen("9000").is_err());
+    }
+
+    #[test]
+    fn repeated_list_options_collect_values() {
+        let settings = settings(&[
+            "--set",
+            "ignore_hosts=a",
+            "--set",
+            "ignore_hosts=b",
+            "--ignore-hosts",
+            "c",
+            "-k",
+        ])
+        .unwrap();
+        assert_eq!(settings.options.ignore_hosts, ["a", "b", "c"]);
+        assert!(settings.options.ssl_insecure);
+    }
+
+    #[test]
+    fn repeated_scalar_options_are_an_error() {
+        assert!(settings(&["--set", "listen_port=1", "--set", "listen_port=2"]).is_err());
     }
 
     #[test]

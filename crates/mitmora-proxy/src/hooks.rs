@@ -8,7 +8,23 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use mitmora_model::{ClientConn, HttpFlow};
+use mitmora_model::{ClientConn, HttpFlow, ServerConn};
+use mitmora_tls::ClientHello;
+
+/// Data of the [`Addon::tls_clienthello`] hook.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ClientHelloData {
+    /// The client connection; `tls` holds the offers of the ClientHello.
+    pub client: ClientConn,
+    /// The server connection the client wants to reach.
+    pub server: ServerConn,
+    /// The parsed ClientHello.
+    pub client_hello: ClientHello,
+    /// Pass the connection through without interception. Preset from `ignore_hosts` and
+    /// `allow_hosts`; addons may change it.
+    pub ignore_connection: bool,
+}
 
 /// An engine extension. Every hook has an empty default implementation.
 #[async_trait]
@@ -21,6 +37,13 @@ pub trait Addon: Send + Sync + 'static {
 
     /// A client connection was closed.
     async fn client_disconnected(&self, _client: &ClientConn) {}
+
+    /// A `CONNECT` request was received. Setting `flow.response` answers it instead of
+    /// connecting to the server; a non-2xx response refuses the tunnel.
+    async fn http_connect(&self, _flow: &mut HttpFlow) {}
+
+    /// A client started a TLS handshake inside a tunnel; decides whether to intercept it.
+    async fn tls_clienthello(&self, _data: &mut ClientHelloData) {}
 
     /// The request head was read; the body has not been read yet.
     async fn request_headers(&self, _flow: &mut HttpFlow) {}
@@ -80,6 +103,18 @@ impl AddonChain {
     pub(crate) async fn client_disconnected(&self, client: &ClientConn) {
         for addon in self.addons.iter() {
             addon.client_disconnected(client).await;
+        }
+    }
+
+    pub(crate) async fn http_connect(&self, flow: &mut HttpFlow) {
+        for addon in self.addons.iter() {
+            addon.http_connect(flow).await;
+        }
+    }
+
+    pub(crate) async fn tls_clienthello(&self, data: &mut ClientHelloData) {
+        for addon in self.addons.iter() {
+            addon.tls_clienthello(data).await;
         }
     }
 

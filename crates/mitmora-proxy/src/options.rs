@@ -13,12 +13,22 @@ pub struct Options {
     pub listen_host: String,
     /// Port to bind the proxy server to.
     pub listen_port: u16,
-    /// Proxy modes to run. M1 supports `regular` only.
+    /// Proxy modes to run. Only `regular` is supported so far.
     pub mode: Vec<String>,
     /// Reject requests with headers that could enable request smuggling.
     pub validate_inbound_headers: bool,
     /// Largest request or response body the proxy buffers, in bytes; `None` means unlimited.
     pub body_size_limit: Option<u64>,
+    /// Regular expressions for `host:port` destinations whose traffic is passed through without
+    /// interception. Matched case-insensitively against the address and the TLS SNI.
+    pub ignore_hosts: Vec<String>,
+    /// The opposite of `ignore_hosts`: only matching destinations are intercepted.
+    pub allow_hosts: Vec<String>,
+    /// Do not verify upstream server certificates.
+    pub ssl_insecure: bool,
+    /// Connect to the server before answering the client's TLS handshake, so the generated
+    /// certificate can copy the names of the real one.
+    pub upstream_cert: bool,
 }
 
 impl Default for Options {
@@ -29,37 +39,48 @@ impl Default for Options {
             mode: vec!["regular".to_owned()],
             validate_inbound_headers: true,
             body_size_limit: None,
+            ignore_hosts: Vec::new(),
+            allow_hosts: Vec::new(),
+            ssl_insecure: false,
+            upstream_cert: true,
         }
     }
 }
 
 impl Options {
-    /// Sets an option from its textual form, as given by `--set name=value`.
-    pub fn set_from_str(&mut self, name: &str, value: &str) -> Result<(), Error> {
-        let invalid = |reason: String| Error::InvalidOption {
-            name: name.to_owned(),
-            reason,
-        };
+    /// Sets an option from its textual form, as given by one or more `--set name=value`.
+    ///
+    /// Like mitmproxy, a list option takes all values while other options take exactly one.
+    pub fn set(&mut self, name: &str, values: &[&str]) -> Result<(), Error> {
+        let list = |values: &[&str]| values.iter().map(|&value| value.to_owned()).collect();
+        match name {
+            "mode" => self.mode = list(values),
+            "ignore_hosts" => self.ignore_hosts = list(values),
+            "allow_hosts" => self.allow_hosts = list(values),
+            _ => {
+                let [value] = values else {
+                    return Err(invalid(name, format!("expected one value, got {values:?}")));
+                };
+                self.set_scalar(name, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_scalar(&mut self, name: &str, value: &str) -> Result<(), Error> {
+        let boolean = || parse_bool(value).ok_or_else(|| invalid(name, "not a boolean"));
         match name {
             "listen_host" => self.listen_host = value.to_owned(),
             "listen_port" => {
-                self.listen_port = value
-                    .parse()
-                    .map_err(|_| invalid(format!("{value:?} is not a port")))?;
+                self.listen_port = value.parse().map_err(|_| invalid(name, "not a port"))?;
             }
-            "mode" => self.mode = vec![value.to_owned()],
-            "validate_inbound_headers" => {
-                self.validate_inbound_headers = parse_bool(value)
-                    .ok_or_else(|| invalid(format!("{value:?} is not a boolean")))?
-            }
+            "validate_inbound_headers" => self.validate_inbound_headers = boolean()?,
+            "ssl_insecure" => self.ssl_insecure = boolean()?,
+            "upstream_cert" => self.upstream_cert = boolean()?,
             "body_size_limit" => {
-                self.body_size_limit = if value.is_empty() {
-                    None
-                } else {
-                    Some(
-                        parse_size(value)
-                            .ok_or_else(|| invalid(format!("invalid size {value:?}")))?,
-                    )
+                self.body_size_limit = match value {
+                    "" => None,
+                    size => Some(parse_size(size).ok_or_else(|| invalid(name, "not a size"))?),
                 };
             }
             _ => return Err(Error::UnknownOption(name.to_owned())),
@@ -70,15 +91,19 @@ impl Options {
     /// Checks that the options describe something the engine can run.
     pub fn validate(&self) -> Result<(), Error> {
         if self.mode.is_empty() {
-            return Err(Error::InvalidOption {
-                name: "mode".to_owned(),
-                reason: "at least one mode is required".to_owned(),
-            });
+            return Err(invalid("mode", "at least one mode is required"));
         }
         match self.mode.iter().find(|mode| mode.as_str() != "regular") {
             Some(mode) => Err(Error::UnsupportedMode(mode.clone())),
             None => Ok(()),
         }
+    }
+}
+
+fn invalid(name: &str, reason: impl Into<String>) -> Error {
+    Error::InvalidOption {
+        name: name.to_owned(),
+        reason: reason.into(),
     }
 }
 
@@ -123,29 +148,41 @@ mod tests {
     }
 
     #[test]
-    fn set_from_str_updates_known_options() {
+    fn set_updates_known_options() {
         let mut options = Options::default();
-        options.set_from_str("listen_port", "9090").unwrap();
-        options.set_from_str("body_size_limit", "1m").unwrap();
-        options
-            .set_from_str("validate_inbound_headers", "false")
-            .unwrap();
+        options.set("listen_port", &["9090"]).unwrap();
+        options.set("body_size_limit", &["1m"]).unwrap();
+        options.set("validate_inbound_headers", &["false"]).unwrap();
+        options.set("ssl_insecure", &["true"]).unwrap();
         assert_eq!(options.listen_port, 9090);
         assert_eq!(options.body_size_limit, Some(1024 * 1024));
         assert!(!options.validate_inbound_headers);
+        assert!(options.ssl_insecure);
     }
 
     #[test]
-    fn set_from_str_rejects_unknown_and_invalid_values() {
+    fn list_options_take_every_value() {
+        let mut options = Options::default();
+        options.set("ignore_hosts", &["a", "b"]).unwrap();
+        assert_eq!(options.ignore_hosts, ["a", "b"]);
+    }
+
+    #[test]
+    fn set_rejects_unknown_and_invalid_values() {
         let mut options = Options::default();
         assert!(matches!(
-            options.set_from_str("nope", "1"),
+            options.set("nope", &["1"]),
             Err(Error::UnknownOption(_))
         ));
-        assert!(matches!(
-            options.set_from_str("listen_port", "70000"),
-            Err(Error::InvalidOption { .. })
-        ));
+        for (name, values) in [
+            ("listen_port", &["70000"][..]),
+            ("ssl_insecure", &["a", "b"]),
+        ] {
+            assert!(matches!(
+                options.set(name, values),
+                Err(Error::InvalidOption { .. })
+            ));
+        }
     }
 
     #[test]
