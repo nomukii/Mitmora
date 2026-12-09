@@ -188,6 +188,7 @@ impl Session {
     async fn exchange(&mut self, flow: &mut HttpFlow) -> Result<Next, Failure> {
         let addons = self.context.addons.clone();
         addons.request_headers(flow).await;
+        Failure::unless_killed(flow)?;
         self.answer_expect_continue(flow).await?;
         let delivery = self.receive_request(flow).await?;
         if delivery == Delivery::Tunnel && self.upgrades_to_websocket(flow) {
@@ -197,6 +198,7 @@ impl Session {
             flow.live = false;
         }
         addons.response(flow).await;
+        Failure::unless_killed(flow)?;
         let Some(response) = flow.response.as_ref() else {
             return Err(Failure::respond(502, "An addon removed the response."));
         };
@@ -267,6 +269,7 @@ impl Session {
             }
         };
         self.context.addons.request(flow).await;
+        Failure::unless_killed(flow)?;
         match (flow.response.is_some(), streamed) {
             (false, false) => self.forward(flow).await,
             (false, true) => self.receive_response(flow).await.map_err(Failure::from),

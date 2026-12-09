@@ -41,6 +41,24 @@ pub struct FlowError {
     pub timestamp: f64,
 }
 
+impl FlowError {
+    /// The message of the error recorded when a flow is killed, as in mitmproxy.
+    pub const KILLED_MESSAGE: &'static str = "Connection killed.";
+
+    /// The error recorded when an addon or the user kills a flow.
+    pub fn killed(timestamp: f64) -> Self {
+        Self {
+            msg: Self::KILLED_MESSAGE.to_owned(),
+            timestamp,
+        }
+    }
+
+    /// Whether this error records that the flow was killed.
+    pub fn is_kill(&self) -> bool {
+        self.msg == Self::KILLED_MESSAGE
+    }
+}
+
 /// An HTTP request/response exchange.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HttpFlow {
@@ -92,6 +110,32 @@ impl HttpFlow {
             timestamp_created,
         }
     }
+
+    /// Whether the flow can still be killed: it has not ended with an error (or a kill) yet.
+    ///
+    /// Unlike mitmproxy's `Flow.killable` this does not look at `live`, which Mitmora clears
+    /// before the `response` hook so that the hook sees the final flow; a flow can still be
+    /// killed in that hook.
+    pub fn killable(&self) -> bool {
+        self.error.is_none()
+    }
+
+    /// Kills the flow: the proxy forwards nothing more, runs the `error` hook and closes the
+    /// client connection (or resets the HTTP/2 stream) once the current hook returns. Returns
+    /// whether the flow was killable.
+    pub fn kill(&mut self, timestamp: f64) -> bool {
+        if !self.killable() {
+            return false;
+        }
+        self.error = Some(FlowError::killed(timestamp));
+        self.live = false;
+        true
+    }
+
+    /// Whether the flow was killed.
+    pub fn is_killed(&self) -> bool {
+        self.error.as_ref().is_some_and(FlowError::is_kill)
+    }
 }
 
 /// Any kind of recorded flow.
@@ -129,5 +173,56 @@ impl Flow {
             }
             Flow::Tcp(flow) => flow.messages.content_len(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+
+    use super::*;
+    use crate::{Body, Headers};
+
+    fn flow() -> HttpFlow {
+        let peer = "127.0.0.1:1".parse().unwrap();
+        let request = Request {
+            host: "example.com".into(),
+            port: 80,
+            method: Bytes::from_static(b"GET"),
+            scheme: Bytes::from_static(b"http"),
+            authority: Bytes::new(),
+            path: Bytes::from_static(b"/"),
+            http_version: Bytes::from_static(b"HTTP/1.1"),
+            headers: Headers::new(),
+            body: Body::Empty,
+            trailers: None,
+            stream: false,
+            timestamp_start: None,
+            timestamp_end: None,
+        };
+        let server = ServerConn::new(Some(("example.com".into(), 80)));
+        HttpFlow::new(ClientConn::new(peer, peer, 0.0), server, request, 0.0)
+    }
+
+    #[test]
+    fn killing_records_the_kill_once() {
+        let mut flow = flow();
+        assert!(flow.killable());
+        assert!(flow.kill(1.0));
+        assert!(flow.is_killed());
+        assert!(!flow.live);
+        assert_eq!(flow.error, Some(FlowError::killed(1.0)));
+        assert!(!flow.kill(2.0), "a killed flow cannot be killed again");
+    }
+
+    #[test]
+    fn failed_flows_are_not_killable() {
+        let mut flow = flow();
+        flow.error = Some(FlowError {
+            msg: "Server connection failed.".into(),
+            timestamp: 1.0,
+        });
+        assert!(!flow.kill(2.0));
+        assert!(!flow.is_killed());
     }
 }

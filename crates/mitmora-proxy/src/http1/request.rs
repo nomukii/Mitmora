@@ -5,8 +5,8 @@
 //! `HttpStream.state_wait_for_request_headers`, v12.2.3, MIT).
 
 use bytes::Bytes;
-use mitmora_model::Request;
 use mitmora_model::authority::parse_authority;
+use mitmora_model::{FlowError, HttpFlow, Request};
 use mitmora_proto::http1::{MessageKind, parse_request_head, validate_headers};
 
 use super::Destination;
@@ -35,6 +35,15 @@ impl Failure {
             status: None,
             message: message.into(),
         }
+    }
+
+    /// Ends a flow an addon killed: nothing more is forwarded and the client gets no response
+    /// (mitmproxy `HttpStream.check_killed`).
+    pub(crate) fn unless_killed(flow: &HttpFlow) -> Result<(), Self> {
+        if flow.is_killed() {
+            return Err(Self::silent(FlowError::KILLED_MESSAGE));
+        }
+        Ok(())
     }
 
     /// Maps an error reading from the client.

@@ -149,6 +149,7 @@ impl Session {
         response.timestamp_start = Some(now());
         flow.response = Some(response);
         self.context.addons.response_headers(flow).await;
+        Failure::unless_killed(flow).map_err(RoundTripError::Failed)?;
         let Some(response) = flow.response.as_mut() else {
             return Err(bad_gateway("An addon removed the response.".to_owned()));
         };

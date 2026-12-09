@@ -3,7 +3,10 @@
 //! Hook names follow mitmproxy events (`requestheaders` → [`Addon::request_headers`] …).
 //! Hooks run sequentially in registration order and may modify the flow; setting
 //! `flow.response` in [`Addon::request`] answers the request without contacting the upstream
-//! server (how map-local and blocking work, as in mitmproxy).
+//! server (how map-local and blocking work, as in mitmproxy). Killing the flow
+//! ([`HttpFlow::kill`](mitmora_model::HttpFlow::kill)) in any HTTP hook from `request_headers`
+//! to `response` stops it: nothing more is forwarded, the `error` hook runs and the client
+//! connection is closed (an HTTP/2 stream is reset).
 
 use std::sync::Arc;
 
