@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use mitmora_model::{Headers, HttpFlow, format_address};
+use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
 
 /// Settings for [`ConsoleDump`], named after the mitmproxy options.
@@ -35,6 +36,8 @@ impl Default for DumpOptions {
 
 /// Longest body excerpt printed at `flow_detail` 3.
 const BODY_EXCERPT: usize = 2048;
+/// Largest decoded body the console decodes for display.
+const MAX_DECODED: usize = 64 * 1024 * 1024;
 
 /// The console dump addon.
 pub struct ConsoleDump {
@@ -95,7 +98,11 @@ impl ConsoleDump {
             self.push_headers(&mut lines, &flow.request.headers);
         }
         if detail >= 3 {
-            push_body(&mut lines, flow.request.body.as_bytes());
+            push_body(
+                &mut lines,
+                &flow.request.headers,
+                flow.request.body.as_bytes(),
+            );
         }
         if let Some(response) = &flow.response {
             lines.push(self.response_line(flow, response));
@@ -103,7 +110,7 @@ impl ConsoleDump {
                 self.push_headers(&mut lines, &response.headers);
             }
             if detail >= 3 {
-                push_body(&mut lines, response.body.as_bytes());
+                push_body(&mut lines, &response.headers, response.body.as_bytes());
             }
         }
         if let Some(error) = &flow.error {
@@ -196,10 +203,22 @@ const GREEN: &str = "\x1b[32m";
 const MAGENTA: &str = "\x1b[35m";
 const BLUE: &str = "\x1b[34m";
 
-fn push_body(lines: &mut Vec<String>, body: &[u8]) {
+/// Pushes the body, decoded according to `Content-Encoding` like mitmdump shows it.
+fn push_body(lines: &mut Vec<String>, headers: &Headers, body: &[u8]) {
     if body.is_empty() {
         return;
     }
+    let decoded = headers
+        .get("content-encoding")
+        .map(|coding| encoding::decode(body, &String::from_utf8_lossy(coding), MAX_DECODED));
+    let body = match &decoded {
+        None => body,
+        Some(Ok(decoded)) => decoded,
+        Some(Err(error)) => {
+            lines.push(format!("    (cannot decode: {error})"));
+            body
+        }
+    };
     let shown = &body[..body.len().min(BODY_EXCERPT)];
     match std::str::from_utf8(shown) {
         Ok(text) => lines.extend(text.lines().map(|line| format!("    {}", escape(line)))),
@@ -319,6 +338,27 @@ mod tests {
                 "    Host: example.com",
                 " << boom\u{fffd}[2J"
             ]
+        );
+    }
+
+    #[test]
+    fn encoded_bodies_are_shown_decoded() {
+        let mut headers = Headers::new();
+        headers.append("Content-Encoding", "gzip");
+        let gzipped = encoding::encode(b"plain text", "gzip").unwrap();
+        let response = Response::new(200, headers, gzipped);
+        let lines = dump(3).format_flow(&flow(Some(response)));
+        assert!(lines.contains(&"    plain text".to_owned()), "{lines:?}");
+
+        let mut headers = Headers::new();
+        headers.append("Content-Encoding", "br");
+        let broken = Response::new(200, headers, "not brotli");
+        let lines = dump(3).format_flow(&flow(Some(broken)));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("    (cannot decode: ")),
+            "{lines:?}"
         );
     }
 
