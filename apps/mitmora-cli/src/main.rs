@@ -35,6 +35,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         .context("cannot determine the data directory, pass --data-dir")?;
     let config = RuntimeConfig {
         options: settings.options,
+        rules: settings.rules,
         ca: CaSource::Directory {
             dir: data_dir,
             import_from: paths::mitmproxy_dir(),

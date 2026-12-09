@@ -43,6 +43,15 @@ Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data
 (mitmproxy option names, e.g. `body_size_limit=10m`, `stream_large_bodies=1m`, `upstream_cert=false`, `ignore_hosts=…`),
 `--flow-detail 0-3`, `-q`, `--showhost`.
 
+Rewrite rules use mitmproxy's syntax (`/` may be any separator; the filter is optional):
+
+```powershell
+mitmora run --map-local "|example.com/static|D:\site" `
+  -M "|^https://api\.example\.com/|http://localhost:3000/" `
+  -H "/~q/X-Debug/1" -B "/~s/foo/bar" `
+  --set "block_list=/~d ads.example/404" --anticache --anticomp --stickycookie "~d example.com"
+```
+
 ## Building from source
 
 Requires Rust (version pinned in `rust-toolchain.toml`; rustup installs it automatically).

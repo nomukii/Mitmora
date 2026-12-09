@@ -226,7 +226,11 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
   `request_headers`、`request`、`response_headers`、`response`、`error`、`websocket_start`、
   `websocket_message`（可改写或丢弃消息）、`websocket_end`、`tcp_start`、`tcp_message`（可改写消息）、
-  `tcp_end`、`tcp_error`。
+  `tcp_end`、`tcp_error`。HTTP 钩子里 `flow.kill()`（记录 mitmproxy 的 `Connection killed.` 错误）
+  会让引擎在钩子返回后停止转发、调用 `error` 钩子并关闭客户端连接（HTTP/2 重置流）。
+- 上游连接按请求选择（与 mitmproxy `GetHttpConnection` 一致）：请求仍指向隧道目标时复用隧道连接
+  （保留 SNI），被插件改到别处（`Request::set_url`，map remote）时连到新地址；HTTP/2 客户端的
+  这类请求各自用一条一次性的 HTTP/1.1 连接。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
@@ -289,6 +293,11 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 `console_dump`（CLI 输出）、`save`（写流量文件）、`onboarding`（证书下载页，`mitm.it` 兼容）。
 对应 mitmproxy：`addons/` 下同名模块。
 
+已实现 `rules` 模块（FR-RULE-001~006）：`RuleOptions`（`map_local`、`map_remote`、`modify_headers`、
+`modify_body`、`block_list`、`anticache`、`anticomp`、`stickycookie`，写法与 mitmproxy 选项相同）
+由 `Rules::new` 解析成一个 Addon，按 mitmproxy 的插件顺序执行。与 mitmproxy 的差异都写在模块文档里
+（如 `map_remote` 的分组引用在解析时检查、sticky cookie 按 RFC 6265 解析）。
+
 ### L3 `mitmora-plugins`
 
 插件宿主（ADR-0010）：
@@ -304,6 +313,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 - 扩展点注册与查询：核心 `mitmora.*` 扩展点和插件自定义扩展点。
 - 消息总线：主题订阅与发布（流量、选项、模式、插件状态）。
 - 流量分发：把所有 `mitmora.flowHook` 扩展按顺序包装成一个 `mitmora-proxy` 的 Addon，按 `match` 预过滤。
+  `AddonHandler` 把一个 Addon 包装成流量钩子的实现，内置功能写成 Addon 后即可作为内置插件注册。
 - QuickJS 运行时（`rquickjs` 唯一允许出现的地方）：每个脚本插件独立线程、内存与时间上限、权限化 API。
 - 插件包（`.mitmora-plugin`）的安装、校验、解压、卸载。
 
@@ -313,6 +323,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
   proxy、capture，把写入 store 的记录插件注册到插件链末尾。
+- 内置插件（`plugins` 模块）：`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`）。
+  插件宿主的流量钩子排在插件链最前面，控制台输出和 store 看到的是改写后的流量。
 - 对外服务 trait（界面、MCP、CLI 都只用这些）：
   `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，

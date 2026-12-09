@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, bail};
 use clap::{Args, Parser, Subcommand};
-use mitmora_runtime::{DumpOptions, Options};
+use mitmora_runtime::{DumpOptions, Options, RuleOptions};
 
 /// Mitmora: an intercepting HTTP(S) proxy.
 #[derive(Debug, Parser)]
@@ -45,6 +45,30 @@ pub(crate) struct RunArgs {
     /// Do not verify upstream server certificates.
     #[arg(short = 'k', long)]
     ssl_insecure: bool,
+    /// Send matching requests to another URL: `[/flow-filter]/url-regex/replacement`, where
+    /// `/` can be any character. May be repeated.
+    #[arg(short = 'M', long = "map-remote", value_name = "PATTERN")]
+    map_remote: Vec<String>,
+    /// Answer matching requests from a local file or directory:
+    /// `[/flow-filter]/url-regex/path`. May be repeated.
+    #[arg(long = "map-local", value_name = "PATTERN")]
+    map_local: Vec<String>,
+    /// Replace parts of bodies: `[/flow-filter]/regex/[@]replacement`. May be repeated.
+    #[arg(short = 'B', long = "modify-body", value_name = "PATTERN")]
+    modify_body: Vec<String>,
+    /// Set or remove headers: `[/flow-filter]/name/[@]value` (an empty value removes the
+    /// header). May be repeated.
+    #[arg(short = 'H', long = "modify-headers", value_name = "PATTERN")]
+    modify_headers: Vec<String>,
+    /// Remove request headers that let servers answer 304 Not Modified.
+    #[arg(long)]
+    anticache: bool,
+    /// Ask servers for uncompressed responses.
+    #[arg(long)]
+    anticomp: bool,
+    /// Add the cookies servers set to the requests this filter matches.
+    #[arg(long, value_name = "FILTER")]
+    stickycookie: Option<String>,
     /// Directory for the CA and other data (default: %APPDATA%\Mitmora on Windows,
     /// ~/.mitmora elsewhere).
     #[arg(long, value_name = "DIR")]
@@ -68,6 +92,7 @@ pub(crate) struct RunArgs {
 #[derive(Debug)]
 pub(crate) struct Settings {
     pub(crate) options: Options,
+    pub(crate) rules: RuleOptions,
     pub(crate) dump: DumpOptions,
     /// The `--data-dir` override.
     pub(crate) data_dir: Option<PathBuf>,
@@ -77,6 +102,7 @@ impl RunArgs {
     /// Applies `--set` first, then the dedicated flags, which win.
     pub(crate) fn into_settings(self) -> anyhow::Result<Settings> {
         let mut options = Options::default();
+        let mut rules = RuleOptions::default();
         let mut dump = DumpOptions {
             color: crate::output::use_color_stdout(),
             ..DumpOptions::default()
@@ -89,6 +115,7 @@ impl RunArgs {
                 ("showhost", [value]) => {
                     dump.showhost = value.parse().context("invalid showhost")?;
                 }
+                _ if RuleOptions::NAMES.contains(&name) => rules.set(name, &values)?,
                 _ => options.set(name, &values)?,
             }
         }
@@ -114,8 +141,18 @@ impl RunArgs {
         options.ignore_hosts.extend(self.ignore_hosts);
         options.allow_hosts.extend(self.allow_hosts);
         options.ssl_insecure |= self.ssl_insecure;
+        rules.map_remote.extend(self.map_remote);
+        rules.map_local.extend(self.map_local);
+        rules.modify_body.extend(self.modify_body);
+        rules.modify_headers.extend(self.modify_headers);
+        rules.anticache |= self.anticache;
+        rules.anticomp |= self.anticomp;
+        if self.stickycookie.is_some() {
+            rules.stickycookie = self.stickycookie;
+        }
         Ok(Settings {
             options,
+            rules,
             dump,
             data_dir: self.data_dir,
         })
@@ -218,6 +255,30 @@ mod tests {
         .unwrap();
         assert_eq!(settings.options.ignore_hosts, ["a", "b", "c"]);
         assert!(settings.options.ssl_insecure);
+    }
+
+    #[test]
+    fn rule_options_come_from_set_and_flags() {
+        let settings = settings(&[
+            "--set",
+            "block_list=/~d ads/404",
+            "--set",
+            "map_remote=/a/b",
+            "-M",
+            "/c/d",
+            "-H",
+            "/X-A/1",
+            "--anticomp",
+            "--stickycookie",
+            "~d example.com",
+        ])
+        .unwrap();
+        let rules = &settings.rules;
+        assert_eq!(rules.block_list, ["/~d ads/404"]);
+        assert_eq!(rules.map_remote, ["/a/b", "/c/d"]);
+        assert_eq!(rules.modify_headers, ["/X-A/1"]);
+        assert!(rules.anticomp && !rules.anticache);
+        assert_eq!(rules.stickycookie.as_deref(), Some("~d example.com"));
     }
 
     #[test]

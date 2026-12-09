@@ -69,7 +69,7 @@
 - [x] `mitmora-filter` 全语法 + fuzz + 对照 mitmproxy 的表达式用例 —— FR-VIEW-005
 - [ ] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001
 - [ ] 客户端重放 —— FR-ACT-002
-- [ ] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie（规则内置插件）—— FR-RULE-001~006
+- [x] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie（规则内置插件）—— FR-RULE-001~006
 - [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
 
 ## M5 原生界面 MVP 与 MCP（ADR-0009）

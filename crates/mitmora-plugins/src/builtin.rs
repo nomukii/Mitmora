@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use mitmora_filter::ContentDecoder;
 use mitmora_model::{HttpFlow, TcpFlow};
 use mitmora_plugin_api::HookName;
-use mitmora_proxy::ClientHelloData;
+use mitmora_proxy::{Addon, ClientHelloData};
 
 /// A plugin compiled into Mitmora, registered by the application (ADR-0010 §2).
 ///
@@ -36,6 +36,50 @@ pub trait FlowHookHandler: Send + Sync {
     /// `tlsClienthello`: may decide whether to intercept. The `match` filter sees the
     /// connection as a TCP flow, so `~src`, `~dst` and `~all` are the useful filters here.
     async fn tls_clienthello(&self, _data: &mut ClientHelloData) {}
+}
+
+/// Runs an engine [`Addon`] as a flow hook: each stage calls the addon hook of the same name.
+/// Bundled features written as addons become plugins this way, with their stages and `match`
+/// declared in the plugin's descriptor.
+#[derive(Debug)]
+pub struct AddonHandler<A>(pub A);
+
+#[async_trait]
+impl<A: Addon> FlowHookHandler for AddonHandler<A> {
+    async fn http(&self, stage: HookName, flow: &mut HttpFlow) {
+        let addon = &self.0;
+        match stage {
+            HookName::HttpConnect => addon.http_connect(flow).await,
+            HookName::RequestHeaders => addon.request_headers(flow).await,
+            HookName::Request => addon.request(flow).await,
+            HookName::ResponseHeaders => addon.response_headers(flow).await,
+            HookName::Response => addon.response(flow).await,
+            HookName::Error => addon.error(flow).await,
+            HookName::WebsocketStart => addon.websocket_start(flow).await,
+            HookName::WebsocketMessage => addon.websocket_message(flow).await,
+            HookName::WebsocketEnd => addon.websocket_end(flow).await,
+            HookName::TlsClienthello
+            | HookName::TcpStart
+            | HookName::TcpMessage
+            | HookName::TcpEnd
+            | HookName::TcpError => {}
+        }
+    }
+
+    async fn tcp(&self, stage: HookName, flow: &mut TcpFlow) {
+        let addon = &self.0;
+        match stage {
+            HookName::TcpStart => addon.tcp_start(flow).await,
+            HookName::TcpMessage => addon.tcp_message(flow).await,
+            HookName::TcpEnd => addon.tcp_end(flow).await,
+            HookName::TcpError => addon.tcp_error(flow).await,
+            _ => {}
+        }
+    }
+
+    async fn tls_clienthello(&self, data: &mut ClientHelloData) {
+        self.0.tls_clienthello(data).await;
+    }
 }
 
 /// Decodes bodies for `match` filters with the engine's codecs, up to a size limit.

@@ -8,5 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod console_dump;
+pub mod rules;
 
 pub use console_dump::{ConsoleDump, DumpOptions};
+pub use rules::{RuleOptions, Rules};

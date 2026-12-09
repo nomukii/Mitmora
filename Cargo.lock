@@ -1074,9 +1074,13 @@ name = "mitmora-addons"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
+ "mitmora-filter",
  "mitmora-model",
  "mitmora-proto",
  "mitmora-proxy",
+ "regex",
+ "thiserror",
  "tokio",
  "tracing",
 ]
@@ -1213,6 +1217,7 @@ dependencies = [
  "async-trait",
  "mitmora-addons",
  "mitmora-model",
+ "mitmora-plugins",
  "mitmora-proxy",
  "mitmora-store",
  "mitmora-tls",

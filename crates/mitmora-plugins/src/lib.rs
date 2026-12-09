@@ -20,7 +20,7 @@ mod dispatch;
 mod host;
 mod resolve;
 
-pub use builtin::{BuiltinPlugin, EncodingDecoder, FlowHookHandler};
+pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
 pub use dispatch::FlowHookAddon;
 pub use host::{Plugin, PluginHost, PluginHostBuilder, Rejected};
 pub use resolve::{LoadFailure, PluginStatus};

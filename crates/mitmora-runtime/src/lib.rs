@@ -3,21 +3,24 @@
 //! Builds options, CA, store, addons, proxy and capture from configuration and exposes the
 //! service traits used by the native UI, the MCP server and the CLI.
 //!
-//! Current scope: assembles the certificate authority, the proxy engine, the flow store (fed by
-//! a recorder addon, ADR-0006) and the optional console dump. Service traits arrive with M5.
+//! Current scope: assembles the certificate authority, the proxy engine, the bundled plugins
+//! (the rule engine, ADR-0010), the flow store (fed by a recorder addon, ADR-0006) and the
+//! optional console dump. Service traits arrive with M5.
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod ca;
+mod plugins;
 mod recorder;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use mitmora_addons::DumpOptions;
+pub use mitmora_addons::rules::Error as RuleError;
+pub use mitmora_addons::{DumpOptions, RuleOptions, Rules};
 use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, StoreEvent, StoreLimits};
@@ -36,6 +39,9 @@ pub enum Error {
     /// Generating the certificate authority failed.
     #[error(transparent)]
     Tls(#[from] mitmora_tls::Error),
+    /// A rule option is invalid.
+    #[error(transparent)]
+    Rules(#[from] RuleError),
     /// A CA file could not be read or written.
     #[error("cannot access {}: {source}", path.display())]
     CaFile {
@@ -75,6 +81,8 @@ impl std::fmt::Debug for ConsoleConfig {
 pub struct RuntimeConfig {
     /// Proxy options.
     pub options: Options,
+    /// Rewrite rules (map local, map remote, …).
+    pub rules: RuleOptions,
     /// Where the certificate authority for TLS interception comes from.
     pub ca: CaSource,
     /// Flow store capacity.
@@ -91,15 +99,17 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Builds the engine, store and built-in addons. Loads (or creates) the CA and reads the
-    /// operating system's root certificates.
+    /// Builds the engine, store, bundled plugins and built-in addons. Loads (or creates) the CA
+    /// and reads the operating system's root certificates.
     pub fn build(config: RuntimeConfig) -> Result<Self, Error> {
+        let rules = Rules::new(&config.rules)?;
         let tls = TlsSettings {
             certificates: Arc::new(CertStore::new(config.ca.load()?)),
             trusted_roots: mitmora_tls::trusted_roots(),
         };
         let store = Arc::new(FlowStore::new(config.store_limits));
-        let mut addons: Vec<Arc<dyn Addon>> = Vec::new();
+        // Plugins change flows before the console and the store see them.
+        let mut addons: Vec<Arc<dyn Addon>> = vec![plugins::host(rules).flow_hooks()];
         if let Some(console) = config.console {
             addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
                 console.options,

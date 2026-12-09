@@ -36,6 +36,15 @@ Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION
 （选项名与 mitmproxy 一致，如 `body_size_limit=10m`、`stream_large_bodies=1m`、`upstream_cert=false`、`ignore_hosts=…`）、
 `--flow-detail 0-3`、`-q`、`--showhost`。
 
+改写规则与 mitmproxy 写法相同（`/` 可换成任意分隔符，过滤表达式可省略）：
+
+```powershell
+mitmora run --map-local "|example.com/static|D:\site" `
+  -M "|^https://api\.example\.com/|http://localhost:3000/" `
+  -H "/~q/X-Debug/1" -B "/~s/foo/bar" `
+  --set "block_list=/~d ads.example/404" --anticache --anticomp --stickycookie "~d example.com"
+```
+
 ## 从源码构建
 
 需要 Rust（版本由 `rust-toolchain.toml` 固定，rustup 会自动安装）。

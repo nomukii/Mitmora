@@ -1,0 +1,53 @@
+//! Map Remote: sends requests to another URL (`map_remote`, FR-RULE-002).
+//!
+//! Behaviour ported from mitmproxy `addons/mapremote.py` (v12.2.3, MIT). The replacement is a
+//! Python `re.sub` template (`\1`, `\g<name>`); group references are checked when the rule is
+//! parsed instead of when it first matches.
+
+use mitmora_filter::Filter;
+use mitmora_model::HttpFlow;
+use regex::Regex;
+
+use super::matches;
+use super::spec::{parse_spec, python_template};
+
+/// One `[/flow-filter]/url-regex/replacement` rule.
+#[derive(Debug)]
+pub(crate) struct MapRemote {
+    filter: Option<Filter>,
+    url: Regex,
+    /// The replacement in `regex` template syntax.
+    replacement: String,
+}
+
+impl MapRemote {
+    pub(crate) fn parse(option: &str) -> Result<Self, String> {
+        let spec = parse_spec(option)?;
+        let url = Regex::new(spec.subject)
+            .map_err(|error| format!("Invalid regular expression {:?} ({error})", spec.subject))?;
+        let replacement = python_template(spec.replacement, &url)
+            .map_err(|error| format!("Invalid replacement {:?} ({error})", spec.replacement))?;
+        Ok(Self {
+            filter: spec.filter,
+            url,
+            replacement,
+        })
+    }
+}
+
+/// Rewrites the URL with every matching rule in turn.
+pub(crate) fn apply(rules: &[MapRemote], flow: &mut HttpFlow) {
+    for rule in rules {
+        if !matches(rule.filter.as_ref(), flow) {
+            continue;
+        }
+        let url = flow.request.pretty_url();
+        let mapped = rule.url.replace_all(&url, rule.replacement.as_str());
+        // Setting the URL also rewrites the Host header, so only do it on a change.
+        if mapped != url
+            && let Err(error) = flow.request.set_url(&mapped)
+        {
+            tracing::warn!(%error, "map_remote produced an invalid URL");
+        }
+    }
+}
