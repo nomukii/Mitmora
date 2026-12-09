@@ -6,7 +6,7 @@
 //! copies one pointer per chunk plus the open chunk. Hooks only change the newest message,
 //! which is always in the open chunk.
 //!
-//! A log can also stop keeping messages ([`MessageLog::omit_last`]) to bound the memory of a
+//! A log can also stop keeping messages ([`MessageLog::limit_last`]) to bound the memory of a
 //! connection that runs for hours; omitted messages are still counted.
 
 use std::sync::Arc;
@@ -34,6 +34,8 @@ pub struct Omitted {
 pub struct MessageLog<T> {
     /// Full chunks with their content size.
     sealed: Vec<(Arc<[T]>, usize)>,
+    /// Content size of all sealed chunks.
+    sealed_bytes: usize,
     open: Vec<T>,
     omitted: Omitted,
 }
@@ -42,6 +44,7 @@ impl<T> Default for MessageLog<T> {
     fn default() -> Self {
         Self {
             sealed: Vec::new(),
+            sealed_bytes: 0,
             open: Vec::new(),
             omitted: Omitted::default(),
         }
@@ -69,6 +72,7 @@ impl<T: LoggedMessage> MessageLog<T> {
         if self.open.len() == CHUNK {
             let chunk = std::mem::replace(&mut self.open, Vec::with_capacity(CHUNK));
             let size = chunk.iter().map(T::content_len).sum();
+            self.sealed_bytes += size;
             self.sealed.push((chunk.into(), size));
         }
         self.open.push(message);
@@ -101,6 +105,18 @@ impl<T: LoggedMessage> MessageLog<T> {
         }
     }
 
+    /// Omits the message at `index` if the messages before it already hold `limit` bytes,
+    /// so a connection keeps about `limit` bytes of content. Does nothing unless that message
+    /// is the newest one: an addon may have removed it, and then nothing else must go.
+    pub fn limit_last(&mut self, index: usize, limit: usize) {
+        let Some(last) = self.last().filter(|_| index + 1 == self.len()) else {
+            return;
+        };
+        if self.content_len() - last.content_len() >= limit {
+            self.omit_last();
+        }
+    }
+
     /// The messages that are not kept.
     pub fn omitted(&self) -> Omitted {
         self.omitted
@@ -124,16 +140,16 @@ impl<T: LoggedMessage> MessageLog<T> {
 
     /// Total content size of the kept messages, in bytes.
     pub fn content_len(&self) -> usize {
-        let sealed: usize = self.sealed.iter().map(|(_, size)| size).sum();
-        sealed + self.open.iter().map(T::content_len).sum::<usize>()
+        self.sealed_bytes + self.open.iter().map(T::content_len).sum::<usize>()
     }
 
     /// Makes the newest sealed chunk open again (copying it) when the open one is empty, so
     /// the newest message can change. Happens only after `pop` emptied the open chunk.
     fn unseal_if_open_is_empty(&mut self) {
         if self.open.is_empty()
-            && let Some((chunk, _)) = self.sealed.pop()
+            && let Some((chunk, size)) = self.sealed.pop()
         {
+            self.sealed_bytes -= size;
             self.open = chunk.to_vec();
         }
     }
@@ -210,5 +226,30 @@ mod tests {
                 bytes: 2
             }
         );
+    }
+
+    #[test]
+    fn messages_past_the_limit_are_counted_but_not_kept() {
+        let mut log = MessageLog::new();
+        for n in 0..100 {
+            log.push(vec![n; 10]);
+            log.limit_last(log.len() - 1, 650);
+        }
+        assert_eq!(log.len(), 65, "the message crossing the limit is kept");
+        assert_eq!(log.content_len(), 650);
+        let omitted = Omitted {
+            messages: 35,
+            bytes: 350,
+        };
+        assert_eq!(log.omitted(), omitted);
+    }
+
+    #[test]
+    fn a_removed_message_does_not_cost_its_predecessor() {
+        let mut log = log(65);
+        log.pop();
+        log.limit_last(64, 0);
+        assert_eq!(log.len(), 64);
+        assert_eq!(log.content_len(), 64, "sizes follow the unsealed chunk");
     }
 }

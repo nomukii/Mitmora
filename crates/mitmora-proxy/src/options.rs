@@ -22,8 +22,8 @@ pub struct Options {
     /// Bodies larger than this many bytes are forwarded while they arrive instead of being
     /// buffered; addons cannot modify them. `None` buffers every body.
     pub stream_large_bodies: Option<u64>,
-    /// Keep streamed bodies and raw TCP connections in full rather than only their beginning
-    /// (the first 64 KiB of a body, the first 1 MiB of a TCP connection).
+    /// Keep streamed bodies, WebSocket and raw TCP connections in full rather than only their
+    /// beginning (the first 64 KiB of a body, the first 1 MiB of a connection's messages).
     pub store_streamed_bodies: bool,
     /// Regular expressions for `host:port` destinations whose traffic is passed through without
     /// interception. Matched case-insensitively against the address and the TLS SNI.
@@ -74,7 +74,15 @@ impl Default for Options {
     }
 }
 
+/// Message content a WebSocket or TCP flow keeps unless `store_streamed_bodies` is set.
+const KEPT_CONNECTION_CONTENT: usize = 1 << 20;
+
 impl Options {
+    /// How many bytes of messages a WebSocket or TCP flow keeps; `None` keeps everything.
+    pub(crate) fn kept_connection_content(&self) -> Option<usize> {
+        (!self.store_streamed_bodies).then_some(KEPT_CONNECTION_CONTENT)
+    }
+
     /// Sets an option from its textual form, as given by one or more `--set name=value`.
     ///
     /// Like mitmproxy, a list option takes all values while other options take exactly one.

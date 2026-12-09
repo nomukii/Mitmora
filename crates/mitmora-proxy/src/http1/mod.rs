@@ -216,18 +216,9 @@ impl Session {
             && let Some(mut upstream) = self.upstream.take()
         {
             if flow.websocket.is_some() {
-                let max_message = self.context.options.body_size_limit;
-                let max_message = max_message.map_or(usize::MAX, |limit| {
-                    usize::try_from(limit).unwrap_or(usize::MAX)
-                });
-                websocket::relay(
-                    &mut self.client,
-                    &mut upstream.conn,
-                    flow,
-                    &addons,
-                    max_message,
-                )
-                .await;
+                let options = &self.context.options;
+                websocket::relay(&mut self.client, &mut upstream.conn, flow, &addons, options)
+                    .await;
             } else {
                 self.pipe(upstream).await;
             }

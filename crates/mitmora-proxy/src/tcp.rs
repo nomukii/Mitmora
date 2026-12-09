@@ -27,9 +27,6 @@ use crate::options::Options;
 
 const READ_CHUNK: usize = 16 * 1024;
 
-/// Content a TCP flow keeps unless `store_streamed_bodies` is set.
-const KEPT_CONTENT: usize = 1 << 20;
-
 /// Relays `client` and `server` until both directions are closed, recording `flow`.
 pub(crate) async fn relay(
     addons: &AddonChain,
@@ -41,8 +38,8 @@ pub(crate) async fn relay(
     addons.tcp_start(&mut flow).await;
     let recording = Recording {
         addons,
-        keep: (!options.store_streamed_bodies).then_some(KEPT_CONTENT),
-        state: Mutex::new(State { flow, kept: 0 }),
+        keep: options.kept_connection_content(),
+        flow: Mutex::new(flow),
     };
     let (client_read, client_write) = tokio::io::split(client);
     let (server_read, server_write) = tokio::io::split(server);
@@ -50,7 +47,7 @@ pub(crate) async fn relay(
         recording.pump(Side::Client, client_read, server_write),
         recording.pump(Side::Server, server_read, client_write),
     );
-    let mut flow = recording.state.into_inner().flow;
+    let mut flow = recording.flow.into_inner();
     flow.live = false;
     match relayed {
         Ok(_) => addons.tcp_end(&mut flow).await,
@@ -92,13 +89,7 @@ struct Recording<'a> {
     addons: &'a AddonChain,
     /// How much content the flow keeps; `None` keeps everything.
     keep: Option<usize>,
-    state: Mutex<State>,
-}
-
-struct State {
-    flow: TcpFlow,
-    /// Content kept in the flow so far.
-    kept: usize,
+    flow: Mutex<TcpFlow>,
 }
 
 impl Recording<'_> {
@@ -135,24 +126,22 @@ impl Recording<'_> {
 
     /// Adds a message to the flow, runs `tcp_message` and returns the bytes to forward.
     async fn record(&self, side: Side, content: Bytes) -> Bytes {
-        let mut state = self.state.lock().await;
-        let State { flow, kept } = &mut *state;
+        let mut flow = self.flow.lock().await;
         let index = flow.messages.len();
         flow.messages.push(TcpMessage {
             from_client: side == Side::Client,
             content,
             timestamp: now(),
         });
-        self.addons.tcp_message(flow).await;
+        self.addons.tcp_message(&mut flow).await;
         // An addon could have removed the message; then nothing is forwarded.
         let content = flow
             .messages
             .get(index)
             .map(|message| message.content.clone())
             .unwrap_or_default();
-        match self.keep {
-            Some(limit) if *kept >= limit => flow.messages.omit_last(),
-            _ => *kept += content.len(),
+        if let Some(limit) = self.keep {
+            flow.messages.limit_last(index, limit);
         }
         content
     }
@@ -234,10 +223,7 @@ mod tests {
         let recording = Recording {
             addons: &addons,
             keep: Some(4),
-            state: Mutex::new(State {
-                flow: flow(),
-                kept: 0,
-            }),
+            flow: Mutex::new(flow()),
         };
         let (client_read, _client_write) = tokio::io::split(client);
         let (_server_read, server_write) = tokio::io::split(server);
@@ -253,7 +239,7 @@ mod tests {
         let (pumped, ()) = tokio::join!(pumping, peers);
         assert!(pumped.is_ok());
 
-        let flow = recording.state.into_inner().flow;
+        let flow = recording.flow.into_inner();
         assert_eq!(flow.messages.len(), 1);
         let omitted = flow.messages.omitted();
         assert_eq!((omitted.messages, omitted.bytes), (2, 6));

@@ -6,6 +6,9 @@
 //! Pings and pongs are forwarded unchanged. A close frame, a protocol violation or a
 //! dropped connection on either side ends both connections.
 //!
+//! Unlike mitmproxy, a flow keeps only the first 1 MiB of messages unless
+//! `store_streamed_bodies` is set; later messages still go through the hooks and are counted.
+//!
 //! Behaviour ported from mitmproxy `proxy/layers/websocket.py` (v12.2.3, MIT).
 
 use std::io;
@@ -21,6 +24,7 @@ use tokio::io::AsyncWriteExt;
 use super::wire::Conn;
 use crate::clock::now;
 use crate::hooks::AddonChain;
+use crate::options::Options;
 use crate::stream::BoxStream;
 
 /// Relays WebSocket traffic until either side closes; `flow.websocket` must be set.
@@ -29,8 +33,11 @@ pub(super) async fn relay(
     server: &mut Conn<BoxStream>,
     flow: &mut HttpFlow,
     addons: &AddonChain,
-    max_message: usize,
+    options: &Options,
 ) {
+    let max_message = options.body_size_limit.map_or(usize::MAX, |limit| {
+        usize::try_from(limit).unwrap_or(usize::MAX)
+    });
     let deflate = flow
         .response
         .as_ref()
@@ -40,6 +47,7 @@ pub(super) async fn relay(
         client: Endpoint::new(client, Peer::Client, deflate, max_message),
         server: Endpoint::new(server, Peer::Server, deflate, max_message),
         random: rustls::crypto::aws_lc_rs::default_provider().secure_random,
+        keep: options.kept_connection_content(),
     };
     addons.websocket_start(flow).await;
     let closed = relay.run(flow, addons).await;
@@ -116,6 +124,8 @@ struct Relay<'a> {
     client: Endpoint<'a>,
     server: Endpoint<'a>,
     random: &'static dyn SecureRandom,
+    /// How many bytes of messages the flow keeps; `None` keeps everything.
+    keep: Option<usize>,
 }
 
 impl<'a> Relay<'a> {
@@ -171,19 +181,11 @@ impl<'a> Relay<'a> {
                     fragments,
                 } => {
                     let message = WebSocketMessage::new(kind, from_client, content, now());
-                    let websocket = flow.websocket.get_or_insert_default();
-                    websocket.messages.push(message);
-                    addons.websocket_message(flow).await;
-                    let forwarded = flow.websocket.as_ref().and_then(|ws| ws.messages.last());
-                    match forwarded {
-                        Some(message) if !message.dropped => {
-                            let (_, destination) = self.endpoints(from_client);
-                            destination
-                                .writer
-                                .message(message.kind, &message.content, &fragments)
-                        }
-                        _ => continue,
-                    }
+                    let forwarded = self.record(message, &fragments, flow, addons).await;
+                    let Some(frames) = forwarded else {
+                        continue;
+                    };
+                    frames
                 }
                 Event::Ping(payload) => {
                     tracing::debug!(from_client, "relaying WebSocket ping");
@@ -205,6 +207,36 @@ impl<'a> Relay<'a> {
                 return Some(Closed::abnormal(!from_client));
             }
         }
+    }
+
+    /// Adds a message to the flow, runs `websocket_message` and returns the frames to forward,
+    /// or `None` when an addon dropped the message.
+    async fn record(
+        &mut self,
+        message: WebSocketMessage,
+        fragments: &[usize],
+        flow: &mut HttpFlow,
+        addons: &AddonChain,
+    ) -> Option<Vec<Frame>> {
+        let from_client = message.from_client;
+        let messages = &mut flow.websocket.get_or_insert_default().messages;
+        let index = messages.len();
+        messages.push(message);
+        addons.websocket_message(flow).await;
+        let messages = &mut flow.websocket.get_or_insert_default().messages;
+        let frames = messages
+            .get(index)
+            .filter(|message| !message.dropped)
+            .map(|message| {
+                let (_, destination) = self.endpoints(from_client);
+                destination
+                    .writer
+                    .message(message.kind, &message.content, fragments)
+            });
+        if let Some(limit) = self.keep {
+            messages.limit_last(index, limit);
+        }
+        frames
     }
 
     /// Sends the close frame to every side that can still take it, then closes both

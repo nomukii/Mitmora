@@ -119,6 +119,41 @@ async fn messages_are_relayed_and_recorded_until_the_client_closes() {
     proxy.shutdown().await;
 }
 
+/// Exchanges two 600 KiB binary messages each way and returns the recorded flow.
+async fn exchange_large_messages(options: Options) -> HttpFlow {
+    let port = echo_server().await;
+    let recorder = Arc::new(Recorder::default());
+    let proxy = start_proxy(options, vec![recorder.clone()]).await;
+    let mut ws = connect(&proxy, port).await;
+    let large = vec![7; 600 * 1024];
+    for _ in 0..2 {
+        ws.send(Message::binary(large.clone())).await.unwrap();
+        assert_eq!(next_message(&mut ws).await, Message::binary(large.clone()));
+    }
+    ws.close(None).await.unwrap();
+    let flow = recorder.wait_for_flows(2).await;
+    proxy.shutdown().await;
+    flow
+}
+
+#[tokio::test]
+async fn messages_past_one_mebibyte_are_relayed_but_only_counted() {
+    let websocket = exchange_large_messages(Options::default())
+        .await
+        .websocket
+        .unwrap();
+    assert_eq!(websocket.messages.len(), 2, "the first 1 MiB is kept");
+    let omitted = websocket.messages.omitted();
+    assert_eq!((omitted.messages, omitted.bytes), (2, 2 * 600 * 1024));
+
+    let options = Options {
+        store_streamed_bodies: true,
+        ..Options::default()
+    };
+    let websocket = exchange_large_messages(options).await.websocket.unwrap();
+    assert_eq!(websocket.messages.len(), 4);
+}
+
 /// Drops client messages saying `drop` and shouts every other one.
 struct Shout;
 
