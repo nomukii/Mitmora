@@ -10,3 +10,24 @@
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod action;
+mod descriptor;
+mod error;
+mod extension;
+mod id;
+mod permissions;
+mod validate;
+
+pub use action::{Action, ActionGroup, CORE_ACTION_GROUPS, NAMED_KEYS, Shortcut, Text};
+pub use descriptor::{
+    API_VERSION, Author, Compatibility, Dependency, Descriptor, Origin, PluginKind,
+};
+pub use error::{Error, Issue};
+pub use extension::{
+    CORE_EXTENSION_POINTS, CorePoint, ExtensionPointDecl, FlowHook, HookName, RawExtension,
+    core_point,
+};
+pub use id::{CORE_NAMESPACE, ExtensionPointName, LocalId, PluginId, ResourcePath};
+pub use permissions::{FlowAccess, HostPattern, Permissions};
+pub use semver::{Version, VersionReq};

@@ -61,7 +61,7 @@
 
 ## M4 插件框架与规则、更多模式（ADR-0010）
 
-- [ ] `mitmora-plugin-api`：`plugin.json` 描述文件、扩展点/扩展、动作与动作组、权限、兼容范围的类型与校验 —— FR-PLUG-001/002
+- [x] `mitmora-plugin-api`：`plugin.json` 描述文件、扩展点/扩展、动作与动作组、权限、兼容范围的类型与校验 —— FR-PLUG-001/002
 - [ ] `mitmora-plugins`：注册表、依赖解析与加载顺序、扩展点注册、消息总线、内置插件 trait、
       按 `match` 分发并包装成 Addon —— FR-PLUG-001/003/004
 - [ ] 规则引擎作为第一个内置插件；规则包（资源插件）格式 —— FR-PLUG-012

@@ -181,6 +181,19 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 插件系统的纯数据层（ADR-0010）：`plugin.json` 描述文件、扩展点与扩展、动作与动作组、权限、兼容范围、
 界面组件 schema、主题令牌、键位；描述文件的解析与校验。无 IO，serde 可序列化。
 
+- `Descriptor::parse(json, Origin)` 一步完成解析和校验，字段私有，拿到 `Descriptor` 就说明它合法。
+  格式错误报行列号；规则错误（重复 id、未声明的扩展点、扩展别人的扩展点却没有依赖它、资源插件用了需要代码的扩展点、
+  动作组成环等）一次全部列出，并带 JSON 路径。`check_compatibility` 按 `compatibility.apiVersion`（semver 范围）
+  判断能否加载，`API_VERSION` 当前为 1.0.0。
+- 名称都是校验过的新类型：`PluginId`（点分小写段，`mitmora` 命名空间留给内置插件）、`ExtensionPointName`
+  （`<插件 id>.<camelCase>`，插件自定义扩展点必须以自己的 id 开头）、`LocalId`、`ResourcePath`
+  （只能是插件内的相对路径，拒绝绝对路径、盘符、反斜杠和 `.`/`..`，防止插件包解压时越界）。
+- `CORE_EXTENSION_POINTS` 列出 API v1 的核心扩展点，并标明哪些需要代码。已定型的扩展有类型
+  （`FlowHook`：`id`、`hooks`、`match`）；其余扩展先保留 JSON，等实现它们的里程碑定下格式。
+  `match` 过滤表达式的语法由宿主（`mitmora-plugins`）用 `mitmora-filter` 校验。
+- `Permissions`：`flows`（none/read/write）、`storage`、`fetch`（主机名或 `*.example.com`）、`clipboard`、
+  `notifications`，默认全部拒绝，只有脚本插件可以申请。
+
 ### L2 `mitmora-proxy`（代理引擎）
 
 最核心的 crate，tokio 驱动。
