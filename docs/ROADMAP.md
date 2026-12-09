@@ -61,7 +61,7 @@
 - [ ] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie —— FR-RULE-001~006
 - [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
 
-## M5 原生界面 MVP（egui，ADR-0009）
+## M5 原生界面 MVP 与 MCP（ADR-0009）
 
 - [ ] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
       中文输入法、托盘实现、界面 i18n 库；结论回写 ADR-0009
@@ -72,6 +72,11 @@
 - [ ] `mitmora-desktop` 最小组装：runtime + 界面窗口，能经代理抓到流量并显示
 - [ ] TLS 失败提示与一键忽略 —— FR-TLS-006；证书下载页 —— FR-TLS-010
 - [ ] 界面测试：视图模型单测 + `egui_kittest`；性能用例：灌入 10 万条流量测列表滚动与过滤 —— FR-VIEW-002
+- [ ] `mitmora-mcp`：除导入/导出外的全部工具、只读模式、禁止修改的选项、默认开启的访问令牌、
+      `Host`/`Origin` 校验 —— FR-MCP-001~005
+- [ ] 界面里的 MCP 开关、一键复制接入配置；`mitmora run --mcp` —— FR-MCP-001
+- [ ] 界面与 MCP 共用服务层：agent 的操作实时反映在界面上 —— FR-MCP-006
+- [ ] MCP 集成测试：用 rmcp 客户端连 `127.0.0.1:0` 上的服务，列出工具并调用；令牌缺失或 `Origin` 不符时被拒绝
 
 ## M6 桌面版与 Windows 集成
 
@@ -91,12 +96,11 @@
 - [ ] ADR-0008 重定向器分发形式；本机抓包（进程选择、提权、WinDivert 内嵌释放）—— FR-MODE-009
 - [ ] 手动验证清单（手机扫码、开着全局 VPN 时绑定局域网地址可用）写入 `docs/manual-tests.md`
 
-## M8 文件格式与 MCP
+## M8 文件格式
 
 - [ ] `mitmora-formats::mitm`：tnetstring、与 mitmproxy 12.x 格式互通；双向兼容测试（夹具由真实 mitmproxy 生成）—— FR-FILE-001
 - [ ] HAR 导入导出、导出范围 —— FR-FILE-002/003；CLI `-r`/`-w` —— FR-CLI-004
-- [ ] `mitmora-mcp`：全量工具、只读模式、禁止修改的选项、可选令牌、界面开关与接入说明 —— FR-MCP-*
-- [ ] MCP 集成测试：用 rmcp 客户端列出工具并调用
+- [ ] MCP 导入/导出工具（依赖上面的文件格式）—— FR-MCP-002
 
 ## M9 1.0 打磨与发布
 
