@@ -61,6 +61,14 @@ name = "mitmora-platform"
 version = "0.0.0"
 
 [[package]]
+name = "mitmora-plugin-api"
+version = "0.0.0"
+
+[[package]]
+name = "mitmora-plugins"
+version = "0.0.0"
+
+[[package]]
 name = "mitmora-proto"
 version = "0.0.0"
 

@@ -1,6 +1,6 @@
 # Mitmora 架构文档
 
-> 状态：v0.2 草案（2026-12-09，按 ADR-0009 改为原生 egui 界面）。改 crate 边界、公共 trait、依赖方向时必须同步更新本文件。
+> 状态：v0.3 草案（2026-12-09，ADR-0009 原生 egui 界面；ADR-0010 插件系统）。改 crate 边界、公共 trait、依赖方向时必须同步更新本文件。
 
 ## 1. 设计原则
 
@@ -14,13 +14,15 @@
    rmcp、Windows API 各自只出现在一个 crate 里，替换时影响面最小。
 5. **一个服务层，多个入口**：原生界面、CLI、MCP 都在进程内调用同一个服务层（`mitmora-runtime`）。
    没有 Web 界面和 REST API；对外（给其他 agent）只暴露 MCP（ADR-0009）。
+6. **一切皆插件**（ADR-0010，参考 IntelliJ 平台）：核心定义扩展点，功能（MCP、规则、导出格式、内容视图、
+   语言包、主题）以内置插件的形式挂在扩展点上；外部插件（资源插件、JavaScript 脚本插件）用同一套扩展点。
 
 ## 2. 参考基线
 
 | 项目 | 版本 | 用途 |
 | --- | --- | --- |
-| mitmproxy | 12.2.x（MIT） | 行为参考：分层代理、TLS 决策、HTTP 状态机、选项、过滤语法、文件格式 |
-| mitmproxy_rs | 0.12.x 系列（MIT，workspace `publish = false`，edition 2024，MSRV 1.95） | 直接复用：WireGuard、Windows 本机重定向、smoltcp 用户态网络栈、进程信息 |
+| mitmproxy | 12.2.x（MIT；参考源码检出 v12.2.3） | 行为参考：分层代理、TLS 决策、HTTP 状态机、选项、过滤语法、文件格式 |
+| mitmproxy_rs | 0.12.x 系列（MIT，workspace `publish = false`，edition 2024，MSRV 1.88；参考源码检出 v0.12.9） | 直接复用：WireGuard、Windows 本机重定向、smoltcp 用户态网络栈、进程信息 |
 | mitmproxy-MCP | 最新版 | MCP 工具集与安全限制参考 |
 
 mitmproxy_rs 的核心 crate 名为 `mitmproxy`，在 crates.io 上只有占位版本 0.0.1，**不能**从
@@ -44,11 +46,13 @@ mitmora/
 │  ├─ mitmora-tls/           # L1 CA、签发、ClientHello 解析、rustls 配置
 │  ├─ mitmora-contentview/   # L1 包体视图
 │  ├─ mitmora-formats/       # L1 mitmproxy 流量文件、HAR、cURL 导出
+│  ├─ mitmora-plugin-api/    # L1 插件描述文件、扩展点、动作、权限、界面组件 schema（纯数据）
 │  ├─ mitmora-proxy/         # L2 代理引擎：模式、连接层、Addon 钩子、选项
 │  ├─ mitmora-store/         # L2 流量存储、索引、事件
 │  ├─ mitmora-capture/       # L2 包源适配（WireGuard、本机抓包）——唯一依赖 mitmproxy_rs
 │  ├─ mitmora-platform/      # L2 操作系统集成（系统代理、证书信任、网卡、提权、单实例）
-│  ├─ mitmora-addons/        # L3 内置插件（拦截、规则、重放、导出到控制台…）
+│  ├─ mitmora-addons/        # L3 引擎级 Addon（拦截、重放、控制台输出…）
+│  ├─ mitmora-plugins/       # L3 插件宿主（注册表、扩展点、消息总线、QuickJS 运行时、安装加载）
 │  ├─ mitmora-runtime/       # L4 组装与服务层（对外的 Service trait）
 │  ├─ mitmora-ui/            # L5 原生界面（egui/eframe）
 │  └─ mitmora-mcp/           # L5 MCP 服务器（rmcp），对外唯一接口
@@ -70,11 +74,11 @@ L5  mitmora-ui         mitmora-mcp
         └──────────┬───────────┘
 L4           mitmora-runtime
      ┌──────────┬──┴───────┬────────────┬─────────────┐
-L3  mitmora-addons        │            │             │
+L3  mitmora-addons  mitmora-plugins     │             │
      │                     │            │             │
 L2  mitmora-proxy   mitmora-store  mitmora-capture  mitmora-platform
      │
-L1  mitmora-proto  mitmora-tls  mitmora-filter  mitmora-contentview  mitmora-formats
+L1  mitmora-proto  mitmora-tls  mitmora-filter  mitmora-contentview  mitmora-formats  mitmora-plugin-api
      └───────────────────────────┬──────────────────────────────────────┘
 L0                         mitmora-model
 ```
@@ -89,7 +93,7 @@ L0                         mitmora-model
 - `mitmora-ui` 与 `mitmora-mcp` 只依赖 `mitmora-runtime` 的公共服务接口和 `mitmora-model`，
   不直接依赖引擎内部 crate。
 - 允许的跨层“向上”通信只有两种：下层定义 trait 由上层实现；下层发事件（channel）。
-- 外部依赖隔离：`mitmproxy`（mitmproxy_rs）只在 `mitmora-capture`，`egui`/`eframe`/`egui_extras` 只在 `mitmora-ui`，`rmcp` 只在 `mitmora-mcp`，
+- 外部依赖隔离：`mitmproxy`（mitmproxy_rs）只在 `mitmora-capture`，`egui`/`eframe`/`egui_extras` 只在 `mitmora-ui`，`rmcp` 只在 `mitmora-mcp`，`rquickjs` 只在 `mitmora-plugins`，
   `windows`/`windows-sys`/`winreg` 只在 `mitmora-platform`，`anyhow` 只在 `apps/` 和 `xtask`；
   `mitmora-model` 不依赖 tokio。
 - 除 `mitmora-platform`、`mitmora-capture` 外，每个 crate 根文件都有 `#![forbid(unsafe_code)]`。
@@ -166,6 +170,11 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `har`：HAR 1.2 导入/导出。
 - `export`：cURL、原始 HTTP、fetch、Python requests。
 对应 mitmproxy：`io/io.py`、`io/tnetstring.py`、`io/compat.py`、`io/har.py`、`addons/export.py`。
+
+### L1 `mitmora-plugin-api`
+
+插件系统的纯数据层（ADR-0010）：`plugin.json` 描述文件、扩展点与扩展、动作与动作组、权限、兼容范围、
+界面组件 schema、主题令牌、键位；描述文件的解析与校验。无 IO，serde 可序列化。
 
 ### L2 `mitmora-proxy`（代理引擎）
 
@@ -244,6 +253,18 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 `console_dump`（CLI 输出）、`save`（写流量文件）、`onboarding`（证书下载页，`mitm.it` 兼容）。
 对应 mitmproxy：`addons/` 下同名模块。
 
+### L3 `mitmora-plugins`
+
+插件宿主（ADR-0010）：
+
+- 注册表：内置插件（Rust，实现 `BuiltinPlugin` trait，由 apps 注册）、资源插件、脚本插件统一管理；
+  依赖解析决定加载顺序；启用/禁用/卸载动态生效。
+- 扩展点注册与查询：核心 `mitmora.*` 扩展点和插件自定义扩展点。
+- 消息总线：主题订阅与发布（流量、选项、模式、插件状态）。
+- 流量分发：把所有 `mitmora.flowHook` 扩展按顺序包装成一个 `mitmora-proxy` 的 Addon，按 `match` 预过滤。
+- QuickJS 运行时（`rquickjs` 唯一允许出现的地方）：每个脚本插件独立线程、内存与时间上限、权限化 API。
+- 插件包（`.mitmora-plugin`）的安装、校验、解压、卸载。
+
 ### L4 `mitmora-runtime`
 
 组装层与服务接口：
@@ -253,7 +274,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 - 对外服务 trait（界面、MCP、CLI 都只用这些）：
   `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，
-  带“禁止修改”名单供 MCP 用）、`SystemService`（系统代理、证书、局域网地址）、`EventService`（事件订阅）。
+  带“禁止修改”名单供 MCP 用）、`SystemService`（系统代理、证书、局域网地址）、`EventService`（事件订阅）、`PluginService`（插件列表、启停、安装卸载、
+  扩展查询，并重新导出 `BuiltinPlugin` trait 供 L5/L6 实现内置插件）。
 - 数据目录解析（便携版 / 安装版，见 PACKAGING.md）、配置文件加载保存（TOML）、日志初始化不在这里
   （日志初始化属于 apps）。
 
@@ -267,6 +289,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   搜索、包体解码、导入导出）交给后台任务，界面线程只读结果，事件到达时请求重绘。
 - 大列表只布局可见行（`egui_extras` 表格 / `ScrollArea::show_rows`），目标 10 万条流量不卡。
 - 中文字体运行时加载系统字体，字体路径由调用方（desktop 组装时从 `mitmora-platform` 取）传入。
+- 界面按扩展点组织（ADR-0010）：菜单、工具栏、右键菜单由动作组生成；工具窗口、详情标签、列表列、状态栏、
+  设置页都来自扩展（内置功能也一样）；文案来自 Fluent 语言包插件，配色和尺寸来自主题插件的设计令牌。
 
 ### L5 `mitmora-mcp`
 
@@ -275,6 +299,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 - 工具与 mitmproxy-MCP `addon.py` 对齐（REQUIREMENTS FR-MCP-002），每个工具是 `FlowService` 等服务
   接口上的一层薄包装；只读模式只注册查询工具；`set_option` 使用 `OptionService` 的禁止名单。
 - 桌面版和 CLI 都可以开启；界面里的操作和 MCP 的操作走同一个服务层，结果互相可见。
+- 本身是一个内置插件（ADR-0010，由 apps 注册）：除自带工具外，把所有插件的 `mitmora.mcpTool`/`mcpPrompt`/
+  `mcpResource` 扩展暴露给 MCP 客户端。
 
 ### L6 `apps/`
 
@@ -351,7 +377,8 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 | 日志 | tracing、tracing-subscriber、tracing-appender | 日志文件按天滚动存数据目录 |
 | CLI | clap（derive） | |
 | 界面 | egui + eframe + egui_extras | ADR-0009；渲染后端（glow/wgpu）与托盘实现 M5 选定 |
-| 界面 i18n | 候选 rust-i18n / fluent | M5 选定 |
+| 界面 i18n | Fluent（`fluent-bundle`） | 语言包以插件形式运行时加载（ADR-0010） |
+| 插件脚本 | rquickjs（QuickJS） | 只在 `mitmora-plugins`（ADR-0010） |
 | 测试 | insta、proptest、criterion、cargo-fuzz、reqwest、egui_kittest | |
 
 升级 mitmproxy_rs 的流程：在 `../reference/mitmproxy_rs` 看变更日志 → 改 rev → 跑
@@ -392,5 +419,6 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0005 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2
 - ADR-0006 流量存储：内存索引 + 大包体落盘（M1）
 - ADR-0007 桌面壳选型（已由 ADR-0009 决定，不再单独编写）
-- ADR-0008 本机抓包重定向器的分发形式（M7 前）
+- ADR-0008 本机抓包重定向器的分发形式（M8 前）
 - ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
+- ADR-0010 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件

@@ -1,6 +1,6 @@
 # ADR-0003 mitmproxy_rs 以 git 依赖固定 commit，仅 mitmora-capture 可依赖
 
-- 状态：已接受（版本信息在 M7 技术验证时补充）
+- 状态：已接受（版本信息在 M8 技术验证时补充）
 - 日期：2026-12-07
 - 相关：FR-MODE-007/008/009、FR-PROTO-007、ARCHITECTURE.md §2、§7
 
@@ -19,7 +19,7 @@ WireGuard、Windows 本机进程重定向（WinDivert）、smoltcp 用户态网�
 3. `deny.toml` 的 `[sources] allow-git` 只允许这一个 git 源，其他 git 依赖一律拒绝。
 4. 升级流程：看 `../reference/mitmproxy_rs` 的变更日志 → 改 `rev` → 跑 capture 测试和手动
    WireGuard/本机抓包验证 → PR 中记录新旧 commit。
-5. M0 阶段 capture 还是空 crate，不引入该依赖；M7 技术验证时选定 commit，并在本文补充版本号和
+5. M0 阶段 capture 还是空 crate，不引入该依赖；M8 技术验证时选定 commit，并在本文补充版本号和
    MSRV 验证结果。
 
 ## 备选方案
@@ -30,6 +30,6 @@ WireGuard、Windows 本机进程重定向（WinDivert）、smoltcp 用户态网�
 
 ## 后果
 
-- mitmproxy_rs 的 MSRV 决定了本项目的最低 Rust 版本（目前 1.95，workspace `rust-version` 与之一致）。
+- mitmproxy_rs 的 MSRV 决定了本项目的最低 Rust 版本（v0.12.9 为 1.88，workspace `rust-version` 与之一致）。
 - 上游 API 变化只影响 capture 一个 crate。
 - 无法发布依赖 capture 的 crate 到 crates.io（git 依赖），目前所有 crate 都是 `publish = false`，没有影响。
