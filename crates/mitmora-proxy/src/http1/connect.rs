@@ -13,12 +13,16 @@
 //! - plain HTTP continues as requests on the same connection;
 //! - anything else (or a server that speaks first) is passed through unchanged.
 //!
-//! Inside intercepted TLS the proxy only speaks HTTP/1.1 for now.
+//! The protocol inside intercepted TLS is chosen with ALPN as mitmproxy's
+//! `alpn_select_callback` does: the server's choice when the server connection is already up,
+//! otherwise the client's preferred protocol among `h2` (unless the `http2` option is off) and
+//! `http/1.1`. HTTP/2 connections are served by [`crate::http2`].
 
 use std::sync::Arc;
 
 use bytes::Bytes;
 use mitmora_model::{Body, Headers, HttpFlow, Request, Response, ServerConn};
+use mitmora_proto::http2::ALPN_H2;
 use mitmora_tls::{
     ClientHello, ConnectionNames, LeafSpec, parse_client_hello, server_config,
     starts_like_tls_record,
@@ -30,6 +34,7 @@ use super::upstream::Upstream;
 use super::{Destination, HTTP_1_1, Next, Session};
 use crate::clock::now;
 use crate::hooks::ClientHelloData;
+use crate::http2;
 use crate::tls::{offered, record_handshake};
 
 /// What runs inside a tunnel (mitmproxy `NextLayer`).
@@ -168,9 +173,12 @@ impl Session {
             tracing::debug!(host = %address.0, "no valid server name for TLS");
             return Next::Close;
         };
-        // Without `upstream_cert`, the server connection is opened with the first request.
+        // Without `upstream_cert`, TLS with the server starts with the first request.
         let upstream = if self.context.options.upstream_cert {
-            let config = Arc::clone(&self.context.upstream_tls);
+            // Like mitmproxy, mirror the client: offer the server HTTP/2 only if the client
+            // offered it, so both sides end up with the same protocol.
+            let offers_h2 = self.context.options.http2 && offers(&data.client_hello, ALPN_H2);
+            let config = self.context.upstream_tls.offering(offers_h2);
             match upstream.start_tls(config, server_name.clone()).await {
                 Ok(upstream) => Some(upstream),
                 Err(message) => {
@@ -180,7 +188,7 @@ impl Session {
                 }
             }
         } else {
-            None
+            Some(upstream)
         };
         if !self
             .accept_client_tls(
@@ -192,10 +200,29 @@ impl Session {
         {
             return Next::Close;
         }
-        self.tunnel = Some(Destination {
+        let destination = Destination {
             address,
             server_name: Some(server_name),
-        });
+        };
+        let negotiated = self
+            .client_info
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.alpn.as_deref());
+        if negotiated == Some(ALPN_H2) {
+            let stream = Box::new(self.client.take());
+            let context = Arc::clone(&self.context);
+            http2::serve(
+                context,
+                stream,
+                self.client_info.clone(),
+                destination,
+                upstream,
+            )
+            .await;
+            return Next::Close;
+        }
+        self.tunnel = Some(destination);
         self.upstream = upstream;
         Next::KeepAlive
     }
@@ -207,8 +234,8 @@ impl Session {
         server: Option<&ServerConn>,
         hello: &ClientHello,
     ) -> bool {
-        let upstream_certificate = server
-            .and_then(|server| server.tls.as_ref())
+        let server_tls = server.and_then(|server| server.tls.as_ref());
+        let upstream_certificate = server_tls
             .and_then(|tls| tls.certificate_list.first())
             .map(|der| CertificateDer::from(der.as_ref()));
         let spec = LeafSpec::for_connection(&ConnectionNames {
@@ -217,11 +244,8 @@ impl Session {
             local_ip: self.client_info.sockname.ip(),
             server_host: Some(server_host),
         });
-        let alpn = hello
-            .alpn_protocols
-            .iter()
-            .any(|protocol| protocol == HTTP_1_1)
-            .then(|| HTTP_1_1.to_vec());
+        let server_alpn = server_tls.map(|tls| tls.alpn.as_deref());
+        let alpn = select_alpn(hello, server_alpn, self.context.options.http2);
         let config = self
             .context
             .certificates
@@ -274,6 +298,30 @@ impl Session {
     }
 }
 
+fn offers(hello: &ClientHello, protocol: &[u8]) -> bool {
+    hello.alpn_protocols.iter().any(|offer| offer == protocol)
+}
+
+/// The protocol to select in the client handshake (mitmproxy `alpn_select_callback`).
+/// `server_alpn` is what the server connection negotiated, if it is already up.
+fn select_alpn(
+    hello: &ClientHello,
+    server_alpn: Option<Option<&[u8]>>,
+    http2: bool,
+) -> Option<Vec<u8>> {
+    match server_alpn {
+        // The server was only offered protocols the client offered too.
+        Some(Some(protocol)) => offers(hello, protocol).then(|| protocol.to_vec()),
+        // Mirror a server that negotiated nothing.
+        Some(None) => None,
+        None => hello
+            .alpn_protocols
+            .iter()
+            .find(|offer| offer[..] == *HTTP_1_1 || (http2 && offer[..] == *ALPN_H2))
+            .cloned(),
+    }
+}
+
 /// The response to an accepted `CONNECT`. No headers, as some clients (Android emulators with
 /// `-http-proxy`) cannot handle them.
 fn connection_established(request: &Request) -> Response {
@@ -308,6 +356,36 @@ fn probably_http(data: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hello(offers: &[&[u8]]) -> ClientHello {
+        ClientHello {
+            legacy_version: 0x0303,
+            cipher_suites: Vec::new(),
+            server_name: None,
+            alpn_protocols: offers.iter().map(|offer| offer.to_vec()).collect(),
+            supported_versions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_client_gets_its_preferred_protocol_or_the_servers() {
+        let browser = hello(&[b"h2", b"http/1.1"]);
+        assert_eq!(
+            select_alpn(&browser, None, true).as_deref(),
+            Some(&b"h2"[..])
+        );
+        assert_eq!(
+            select_alpn(&browser, None, false).as_deref(),
+            Some(HTTP_1_1)
+        );
+        let server_http1 = Some(Some(HTTP_1_1));
+        assert_eq!(
+            select_alpn(&browser, server_http1, true).as_deref(),
+            Some(HTTP_1_1)
+        );
+        assert_eq!(select_alpn(&browser, Some(None), true), None);
+        assert_eq!(select_alpn(&hello(&[b"spdy/3"]), None, true), None);
+    }
 
     #[test]
     fn request_lines_are_recognised_as_http() {

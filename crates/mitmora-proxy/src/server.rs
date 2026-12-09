@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use mitmora_model::ClientConn;
+use mitmora_proto::http2::ALPN_H2;
 use mitmora_tls::{CertStore, UpstreamTls};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -30,7 +31,21 @@ pub(crate) struct Context {
     pub(crate) hosts: HostFilter,
     pub(crate) certificates: Arc<CertStore>,
     /// TLS settings for connections to servers.
-    pub(crate) upstream_tls: Arc<ClientConfig>,
+    pub(crate) upstream_tls: UpstreamConfigs,
+}
+
+/// TLS settings for connections to servers, by the protocols offered with ALPN.
+#[derive(Debug)]
+pub(crate) struct UpstreamConfigs {
+    http1: Arc<ClientConfig>,
+    http2: Arc<ClientConfig>,
+}
+
+impl UpstreamConfigs {
+    /// Offers `h2` and `http/1.1` if `http2` is set, `http/1.1` alone otherwise.
+    pub(crate) fn offering(&self, http2: bool) -> Arc<ClientConfig> {
+        Arc::clone(if http2 { &self.http2 } else { &self.http1 })
+    }
 }
 
 /// The proxy engine: options plus addons. Cheap to clone.
@@ -47,8 +62,11 @@ impl Proxy {
             UpstreamTls::insecure()
         } else {
             UpstreamTls::verified(tls.trusted_roots)
-        }?
-        .client_config(vec![HTTP_1_1.to_vec()]);
+        }?;
+        let upstream_tls = UpstreamConfigs {
+            http1: upstream_tls.client_config(vec![HTTP_1_1.to_vec()]),
+            http2: upstream_tls.client_config(vec![ALPN_H2.to_vec(), HTTP_1_1.to_vec()]),
+        };
         let context = Context {
             hosts: HostFilter::new(&options)?,
             options,

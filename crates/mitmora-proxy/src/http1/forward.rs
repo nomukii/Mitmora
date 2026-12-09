@@ -1,8 +1,6 @@
 //! The upstream side of a request: connecting, sending the request (buffered or streamed) and
 //! receiving the response (buffered or streamed to the client).
 
-use std::sync::Arc;
-
 use mitmora_model::{HttpFlow, Response};
 use mitmora_proto::http1::{
     BodyDecoder, BodySize, becomes_tunnel, encode_response_head, expected_body_size,
@@ -106,15 +104,23 @@ impl Session {
             flow.server_conn = upstream.info.clone();
             return Ok(true);
         }
-        self.upstream = None;
         let bad_gateway = |message| Failure::respond(502, message);
-        let tcp = Upstream::connect(&destination.address)
-            .await
-            .map_err(bad_gateway)?;
+        let tcp = match self.upstream.take() {
+            // The tunnel's connection, opened before TLS with the server was started.
+            Some(upstream)
+                if upstream.info.tls.is_none()
+                    && upstream.info.address.as_ref() == Some(&destination.address) =>
+            {
+                upstream
+            }
+            _ => Upstream::connect(&destination.address)
+                .await
+                .map_err(bad_gateway)?,
+        };
         let upstream = match destination.server_name {
             None => tcp,
             Some(server_name) => {
-                let config = Arc::clone(&self.context.upstream_tls);
+                let config = self.context.upstream_tls.offering(false);
                 tcp.start_tls(config, server_name)
                     .await
                     .map_err(bad_gateway)?

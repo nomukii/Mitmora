@@ -37,6 +37,9 @@ pub struct Options {
     /// Intercept WebSocket connections and record their messages; when disabled, upgraded
     /// connections are passed through as raw bytes.
     pub websocket: bool,
+    /// Offer HTTP/2 to clients and servers; when disabled, intercepted TLS connections speak
+    /// HTTP/1.1 only.
+    pub http2: bool,
 }
 
 impl Default for Options {
@@ -54,6 +57,7 @@ impl Default for Options {
             ssl_insecure: false,
             upstream_cert: true,
             websocket: true,
+            http2: true,
         }
     }
 }
@@ -90,6 +94,7 @@ impl Options {
             "upstream_cert" => self.upstream_cert = boolean()?,
             "store_streamed_bodies" => self.store_streamed_bodies = boolean()?,
             "websocket" => self.websocket = boolean()?,
+            "http2" => self.http2 = boolean()?,
             "body_size_limit" => self.body_size_limit = optional_size(name, value)?,
             "stream_large_bodies" => self.stream_large_bodies = optional_size(name, value)?,
             _ => return Err(Error::UnknownOption(name.to_owned())),
