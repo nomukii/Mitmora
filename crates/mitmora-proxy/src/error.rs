@@ -1,0 +1,42 @@
+//! Errors of the proxy engine.
+
+use std::io;
+use std::net::SocketAddr;
+
+use thiserror::Error;
+
+/// An error configuring or starting the proxy.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The option name is not known.
+    #[error("unknown option: {0}")]
+    UnknownOption(String),
+    /// The option value cannot be parsed or is out of range.
+    #[error("invalid value for option {name}: {reason}")]
+    InvalidOption {
+        /// Option name.
+        name: String,
+        /// Why the value was rejected.
+        reason: String,
+    },
+    /// The proxy mode is not supported (yet).
+    #[error("unsupported proxy mode: {0}")]
+    UnsupportedMode(String),
+    /// The listen address could not be resolved.
+    #[error("cannot resolve listen address {address}: {source}")]
+    Resolve {
+        /// The address that failed to resolve.
+        address: String,
+        /// Underlying error.
+        source: io::Error,
+    },
+    /// Binding the listen socket failed.
+    #[error("cannot listen on {address}: {source}")]
+    Bind {
+        /// The address that could not be bound.
+        address: SocketAddr,
+        /// Underlying error.
+        source: io::Error,
+    },
+}
