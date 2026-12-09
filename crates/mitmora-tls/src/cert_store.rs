@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rustls::sign::CertifiedKey;
 
-use crate::authority::{CertificateAuthority, LeafSpec};
+use crate::authority::CertificateAuthority;
 use crate::error::Error;
+use crate::leaf_spec::LeafSpec;
 
 /// Number of issued certificates kept (mitmproxy `STORE_CAP`).
 const CAPACITY: usize = 100;
@@ -76,7 +77,7 @@ impl CertStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::authority::AltName;
+    use crate::leaf_spec::AltName;
 
     fn spec(host: &str) -> LeafSpec {
         LeafSpec {

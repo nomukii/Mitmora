@@ -4,13 +4,12 @@
 //! v12.2.3, MIT). As in mitmproxy, issued certificates reuse the CA key pair, so issuing only
 //! costs one signature, and new CAs are RSA-2048 for the widest client support.
 
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use pem::{EncodeConfig, LineEnding, Pem};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, RsaKeySize, SanType, SerialNumber,
+    Issuer, KeyPair, KeyUsagePurpose, RsaKeySize, SerialNumber,
 };
 use rustls::crypto::aws_lc_rs::sign::any_supported_type;
 use rustls::sign::{CertifiedKey, SigningKey};
@@ -20,6 +19,7 @@ use rustls_pki_types::{
 use time::{Duration, OffsetDateTime};
 
 use crate::error::Error;
+use crate::leaf_spec::{AltName, LeafSpec};
 
 /// Validity of a new CA (mitmproxy `CA_EXPIRY`).
 const CA_VALIDITY: Duration = Duration::days(10 * 365);
@@ -29,44 +29,6 @@ const LEAF_VALIDITY: Duration = Duration::days(199);
 const BACKDATE: Duration = Duration::days(2);
 /// Longest common name X.509 allows (RFC 5280 `ub-common-name`).
 const MAX_COMMON_NAME: usize = 64;
-
-/// A subject alternative name of an issued certificate.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum AltName {
-    /// A DNS name, possibly with a leading wildcard label.
-    Dns(String),
-    /// An IP address.
-    Ip(IpAddr),
-}
-
-impl AltName {
-    /// Classifies a host the way mitmproxy's `_ip_or_dns_name` does.
-    pub fn from_host(host: &str) -> Self {
-        let unbracketed = host.trim_start_matches('[').trim_end_matches(']');
-        match unbracketed.parse() {
-            Ok(ip) => Self::Ip(ip),
-            Err(_) => Self::Dns(host.to_ascii_lowercase()),
-        }
-    }
-
-    fn to_san(&self) -> Result<SanType, Error> {
-        Ok(match self {
-            Self::Dns(name) => SanType::DnsName(name.as_str().try_into()?),
-            Self::Ip(ip) => SanType::IpAddress(*ip),
-        })
-    }
-}
-
-/// What an issued certificate should contain.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct LeafSpec {
-    /// Subject common name; omitted from the certificate when 64 characters or longer.
-    pub common_name: Option<String>,
-    /// Subject alternative names, which is what clients actually check.
-    pub alt_names: Vec<AltName>,
-    /// Subject organization, copied from the upstream certificate when known.
-    pub organization: Option<String>,
-}
 
 /// A CA certificate together with its private key.
 pub struct CertificateAuthority {
@@ -320,17 +282,5 @@ mod tests {
             CertificateAuthority::from_pem(key_pem(&ca).as_bytes()),
             Err(Error::MissingCertificate)
         ));
-    }
-
-    #[test]
-    fn hosts_are_classified_as_ip_or_dns() {
-        assert_eq!(
-            AltName::from_host("[::1]"),
-            AltName::Ip("::1".parse().unwrap())
-        );
-        assert_eq!(
-            AltName::from_host("Example.COM"),
-            AltName::Dns("example.com".into())
-        );
     }
 }
