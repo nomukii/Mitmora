@@ -4,7 +4,8 @@
 //! metadata. This crate performs no IO and does not depend on tokio; timestamps are supplied by
 //! the caller.
 //!
-//! Behaviour ported from mitmproxy `flow.py`, `http.py`, `connection.py` (v12.2.3, MIT).
+//! Behaviour ported from mitmproxy `flow.py`, `http.py`, `connection.py`,
+//! `websocket.py` (v12.2.3, MIT).
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
@@ -17,9 +18,11 @@ mod flow;
 mod headers;
 mod message;
 pub mod status;
+mod websocket;
 
 pub use body::Body;
 pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
 pub use flow::{Flow, FlowError, FlowId, HttpFlow};
 pub use headers::Headers;
 pub use message::{Request, Response};
+pub use websocket::{MessageKind, WebSocketData, WebSocketMessage};

@@ -7,7 +7,7 @@ use std::fmt;
 
 use uuid::Uuid;
 
-use crate::{ClientConn, Request, Response, ServerConn};
+use crate::{ClientConn, Request, Response, ServerConn, WebSocketData};
 
 /// Unique identifier of a flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,6 +54,10 @@ pub struct HttpFlow {
     pub request: Request,
     /// The response, once received or set by an addon.
     pub response: Option<Response>,
+    /// The WebSocket connection that followed an upgrade, if any.
+    ///
+    /// Set before the `response` hook runs so addons know a WebSocket connection follows.
+    pub websocket: Option<WebSocketData>,
     /// The error that ended the flow, if any.
     pub error: Option<FlowError>,
     /// Marker set by the user (empty when unmarked), as in mitmproxy.
@@ -80,6 +84,7 @@ impl HttpFlow {
             server_conn,
             request,
             response: None,
+            websocket: None,
             error: None,
             marked: String::new(),
             comment: String::new(),
@@ -105,11 +110,20 @@ impl Flow {
         }
     }
 
-    /// Approximate memory held by message bodies, used for storage limits.
+    /// Approximate memory held by message bodies and contents, used for storage limits.
     pub fn body_size(&self) -> usize {
         match self {
             Flow::Http(flow) => {
-                flow.request.body.len() + flow.response.as_ref().map_or(0, |r| r.body.len())
+                let messages = flow.websocket.as_ref().map_or(0, |websocket| {
+                    websocket
+                        .messages
+                        .iter()
+                        .map(|message| message.content.len())
+                        .sum()
+                });
+                flow.request.body.len()
+                    + flow.response.as_ref().map_or(0, |r| r.body.len())
+                    + messages
             }
         }
     }
