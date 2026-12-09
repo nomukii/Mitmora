@@ -8,10 +8,11 @@ use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use mitmora_model::{Body, Headers, HttpFlow, format_address};
+use mitmora_model::{Body, Headers, HttpFlow, ServerConn, TcpFlow, format_address};
 use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
 
+mod tcp;
 mod websocket;
 
 /// Settings for [`ConsoleDump`], named after the mitmproxy options.
@@ -78,6 +79,18 @@ impl Addon for ConsoleDump {
     async fn websocket_end(&self, flow: &mut HttpFlow) {
         if self.options.flow_detail > 0 {
             self.echo(&self.format_websocket_end(flow));
+        }
+    }
+
+    async fn tcp_message(&self, flow: &mut TcpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_tcp_message(flow));
+        }
+    }
+
+    async fn tcp_error(&self, flow: &mut TcpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_tcp_error(flow));
         }
     }
 }
@@ -264,6 +277,15 @@ fn push_content(lines: &mut Vec<String>, body: &[u8]) {
 }
 
 /// Replaces control characters (other than tab) so untrusted data cannot drive the terminal.
+/// The server address as `host:port`, with IPv6 hosts in brackets.
+fn server_address(server: &ServerConn) -> String {
+    match &server.address {
+        Some((host, port)) if host.contains(':') => format!("[{host}]:{port}"),
+        Some((host, port)) => format!("{host}:{port}"),
+        None => String::new(),
+    }
+}
+
 fn escape(text: &str) -> String {
     text.chars()
         .map(|c| {

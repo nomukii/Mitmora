@@ -3,7 +3,7 @@
 
 use mitmora_model::{HttpFlow, WebSocketData, format_address};
 
-use super::{ConsoleDump, RED, escape, push_content};
+use super::{ConsoleDump, RED, escape, push_content, server_address};
 
 impl ConsoleDump {
     /// Formats the newest WebSocket message of `flow`.
@@ -16,7 +16,7 @@ impl ConsoleDump {
             "{} {direction} WebSocket {} message {direction} {}{}",
             format_address(&flow.client_conn.peername),
             message.kind.name(),
-            server_address(flow),
+            server_address(&flow.server_conn),
             escape(&String::from_utf8_lossy(&flow.request.path)),
         )];
         if self.options.flow_detail >= 3 {
@@ -42,7 +42,7 @@ impl ConsoleDump {
             _ => self.style(
                 &format!(
                     "Error in WebSocket connection to {}: WebSocket Error: {}",
-                    server_address(flow),
+                    server_address(&flow.server_conn),
                     close_error(websocket, &reason)
                 ),
                 Some(RED),
@@ -50,14 +50,6 @@ impl ConsoleDump {
             ),
         };
         vec![line]
-    }
-}
-
-fn server_address(flow: &HttpFlow) -> String {
-    match &flow.server_conn.address {
-        Some((host, port)) if host.contains(':') => format!("[{host}]:{port}"),
-        Some((host, port)) => format!("{host}:{port}"),
-        None => String::new(),
     }
 }
 
