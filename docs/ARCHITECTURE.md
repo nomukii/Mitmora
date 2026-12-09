@@ -129,9 +129,9 @@ L0                         mitmora-model
 - `http1`：自己实现的按行请求/响应头解析（ADR-0011）、包体分帧（Content-Length、chunked、读到关闭）、
   组装（按原始头顺序输出）。API：`scan_head` 定位头部 → `parse_request_head`/`parse_response_head`
   → `expected_body_size` → `BodyDecoder::decode(&mut BytesMut) -> Option<BodyEvent>` 增量解码包体。
-- `http2`：对 `h2` crate 的适配。`h2` 需要 `AsyncRead + AsyncWrite`，因此这里提供
-  “把 h2 连接跑在任意流上”的帮助函数和 `Headers`/伪头之间的转换，本模块是 L1 中唯一用到 tokio 的部分
-  （只用 `io` trait，不起任务）。
+- `http2`：model 与 `h2` 使用的 `http` 类型之间的转换（伪头、小写头名、去掉 HTTP/2 禁止的连接专用头），
+  以及 HTTP/2 请求降级为 HTTP/1.1（`Host`、合并 `Cookie`、补分帧头，ADR-0013）。不依赖 tokio，
+  `h2` 连接由 `mitmora-proxy` 驱动。
 - `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate。`Reader` 从一端读出完整消息与控制帧，
   `Writer` 为另一端生成帧（未改动的消息沿用原分片大小；对端窗口小于 15 位时改发不压缩消息，
   RFC 7692 允许）。
@@ -196,6 +196,8 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   对每个请求生成 Flow 并调用钩子。
   层之间通过统一的 `BoxStream`（`AsyncRead + AsyncWrite + Unpin + Send`）传递，测试用
   `tokio::io::duplex`。
+- `body`：与协议无关的包体收发（`BodySource`/`BodySink`）：`body_size_limit`、`stream_large_bodies`
+  的判断和流式包体只保留前缀，HTTP/1 与 HTTP/2 共用。
 - `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。已有钩子：`client_connected`、
   `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
   `request_headers`、`request`、`response_headers`、`response`、`error`、`websocket_start`、
@@ -328,8 +330,9 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
     ◀── 200 Connection Established
 客户端 ──ClientHello──▶ TlsLayer: peek → 解析 SNI/ALPN → 钩子 tls_clienthello
     ├─ host 命中 ignore_hosts → 透传原始 TCP（记录 TcpFlow 可选）
-    └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手
-NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；101 + Upgrade: websocket（且 `websocket` 选项开启）
+    └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手（ALPN 选择见 ADR-0013）
+NextLayer: ALPN=h2 → Http2Layer：每个 stream 一条流量，钩子顺序同 Http1Layer；上游选了 h2 就共用
+    一条连接，否则每个请求一条 HTTP/1.1 连接；否则 Http1Layer；101 + Upgrade: websocket（且 `websocket` 选项开启）
     → WebSocketLayer：websocket_start → 每条消息 websocket_message → 关闭时 websocket_end；
     其他 101 → 原始字节透传
 Http1Layer 每个请求：
@@ -433,3 +436,4 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0008 本机抓包重定向器的分发形式（M8 前）
 - ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
 - ADR-0010 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件
+- ADR-0013 HTTP/2 的协议选择与 HTTP/2 → HTTP/1 桥接
