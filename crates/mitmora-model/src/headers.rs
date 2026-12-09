@@ -132,7 +132,11 @@ impl Headers {
 
 impl<N: Into<Bytes>, V: Into<Bytes>> FromIterator<(N, V)> for Headers {
     fn from_iter<I: IntoIterator<Item = (N, V)>>(iter: I) -> Self {
-        Self::from_fields(iter.into_iter().map(|(n, v)| (n.into(), v.into())).collect())
+        Self::from_fields(
+            iter.into_iter()
+                .map(|(n, v)| (n.into(), v.into()))
+                .collect(),
+        )
     }
 }
 
@@ -155,7 +159,10 @@ mod tests {
     fn lookups_are_case_insensitive_and_keep_order() {
         let headers = sample();
         assert_eq!(headers.get("HOST"), Some(&b"example.com"[..]));
-        assert_eq!(headers.get_all("x-dup").collect::<Vec<_>>(), [&b"1"[..], b"2"]);
+        assert_eq!(
+            headers.get_all("x-dup").collect::<Vec<_>>(),
+            [&b"1"[..], b"2"]
+        );
         assert!(headers.contains("Accept"));
         assert!(!headers.contains("cookie"));
     }
@@ -173,7 +180,10 @@ mod tests {
     fn set_appends_missing_field() {
         let mut headers = sample();
         headers.set("Content-Length", "5");
-        assert_eq!(headers.fields().last().map(|(n, _)| n.as_ref()), Some(&b"Content-Length"[..]));
+        assert_eq!(
+            headers.fields().last().map(|(n, _)| n.as_ref()),
+            Some(&b"Content-Length"[..])
+        );
     }
 
     #[test]
@@ -185,7 +195,9 @@ mod tests {
 
     #[test]
     fn has_token_splits_comma_separated_values() {
-        let headers: Headers = [("Connection", "keep-alive, Upgrade")].into_iter().collect();
+        let headers: Headers = [("Connection", "keep-alive, Upgrade")]
+            .into_iter()
+            .collect();
         assert!(headers.has_token("connection", "upgrade"));
         assert!(!headers.has_token("connection", "close"));
     }
@@ -194,6 +206,9 @@ mod tests {
     fn encode_preserves_original_spelling() {
         let mut out = Vec::new();
         sample().encode(&mut out);
-        assert_eq!(out, b"Host: example.com\r\nX-Dup: 1\r\naccept: */*\r\nx-dup: 2\r\n");
+        assert_eq!(
+            out,
+            b"Host: example.com\r\nX-Dup: 1\r\naccept: */*\r\nx-dup: 2\r\n"
+        );
     }
 }

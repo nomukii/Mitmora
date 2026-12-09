@@ -1,4 +1,9 @@
 //! Property and snapshot tests for the HTTP/1 codec.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "integration tests and their helpers fail by panicking"
+)]
 
 use bytes::BytesMut;
 use mitmora_proto::http1::{

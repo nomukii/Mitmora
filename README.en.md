@@ -8,7 +8,7 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M0: repository skeleton). There is no usable release yet.
+> Early development (milestone M1: plain HTTP proxy + command line). There is no release yet.
 
 ## Planned features
 
@@ -21,6 +21,18 @@ single executable.
 - Native MCP support: other agents can query, mark, resume and replay flows, and the GUI reflects
   their actions live
 - Portable single-file exe, NSIS/MSI installers and a command-line build
+
+## Trying it (command line, plain HTTP)
+
+```powershell
+cargo run -p mitmora-cli -- run                         # listen on 127.0.0.1:8080, print flows
+cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # other port, also print headers
+curl -x http://127.0.0.1:8080 http://example.com/
+```
+
+Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--set option=value`
+(mitmproxy option names, e.g. `body_size_limit=10m`, `validate_inbound_headers=false`),
+`--flow-detail 0-3`, `-q`, `--showhost`. HTTPS (`CONNECT`) arrives in M2.
 
 ## Building from source
 

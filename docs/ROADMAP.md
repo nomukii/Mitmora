@@ -23,14 +23,14 @@
 
 ## M1 明文 HTTP 代理 + CLI（最短路径）
 
-- [ ] `mitmora-model`：Flow、Request/Response、Headers（保序保大小写）、Body、连接信息
-- [ ] `mitmora-proto::http1`：sans-IO 解析/组装，Content-Length、chunked、读到关闭；快照测试 + fuzz 目标 —— FR-PROTO-001/002
-- [ ] `mitmora-proxy`：Options（先实现 `listen_host`/`listen_port`/`mode` 等最小集）、Regular 模式的明文 HTTP
+- [x] `mitmora-model`：Flow、Request/Response、Headers（保序保大小写）、Body、连接信息
+- [x] `mitmora-proto::http1`：sans-IO 解析/组装，Content-Length、chunked、读到关闭；快照测试 + fuzz 目标 —— FR-PROTO-001/002
+- [x] `mitmora-proxy`：Options（先实现 `listen_host`/`listen_port`/`mode` 等最小集）、Regular 模式的明文 HTTP
       （绝对 URI 请求）、上游直连、keep-alive、Addon trait 和 AddonChain
-- [ ] `mitmora-store`：内存存储、事件广播、容量淘汰；ADR-0006
-- [ ] `mitmora-addons::console_dump` —— FR-CLI-002
-- [ ] `mitmora-runtime` 最小组装；`mitmora-cli run` —— FR-CLI-001
-- [ ] e2e 测试基础设施：`tests/support` 的本地上游服务器、走代理的 reqwest 客户端
+- [x] `mitmora-store`：内存存储、事件广播、容量淘汰；ADR-0006
+- [x] `mitmora-addons::console_dump` —— FR-CLI-002
+- [x] `mitmora-runtime` 最小组装；`mitmora-cli run` —— FR-CLI-001
+- [x] e2e 测试基础设施：`tests/`（`mitmora-tests`）的本地 hyper 上游服务器、走代理的 reqwest 客户端
 
 演示：`mitmora run`，`curl -x http://127.0.0.1:8080 http://127.0.0.1:<测试服务器>/` 成功，控制台打印流量。
 
@@ -42,6 +42,7 @@
 - [ ] `ignore_hosts`/`allow_hosts` 透传 —— FR-TLS-004
 - [ ] 上游证书校验与 `ssl_insecure`、`upstream_cert` —— FR-TLS-007
 - [ ] 兼容测试：用 mitmproxy 生成的 CA 文件加载后签发的证书能被信任该 CA 的客户端接受
+- [ ] CI 覆盖率任务（`cargo llvm-cov`，从 M1 顺延）
 
 演示：信任测试 CA 的客户端经代理访问本地 HTTPS 上游，流量里能看到明文。
 

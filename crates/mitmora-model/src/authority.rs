@@ -20,7 +20,10 @@ pub fn parse_authority(authority: &[u8]) -> Result<(String, Option<u16>), Invali
     let invalid = || InvalidAuthority(String::from_utf8_lossy(authority).into_owned());
     let text = std::str::from_utf8(authority).map_err(|_| invalid())?;
     let (host, port) = split_host_port(text).ok_or_else(invalid)?;
-    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
     if !is_valid_host(host) {
         return Err(invalid());
     }
@@ -67,7 +70,9 @@ pub fn is_valid_host(host: &str) -> bool {
     let name = host.strip_suffix('.').unwrap_or(host);
     let labels_valid = name.split('.').all(|label| {
         (1..=63).contains(&label.len())
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     });
     labels_valid || host.parse::<IpAddr>().is_ok()
 }
@@ -86,8 +91,16 @@ pub fn default_port(scheme: &[u8]) -> Option<u16> {
 /// `host` or `host:port`, omitting the port when it is the scheme's default. IPv6 hosts are
 /// bracketed.
 pub fn host_port(scheme: &[u8], host: &str, port: u16) -> String {
-    let host = if host.contains(':') { format!("[{host}]") } else { host.to_owned() };
-    if default_port(scheme) == Some(port) { host } else { format!("{host}:{port}") }
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    if default_port(scheme) == Some(port) {
+        host
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 #[cfg(test)]
@@ -101,7 +114,10 @@ mod tests {
     #[test]
     fn parses_host_with_and_without_port() {
         assert_eq!(parse("example.com"), Ok(("example.com".into(), None)));
-        assert_eq!(parse("example.com:8080"), Ok(("example.com".into(), Some(8080))));
+        assert_eq!(
+            parse("example.com:8080"),
+            Ok(("example.com".into(), Some(8080)))
+        );
         assert_eq!(parse("127.0.0.1:80"), Ok(("127.0.0.1".into(), Some(80))));
     }
 
@@ -113,7 +129,17 @@ mod tests {
 
     #[test]
     fn rejects_malformed_authorities() {
-        for bad in ["", ":80", "a:b", "a:", "exa mple.com", "a:70000", "[]:1", "a:1:2", "[::1]x"] {
+        for bad in [
+            "",
+            ":80",
+            "a:b",
+            "a:",
+            "exa mple.com",
+            "a:70000",
+            "[]:1",
+            "a:1:2",
+            "[::1]x",
+        ] {
             assert!(parse(bad).is_err(), "{bad:?} should be rejected");
         }
     }

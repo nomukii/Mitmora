@@ -106,7 +106,10 @@ impl Request {
         }
         let scheme = String::from_utf8_lossy(&self.scheme);
         let authority = host_port(&self.scheme, &self.host, self.port);
-        format!("{scheme}://{authority}{}", String::from_utf8_lossy(&self.path))
+        format!(
+            "{scheme}://{authority}{}",
+            String::from_utf8_lossy(&self.path)
+        )
     }
 
     /// Like [`Request::url`], but using the `Host` header as the host when present
