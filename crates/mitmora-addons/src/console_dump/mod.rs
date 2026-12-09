@@ -12,6 +12,8 @@ use mitmora_model::{Body, Headers, HttpFlow, format_address};
 use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
 
+mod websocket;
+
 /// Settings for [`ConsoleDump`], named after the mitmproxy options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DumpOptions {
@@ -66,6 +68,18 @@ impl Addon for ConsoleDump {
     async fn error(&self, flow: &mut HttpFlow) {
         self.echo_flow(flow);
     }
+
+    async fn websocket_message(&self, flow: &mut HttpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_websocket_message(flow));
+        }
+    }
+
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_websocket_end(flow));
+        }
+    }
 }
 
 impl ConsoleDump {
@@ -82,7 +96,10 @@ impl ConsoleDump {
         if self.options.flow_detail == 0 {
             return;
         }
-        let lines = self.format_flow(flow);
+        self.echo(&self.format_flow(flow));
+    }
+
+    fn echo(&self, lines: &[String]) {
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         let written = lines.iter().try_for_each(|line| writeln!(out, "{line}"));
         if let Err(error) = written.and_then(|()| out.flush()) {
@@ -225,6 +242,11 @@ fn push_body(lines: &mut Vec<String>, headers: &Headers, body: &Body) {
             body
         }
     };
+    push_content(lines, body);
+}
+
+/// Pushes the start of `content` as text lines, or a note for binary data.
+fn push_content(lines: &mut Vec<String>, body: &[u8]) {
     let shown = &body[..body.len().min(BODY_EXCERPT)];
     match std::str::from_utf8(shown) {
         Ok(text) => lines.extend(text.lines().map(|line| format!("    {}", escape(line)))),
@@ -282,7 +304,7 @@ mod tests {
 
     use super::*;
 
-    fn flow(response: Option<Response>) -> HttpFlow {
+    pub(super) fn flow(response: Option<Response>) -> HttpFlow {
         let peer: SocketAddr = "127.0.0.1:59519".parse().unwrap();
         let request = mitmora_model::Request {
             host: "example.com".into(),
@@ -309,7 +331,7 @@ mod tests {
         flow
     }
 
-    fn dump(flow_detail: u8) -> ConsoleDump {
+    pub(super) fn dump(flow_detail: u8) -> ConsoleDump {
         let options = DumpOptions {
             flow_detail,
             ..DumpOptions::default()
