@@ -51,8 +51,10 @@
 
 - [ ] HTTP/2 双侧（客户端 ALPN h2 ↔ 上游 h2/http1 降级），每个 stream 一条流量 —— FR-PROTO-003
 - [ ] WebSocket 升级与消息记录 —— FR-PROTO-004
-- [ ] 内容编码解码 —— FR-PROTO-005
-- [ ] `stream_large_bodies`、`body_size_limit`、包体落盘 —— FR-PROTO-008
+- [x] 内容编码解码（gzip/deflate/br/zstd）—— FR-PROTO-005
+- [x] `stream_large_bodies`、`body_size_limit`；流式包体只保留前 64 KiB（`store_streamed_bodies`
+      可改为全量保留）—— FR-PROTO-008
+- [ ] 包体落盘（流式已避免大包体常驻内存，落盘随 M5 流量存储一起做）
 - [ ] 原始 TCP 流量记录 —— FR-PROTO-006
 
 ## M4 插件框架与规则、更多模式（ADR-0010）

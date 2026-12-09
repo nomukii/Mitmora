@@ -4,8 +4,7 @@ use bytes::Bytes;
 
 /// A raw (still content-encoded) HTTP message body.
 ///
-/// Decoding (`Content-Encoding`) happens on demand in the view layer. Variants for spilled and
-/// truncated bodies are added with large-body streaming (milestone M3).
+/// Decoding (`Content-Encoding`) happens on demand in the view layer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Body {
     /// No body bytes.
@@ -13,32 +12,52 @@ pub enum Body {
     Empty,
     /// The complete body, held in memory.
     Bytes(Bytes),
+    /// A streamed body (`stream_large_bodies`) of which only the beginning was kept.
+    Truncated {
+        /// The first bytes of the body.
+        prefix: Bytes,
+        /// The size of the whole body in bytes.
+        size: u64,
+    },
 }
 
 impl Body {
-    /// Length in bytes.
+    /// Number of bytes held, which for a truncated body is less than its [`size`](Self::size).
     pub fn len(&self) -> usize {
         self.as_bytes().len()
     }
 
-    /// Whether the body has no bytes.
+    /// Whether no bytes are held.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The body bytes.
-    pub fn as_bytes(&self) -> &[u8] {
+    /// The size of the whole body as transferred.
+    pub fn size(&self) -> u64 {
         match self {
-            Body::Empty => &[],
-            Body::Bytes(bytes) => bytes,
+            Body::Truncated { size, .. } => *size,
+            other => other.len() as u64,
         }
     }
 
-    /// The body as a cheaply cloneable [`Bytes`].
+    /// Whether only the beginning of the body was kept.
+    pub fn is_truncated(&self) -> bool {
+        matches!(self, Body::Truncated { .. })
+    }
+
+    /// The bytes held: the whole body, or the kept beginning of a truncated one.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Body::Empty => &[],
+            Body::Bytes(bytes) | Body::Truncated { prefix: bytes, .. } => bytes,
+        }
+    }
+
+    /// The bytes held as a cheaply cloneable [`Bytes`].
     pub fn to_bytes(&self) -> Bytes {
         match self {
             Body::Empty => Bytes::new(),
-            Body::Bytes(bytes) => bytes.clone(),
+            Body::Bytes(bytes) | Body::Truncated { prefix: bytes, .. } => bytes.clone(),
         }
     }
 }
@@ -79,5 +98,16 @@ mod tests {
     fn empty_input_normalises_to_empty_variant() {
         assert_eq!(Body::from(Vec::new()), Body::Empty);
         assert_eq!(Body::from("abc").len(), 3);
+    }
+
+    #[test]
+    fn truncated_bodies_know_their_full_size() {
+        let body = Body::Truncated {
+            prefix: Bytes::from_static(b"abc"),
+            size: 10,
+        };
+        assert_eq!((body.len(), body.size()), (3, 10));
+        assert!(body.is_truncated() && !Body::from("abc").is_truncated());
+        assert_eq!(body.as_bytes(), b"abc");
     }
 }

@@ -285,6 +285,7 @@ fn connection_established(request: &Request) -> Response {
         headers: Headers::new(),
         body: Body::Empty,
         trailers: None,
+        stream: false,
         timestamp_start: Some(now),
         timestamp_end: Some(now),
     }

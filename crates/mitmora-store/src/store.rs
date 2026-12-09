@@ -213,6 +213,7 @@ mod tests {
             headers: Default::default(),
             body: body.into(),
             trailers: None,
+            stream: false,
             timestamp_start: None,
             timestamp_end: None,
         };

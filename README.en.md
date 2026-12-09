@@ -40,7 +40,7 @@ Windows reports `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` for CAs without revocatio
 
 Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data-dir`,
 `--ignore-hosts REGEX`, `--allow-hosts REGEX`, `-k/--ssl-insecure`, `--set option=value`
-(mitmproxy option names, e.g. `body_size_limit=10m`, `upstream_cert=false`, `ignore_hosts=…`),
+(mitmproxy option names, e.g. `body_size_limit=10m`, `stream_large_bodies=1m`, `upstream_cert=false`, `ignore_hosts=…`),
 `--flow-detail 0-3`, `-q`, `--showhost`.
 
 ## Building from source

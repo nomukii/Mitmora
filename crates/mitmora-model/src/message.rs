@@ -33,6 +33,10 @@ pub struct Request {
     pub body: Body,
     /// Trailer fields, if any were sent.
     pub trailers: Option<Headers>,
+    /// Forward the body as it arrives instead of buffering it. Set by the proxy for bodies
+    /// above `stream_large_bodies`, or by an addon in the `request_headers` hook (mitmproxy
+    /// `Message.stream`).
+    pub stream: bool,
     /// When the first byte of the request was received (seconds since the Unix epoch).
     pub timestamp_start: Option<f64>,
     /// When the last byte of the request was received.
@@ -54,6 +58,8 @@ pub struct Response {
     pub body: Body,
     /// Trailer fields, if any were sent.
     pub trailers: Option<Headers>,
+    /// Forward the body as it arrives instead of buffering it; see [`Request::stream`].
+    pub stream: bool,
     /// When the first byte of the response was received (seconds since the Unix epoch).
     pub timestamp_start: Option<f64>,
     /// When the last byte of the response was received.
@@ -146,6 +152,7 @@ impl Response {
             headers,
             body: Body::Empty,
             trailers: None,
+            stream: false,
             timestamp_start: None,
             timestamp_end: None,
         };
@@ -192,6 +199,7 @@ mod tests {
             headers: [("Host", "alias.test")].into_iter().collect(),
             body: Body::Empty,
             trailers: None,
+            stream: false,
             timestamp_start: None,
             timestamp_end: None,
         }

@@ -3,10 +3,7 @@
 use std::io;
 
 use bytes::{Bytes, BytesMut};
-use mitmora_model::Headers;
-use mitmora_proto::http1::{
-    BodyDecoder, BodyEvent, BodySize, DEFAULT_MAX_HEAD_SIZE, HeadScan, encode_last_chunk, scan_head,
-};
+use mitmora_proto::http1::{BodyDecoder, BodyEvent, DEFAULT_MAX_HEAD_SIZE, HeadScan, scan_head};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::stream::{BoxStream, Prefixed};
@@ -72,37 +69,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
         }
     }
 
-    /// Reads a complete body framed as `size`, enforcing `limit`.
-    pub(crate) async fn read_body(
+    /// Reads the next piece of a body. Must not be called again after [`BodyEvent::End`].
+    pub(crate) async fn next_body_event(
         &mut self,
-        size: BodySize,
-        limit: Option<u64>,
-    ) -> Result<(Bytes, Option<Headers>), ReadError> {
-        if let (BodySize::Known(length), Some(limit)) = (size, limit)
-            && length > limit
-        {
-            return Err(ReadError::TooLarge);
-        }
-        let mut decoder = BodyDecoder::new(size);
-        let mut body = BytesMut::new();
+        decoder: &mut BodyDecoder,
+    ) -> Result<BodyEvent, ReadError> {
         loop {
-            while let Some(event) = decoder.decode(&mut self.buf)? {
-                match event {
-                    BodyEvent::Data(data) => {
-                        let total = (body.len() + data.len()) as u64;
-                        if limit.is_some_and(|limit| total > limit) {
-                            return Err(ReadError::TooLarge);
-                        }
-                        body.extend_from_slice(&data);
-                    }
-                    BodyEvent::End { trailers } => return Ok((body.freeze(), trailers)),
-                }
+            if let Some(event) = decoder.decode(&mut self.buf)? {
+                return Ok(event);
             }
             if !self.fill().await? {
-                return match decoder.finish_eof()? {
-                    Some(BodyEvent::End { trailers }) => Ok((body.freeze(), trailers)),
-                    _ => Err(ReadError::Closed),
-                };
+                return decoder.finish_eof()?.ok_or(ReadError::Closed);
             }
         }
     }
@@ -127,35 +104,10 @@ impl Conn<BoxStream> {
     }
 }
 
-/// Writes a message body in the framing given by `size` (not flushed).
-///
-/// `Known(0)` writes nothing even if `body` is non-empty: responses to HEAD, 1xx, 204 and 304
-/// never carry a body. Other `Known` sizes and `UntilEof` write the body as is.
-pub(crate) async fn write_body<S: AsyncRead + AsyncWrite + Unpin>(
-    conn: &mut Conn<S>,
-    size: BodySize,
-    body: &[u8],
-    trailers: Option<&Headers>,
-) -> io::Result<()> {
-    match size {
-        BodySize::Known(0) => Ok(()),
-        BodySize::Chunked => {
-            if !body.is_empty() {
-                conn.write(format!("{:x}\r\n", body.len()).as_bytes())
-                    .await?;
-                conn.write(body).await?;
-                conn.write(b"\r\n").await?;
-            }
-            let mut last = Vec::new();
-            encode_last_chunk(trailers, &mut last);
-            conn.write(&last).await
-        }
-        BodySize::Known(_) | BodySize::UntilEof => conn.write(body).await,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use mitmora_proto::http1::BodySize;
+
     use super::*;
     use tokio::io::duplex;
 
@@ -175,23 +127,14 @@ mod tests {
         let mut conn = Conn::new(client);
         let head = conn.read_head().await.unwrap().unwrap();
         assert!(head.ends_with(b"Length: 3\r\n\r\n"));
-        let (body, _) = conn.read_body(BodySize::Known(3), None).await.unwrap();
-        assert_eq!(&body[..], b"abc");
+        let mut decoder = BodyDecoder::new(BodySize::Known(3));
+        let mut body = Vec::new();
+        while let BodyEvent::Data(data) = conn.next_body_event(&mut decoder).await.unwrap() {
+            body.extend_from_slice(&data);
+        }
+        assert_eq!(body, b"abc");
         drop(writer.await.unwrap());
         assert!(conn.read_head().await.unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn body_limit_is_enforced() {
-        let (client, mut server) = duplex(64);
-        server.write_all(b"5\r\nhello\r\n0\r\n\r\n").await.unwrap();
-        let mut conn = Conn::new(client);
-        let result = conn.read_body(BodySize::Chunked, Some(4)).await;
-        assert!(matches!(result, Err(ReadError::TooLarge)));
-        let result = Conn::new(duplex(8).0)
-            .read_body(BodySize::Known(10), Some(4))
-            .await;
-        assert!(matches!(result, Err(ReadError::TooLarge)));
     }
 
     #[tokio::test]

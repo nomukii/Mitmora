@@ -33,7 +33,7 @@ Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION
 
 常用参数：`--listen HOST:PORT`、`--listen-host`、`-p/--listen-port`、`--data-dir`、
 `--ignore-hosts 正则`、`--allow-hosts 正则`、`-k/--ssl-insecure`、`--set 选项=值`
-（选项名与 mitmproxy 一致，如 `body_size_limit=10m`、`upstream_cert=false`、`ignore_hosts=…`）、
+（选项名与 mitmproxy 一致，如 `body_size_limit=10m`、`stream_large_bodies=1m`、`upstream_cert=false`、`ignore_hosts=…`）、
 `--flow-detail 0-3`、`-q`、`--showhost`。
 
 ## 从源码构建

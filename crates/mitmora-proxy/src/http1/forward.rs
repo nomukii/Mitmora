@@ -1,0 +1,233 @@
+//! The upstream side of a request: connecting, sending the request (buffered or streamed) and
+//! receiving the response (buffered or streamed to the client).
+
+use std::sync::Arc;
+
+use mitmora_model::{HttpFlow, Response};
+use mitmora_proto::http1::{
+    becomes_tunnel, encode_response_head, expected_body_size, parse_response_head,
+};
+
+use super::request::Failure;
+use super::transfer::{BodyLimits, PendingBody, Received, RelayError, receive};
+use super::upstream::Upstream;
+use super::wire::ReadError;
+use super::{Delivery, Destination, Session, reusable};
+use crate::clock::now;
+
+/// Why a round trip to the upstream server failed.
+pub(super) enum RoundTripError {
+    /// The (reused) connection was closed before any response byte arrived; retrying on a fresh
+    /// connection is safe.
+    Stale(String),
+    /// Any other failure.
+    Failed(Failure),
+}
+
+impl From<RoundTripError> for Failure {
+    fn from(error: RoundTripError) -> Self {
+        match error {
+            RoundTripError::Stale(message) => Failure::respond(502, message),
+            RoundTripError::Failed(failure) => failure,
+        }
+    }
+}
+
+fn bad_gateway(message: String) -> RoundTripError {
+    RoundTripError::Failed(Failure::respond(502, message))
+}
+
+impl Session {
+    /// Sends the buffered request upstream and receives the response into `flow`. A reused
+    /// connection that turns out to be closed is replaced once.
+    pub(super) async fn forward(&mut self, flow: &mut HttpFlow) -> Result<Delivery, Failure> {
+        let reused = self.connect_upstream(flow).await?;
+        match self.round_trip(flow).await {
+            Err(RoundTripError::Stale(message)) if reused => {
+                tracing::debug!(%message, "reused server connection was closed, reconnecting");
+                self.upstream = None;
+                self.connect_upstream(flow).await?;
+                self.round_trip(flow).await.map_err(Failure::from)
+            }
+            result => result.map_err(Failure::from),
+        }
+    }
+
+    /// Sends the request head upstream and relays the body while the client sends it.
+    pub(super) async fn stream_request(
+        &mut self,
+        flow: &mut HttpFlow,
+        pending: PendingBody,
+        limits: BodyLimits,
+    ) -> Result<(), Failure> {
+        flow.request.stream = true;
+        self.connect_upstream(flow).await?;
+        let upstream = connected(&mut self.upstream).map_err(Failure::from)?;
+        let server_failed =
+            |error| Failure::respond(502, format!("Server connection failed: {error}"));
+        upstream
+            .send_head(&flow.request)
+            .await
+            .map_err(server_failed)?;
+        let relayed = pending
+            .relay(&mut self.client, &mut upstream.conn, limits)
+            .await
+            .map_err(|error| match error {
+                RelayError::Read(error) => Failure::from_client_read(error),
+                RelayError::Write(error) => server_failed(error),
+            })?;
+        flow.request.body = relayed.body;
+        flow.request.trailers = relayed.trailers;
+        flow.request.timestamp_end = Some(now());
+        Ok(())
+    }
+
+    /// Makes sure an upstream connection to the request's destination exists; returns whether
+    /// it was reused.
+    async fn connect_upstream(&mut self, flow: &mut HttpFlow) -> Result<bool, Failure> {
+        let destination = match &self.tunnel {
+            Some(tunnel) => tunnel.clone(),
+            None => Destination::of(&flow.request)?,
+        };
+        if let Some(upstream) = &self.upstream
+            && destination.is_served_by(&upstream.info)
+        {
+            flow.server_conn = upstream.info.clone();
+            return Ok(true);
+        }
+        self.upstream = None;
+        let bad_gateway = |message| Failure::respond(502, message);
+        let tcp = Upstream::connect(&destination.address)
+            .await
+            .map_err(bad_gateway)?;
+        let upstream = match destination.server_name {
+            None => tcp,
+            Some(server_name) => {
+                let config = Arc::clone(&self.context.upstream_tls);
+                tcp.start_tls(config, server_name)
+                    .await
+                    .map_err(bad_gateway)?
+            }
+        };
+        flow.server_conn = upstream.info.clone();
+        self.upstream = Some(upstream);
+        Ok(false)
+    }
+
+    async fn round_trip(&mut self, flow: &mut HttpFlow) -> Result<Delivery, RoundTripError> {
+        connected(&mut self.upstream)?
+            .send_request(&flow.request)
+            .await
+            .map_err(|error| RoundTripError::Stale(format!("Server connection failed: {error}")))?;
+        self.receive_response(flow).await
+    }
+
+    /// Reads the response head, runs `response_headers` and receives the body: buffered into
+    /// the flow, or streamed to the client.
+    pub(super) async fn receive_response(
+        &mut self,
+        flow: &mut HttpFlow,
+    ) -> Result<Delivery, RoundTripError> {
+        let mut response = self.read_final_head().await?;
+        response.timestamp_start = Some(now());
+        flow.response = Some(response);
+        self.context.addons.response_headers(flow).await;
+        let Some(response) = flow.response.as_mut() else {
+            return Err(bad_gateway("An addon removed the response.".to_owned()));
+        };
+        if becomes_tunnel(&flow.request, response) {
+            return Ok(Delivery::Tunnel);
+        }
+        let size = expected_body_size(&flow.request, Some(response))
+            .map_err(|error| bad_gateway(format!("Cannot parse HTTP response: {error}")))?;
+        let limits = BodyLimits::new(&self.context.options);
+        let upstream = connected(&mut self.upstream)?;
+        let received = receive(&mut upstream.conn, size, response.stream, limits)
+            .await
+            .map_err(|error| match error {
+                ReadError::TooLarge => {
+                    bad_gateway("Response body exceeds the body_size_limit option.".to_owned())
+                }
+                other => bad_gateway(format!("Cannot read HTTP response body: {other}")),
+            })?;
+        let delivery = match received {
+            Received::Complete { body, trailers } => {
+                response.body = body.into();
+                response.trailers = trailers;
+                Delivery::Buffered
+            }
+            Received::Streaming(pending) => {
+                response.stream = true;
+                let mut head = Vec::new();
+                encode_response_head(response, &mut head);
+                let relayed = async {
+                    self.client.write(&head).await.map_err(RelayError::Write)?;
+                    pending
+                        .relay(&mut upstream.conn, &mut self.client, limits)
+                        .await
+                };
+                let relayed = relayed.await.map_err(|error| {
+                    let message = match error {
+                        RelayError::Read(error) => format!("Server connection failed: {error}"),
+                        RelayError::Write(_) => "Client disconnected.".to_owned(),
+                    };
+                    // Part of the response is out already: no error response is possible.
+                    RoundTripError::Failed(Failure::silent(message))
+                })?;
+                response.body = relayed.body;
+                response.trailers = relayed.trailers;
+                Delivery::Streamed {
+                    keep_alive: reusable(&flow.request, response, size),
+                }
+            }
+        };
+        response.timestamp_end = Some(now());
+        if !reusable(&flow.request, response, size) {
+            self.upstream = None;
+        }
+        Ok(delivery)
+    }
+
+    /// Reads the final response head, forwarding interim (1xx other than 101) responses to the
+    /// client as RFC 9110 §15.2 requires of proxies.
+    async fn read_final_head(&mut self) -> Result<Response, RoundTripError> {
+        let upstream = connected(&mut self.upstream)?;
+        loop {
+            let head = match upstream.conn.read_head().await {
+                Ok(Some(head)) => head,
+                Ok(None) => {
+                    return Err(RoundTripError::Stale(
+                        "Server closed connection.".to_owned(),
+                    ));
+                }
+                Err(ReadError::Io(error)) if upstream.conn.buf.is_empty() => {
+                    return Err(RoundTripError::Stale(format!(
+                        "Server connection failed: {error}"
+                    )));
+                }
+                Err(error) => {
+                    return Err(bad_gateway(format!("Cannot parse HTTP response: {error}")));
+                }
+            };
+            let response = parse_response_head(&head)
+                .map_err(|error| bad_gateway(format!("Cannot parse HTTP response: {error}")))?;
+            if !(100..200).contains(&response.status_code) || response.status_code == 101 {
+                return Ok(response);
+            }
+            let forwarded = async {
+                self.client.write(&head).await?;
+                self.client.flush().await
+            };
+            forwarded
+                .await
+                .map_err(|_| RoundTripError::Failed(Failure::silent("Client disconnected.")))?;
+        }
+    }
+}
+
+/// The upstream connection, which exists once `connect_upstream` succeeded.
+fn connected(upstream: &mut Option<Upstream>) -> Result<&mut Upstream, RoundTripError> {
+    upstream
+        .as_mut()
+        .ok_or_else(|| bad_gateway("No server connection.".to_owned()))
+}

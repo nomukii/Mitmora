@@ -1,18 +1,21 @@
 //! Regular-mode HTTP/1 proxying of one client connection.
 //!
 //! Behaviour ported from mitmproxy `proxy/layers/http/__init__.py` (`HttpStream`) and
-//! `proxy/layers/http/_http1.py` (v12.2.3, MIT), simplified: bodies are buffered in full
-//! (streaming arrives with `stream_large_bodies`), and one upstream connection is kept per client
+//! `proxy/layers/http/_http1.py` (v12.2.3, MIT). One upstream connection is kept per client
 //! connection and reused while requests go to the same destination. `CONNECT` tunnels are
-//! handled in [`connect`].
+//! handled in [`connect`], the upstream side of a request in [`forward`] and bodies in
+//! [`transfer`].
 //!
 //! Per request: read head → `request_headers` → answer `Expect: 100-continue` → read body →
 //! `request` → (unless an addon set a response) forward upstream, `response_headers`, read body
-//! → `response` → write to client. `101 Switching Protocols` turns the connection into a raw
-//! bidirectional pipe.
+//! → `response` → write to client. A body above `stream_large_bodies` is forwarded while it
+//! arrives instead, and the `request`/`response` hook runs once it is through.
+//! `101 Switching Protocols` turns the connection into a raw bidirectional pipe.
 
 mod connect;
+mod forward;
 mod request;
+mod transfer;
 mod upstream;
 mod wire;
 
@@ -20,15 +23,15 @@ use std::sync::Arc;
 
 use mitmora_model::{ClientConn, FlowError, HttpFlow, Request, Response, ServerConn};
 use mitmora_proto::http1::{
-    BodySize, becomes_tunnel, connection_close, encode_response_head, error_response,
-    expected_body_size, parse_response_head,
+    BodySize, connection_close, encode_response_head, error_response, expected_body_size,
 };
 use rustls_pki_types::ServerName;
 use tokio::io::AsyncWriteExt;
 
 use self::request::{Failure, prepare_request};
+use self::transfer::{BodyLimits, Received, receive, write_body};
 use self::upstream::Upstream;
-use self::wire::{Conn, ReadError, write_body};
+use self::wire::Conn;
 use crate::clock::now;
 use crate::server::Context;
 use crate::stream::BoxStream;
@@ -77,22 +80,32 @@ enum Next {
     Close,
 }
 
-/// Why a round trip to the upstream server failed.
-enum RoundTripError {
-    /// The (reused) connection was closed before any response byte arrived; retrying on a fresh
-    /// connection is safe.
-    Stale(String),
-    /// Any other failure.
-    Failed(Failure),
-}
-
-impl From<RoundTripError> for Failure {
-    fn from(error: RoundTripError) -> Self {
-        match error {
-            RoundTripError::Stale(message) => Failure::respond(502, message),
-            RoundTripError::Failed(failure) => failure,
+impl Next {
+    fn keep_alive_if(keep_alive: bool) -> Self {
+        if keep_alive {
+            Self::KeepAlive
+        } else {
+            Self::Close
         }
     }
+}
+
+/// How the response gets to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    /// The response is complete in the flow and still to be sent.
+    Buffered,
+    /// The response was streamed to the client already.
+    Streamed { keep_alive: bool },
+    /// `101 Switching Protocols`: send the head, then pipe both connections.
+    Tunnel,
+}
+
+/// Whether a connection can carry another message after this exchange.
+fn reusable(request: &Request, response: &Response, size: BodySize) -> bool {
+    size != BodySize::UntilEof
+        && !connection_close(&request.http_version, &request.headers)
+        && !connection_close(&response.http_version, &response.headers)
 }
 
 /// State of one client connection.
@@ -164,44 +177,66 @@ impl Session {
         let addons = self.context.addons.clone();
         addons.request_headers(flow).await;
         self.answer_expect_continue(flow).await?;
-        let size = expected_body_size(&flow.request, None)
-            .map_err(|error| Failure::respond(400, error.to_string()))?;
-        let limit = self.context.options.body_size_limit;
-        let (body, trailers) = self
-            .client
-            .read_body(size, limit)
-            .await
-            .map_err(Failure::from_client_read)?;
-        flow.request.body = body.into();
-        flow.request.trailers = trailers;
-        flow.request.timestamp_end = Some(now());
-        addons.request(flow).await;
-        let tunnel = if flow.response.is_none() {
-            self.forward(flow).await?
-        } else {
-            false
-        };
+        let delivery = self.receive_request(flow).await?;
         flow.live = false;
         addons.response(flow).await;
         let Some(response) = flow.response.as_ref() else {
             return Err(Failure::respond(502, "An addon removed the response."));
         };
-        let keep_alive = match self.send_response(&flow.request, response).await {
-            Ok(keep_alive) => keep_alive,
-            Err(error) => {
-                tracing::debug!(%error, "cannot send response to client");
-                return Ok(Next::Close);
+        let keep_alive = match delivery {
+            Delivery::Streamed { keep_alive } => keep_alive,
+            Delivery::Buffered | Delivery::Tunnel => {
+                match self.send_response(&flow.request, response).await {
+                    Ok(keep_alive) => keep_alive,
+                    Err(error) => {
+                        tracing::debug!(%error, "cannot send response to client");
+                        return Ok(Next::Close);
+                    }
+                }
             }
         };
-        if tunnel && let Some(upstream) = self.upstream.take() {
+        if delivery == Delivery::Tunnel
+            && let Some(upstream) = self.upstream.take()
+        {
             self.pipe(upstream).await;
             return Ok(Next::Close);
         }
-        Ok(if keep_alive {
-            Next::KeepAlive
-        } else {
-            Next::Close
-        })
+        Ok(Next::keep_alive_if(keep_alive))
+    }
+
+    /// Reads the request body, runs the `request` hook and, unless an addon answered, gets the
+    /// response from upstream.
+    async fn receive_request(&mut self, flow: &mut HttpFlow) -> Result<Delivery, Failure> {
+        let size = expected_body_size(&flow.request, None)
+            .map_err(|error| Failure::respond(400, error.to_string()))?;
+        let limits = BodyLimits::new(&self.context.options);
+        let received = receive(&mut self.client, size, flow.request.stream, limits)
+            .await
+            .map_err(Failure::from_client_read)?;
+        let streamed = match received {
+            Received::Complete { body, trailers } => {
+                flow.request.body = body.into();
+                flow.request.trailers = trailers;
+                flow.request.timestamp_end = Some(now());
+                false
+            }
+            Received::Streaming(pending) => {
+                self.stream_request(flow, pending, limits).await?;
+                true
+            }
+        };
+        self.context.addons.request(flow).await;
+        match (flow.response.is_some(), streamed) {
+            (false, false) => self.forward(flow).await,
+            (false, true) => self.receive_response(flow).await.map_err(Failure::from),
+            (true, streamed) => {
+                if streamed {
+                    // The server's answer to the streamed request is not wanted any more.
+                    self.upstream = None;
+                }
+                Ok(Delivery::Buffered)
+            }
+        }
     }
 
     /// Like mitmproxy, the proxy itself answers `Expect: 100-continue` and removes the header,
@@ -225,139 +260,6 @@ impl Session {
         Ok(())
     }
 
-    /// Sends the request upstream and reads the response into `flow`.
-    /// Returns whether the connection becomes a tunnel.
-    async fn forward(&mut self, flow: &mut HttpFlow) -> Result<bool, Failure> {
-        let destination = match &self.tunnel {
-            Some(tunnel) => tunnel.clone(),
-            None => Destination::of(&flow.request)?,
-        };
-        let reused = self.connect_upstream(&destination, flow).await?;
-        match self.round_trip(flow).await {
-            Err(RoundTripError::Stale(message)) if reused => {
-                tracing::debug!(%message, "reused server connection was closed, reconnecting");
-                self.upstream = None;
-                self.connect_upstream(&destination, flow).await?;
-                self.round_trip(flow).await.map_err(Failure::from)
-            }
-            result => result.map_err(Failure::from),
-        }
-    }
-
-    /// Makes sure an upstream connection to `destination` exists; returns whether it was
-    /// reused.
-    async fn connect_upstream(
-        &mut self,
-        destination: &Destination,
-        flow: &mut HttpFlow,
-    ) -> Result<bool, Failure> {
-        if let Some(upstream) = &self.upstream
-            && destination.is_served_by(&upstream.info)
-        {
-            flow.server_conn = upstream.info.clone();
-            return Ok(true);
-        }
-        self.upstream = None;
-        let bad_gateway = |message| Failure::respond(502, message);
-        let tcp = Upstream::connect(&destination.address)
-            .await
-            .map_err(bad_gateway)?;
-        let upstream = match &destination.server_name {
-            None => tcp,
-            Some(server_name) => {
-                let config = Arc::clone(&self.context.upstream_tls);
-                tcp.start_tls(config, server_name.clone())
-                    .await
-                    .map_err(bad_gateway)?
-            }
-        };
-        flow.server_conn = upstream.info.clone();
-        self.upstream = Some(upstream);
-        Ok(false)
-    }
-
-    async fn round_trip(&mut self, flow: &mut HttpFlow) -> Result<bool, RoundTripError> {
-        let mut response = self.send_and_read_head(&flow.request).await?;
-        response.timestamp_start = Some(now());
-        flow.response = Some(response);
-        self.context.addons.response_headers(flow).await;
-        let failed = |message: String| RoundTripError::Failed(Failure::respond(502, message));
-        let Some(response) = flow.response.as_mut() else {
-            return Err(failed("An addon removed the response.".to_owned()));
-        };
-        if becomes_tunnel(&flow.request, response) {
-            return Ok(true);
-        }
-        let size = expected_body_size(&flow.request, Some(response))
-            .map_err(|error| failed(format!("Cannot parse HTTP response: {error}")))?;
-        let upstream = self
-            .upstream
-            .as_mut()
-            .ok_or_else(|| failed("No server connection.".to_owned()))?;
-        let (body, trailers) = upstream
-            .conn
-            .read_body(size, self.context.options.body_size_limit)
-            .await
-            .map_err(|error| match error {
-                ReadError::TooLarge => {
-                    failed("Response body exceeds the body_size_limit option.".to_owned())
-                }
-                other => failed(format!("Cannot read HTTP response body: {other}")),
-            })?;
-        response.body = body.into();
-        response.trailers = trailers;
-        response.timestamp_end = Some(now());
-        let reusable = size != BodySize::UntilEof
-            && !connection_close(&flow.request.http_version, &flow.request.headers)
-            && !connection_close(&response.http_version, &response.headers);
-        if !reusable {
-            self.upstream = None;
-        }
-        Ok(false)
-    }
-
-    /// Sends the request and reads the final response head, forwarding interim (1xx other than
-    /// 101) responses to the client as RFC 9110 §15.2 requires of proxies.
-    async fn send_and_read_head(&mut self, request: &Request) -> Result<Response, RoundTripError> {
-        let failed = |message: String| RoundTripError::Failed(Failure::respond(502, message));
-        let upstream = self
-            .upstream
-            .as_mut()
-            .ok_or_else(|| failed("No server connection.".to_owned()))?;
-        upstream
-            .send_request(request)
-            .await
-            .map_err(|error| RoundTripError::Stale(format!("Server connection failed: {error}")))?;
-        loop {
-            let head = match upstream.conn.read_head().await {
-                Ok(Some(head)) => head,
-                Ok(None) => {
-                    return Err(RoundTripError::Stale(
-                        "Server closed connection.".to_owned(),
-                    ));
-                }
-                Err(ReadError::Io(error)) if upstream.conn.buf.is_empty() => {
-                    return Err(RoundTripError::Stale(format!(
-                        "Server connection failed: {error}"
-                    )));
-                }
-                Err(error) => return Err(failed(format!("Cannot parse HTTP response: {error}"))),
-            };
-            let response = parse_response_head(&head)
-                .map_err(|error| failed(format!("Cannot parse HTTP response: {error}")))?;
-            if !(100..200).contains(&response.status_code) || response.status_code == 101 {
-                return Ok(response);
-            }
-            let forwarded = async {
-                self.client.write(&head).await?;
-                self.client.flush().await
-            };
-            forwarded
-                .await
-                .map_err(|_| RoundTripError::Failed(Failure::silent("Client disconnected.")))?;
-        }
-    }
-
     /// Writes the response; returns whether the client connection can be kept alive.
     async fn send_response(
         &mut self,
@@ -376,9 +278,7 @@ impl Session {
         )
         .await?;
         self.client.flush().await?;
-        Ok(size != BodySize::UntilEof
-            && !connection_close(&request.http_version, &request.headers)
-            && !connection_close(&response.http_version, &response.headers))
+        Ok(reusable(request, response, size))
     }
 
     /// Pipes bytes in both directions until either side closes.

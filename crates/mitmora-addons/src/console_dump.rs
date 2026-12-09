@@ -8,7 +8,7 @@ use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use mitmora_model::{Headers, HttpFlow, format_address};
+use mitmora_model::{Body, Headers, HttpFlow, format_address};
 use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
 
@@ -98,11 +98,7 @@ impl ConsoleDump {
             self.push_headers(&mut lines, &flow.request.headers);
         }
         if detail >= 3 {
-            push_body(
-                &mut lines,
-                &flow.request.headers,
-                flow.request.body.as_bytes(),
-            );
+            push_body(&mut lines, &flow.request.headers, &flow.request.body);
         }
         if let Some(response) = &flow.response {
             lines.push(self.response_line(flow, response));
@@ -110,7 +106,7 @@ impl ConsoleDump {
                 self.push_headers(&mut lines, &response.headers);
             }
             if detail >= 3 {
-                push_body(&mut lines, &response.headers, response.body.as_bytes());
+                push_body(&mut lines, &response.headers, &response.body);
             }
         }
         if let Some(error) = &flow.error {
@@ -174,7 +170,7 @@ impl ConsoleDump {
             "{arrows} {version}{} {} {}",
             self.style(&code.to_string(), color, true),
             self.style(&escape(&response.reason_str()), color, true),
-            self.style(&pretty_size(response.body.len() as u64), None, true)
+            self.style(&pretty_size(response.body.size()), None, true)
         )
     }
 
@@ -204,7 +200,17 @@ const MAGENTA: &str = "\x1b[35m";
 const BLUE: &str = "\x1b[34m";
 
 /// Pushes the body, decoded according to `Content-Encoding` like mitmdump shows it.
-fn push_body(lines: &mut Vec<String>, headers: &Headers, body: &[u8]) {
+///
+/// A streamed body only kept its beginning, which cannot be decoded on its own.
+fn push_body(lines: &mut Vec<String>, headers: &Headers, body: &Body) {
+    if body.is_truncated() {
+        lines.push(format!(
+            "    (streamed, {} total)",
+            pretty_size(body.size())
+        ));
+        return;
+    }
+    let body = body.as_bytes();
     if body.is_empty() {
         return;
     }
@@ -289,6 +295,7 @@ mod tests {
             headers: [("Host", "example.com")].into_iter().collect(),
             body: Default::default(),
             trailers: None,
+            stream: false,
             timestamp_start: None,
             timestamp_end: None,
         };
@@ -372,6 +379,18 @@ mod tests {
                 .iter()
                 .any(|line| line == "    (truncated, 2.9k total)")
         );
+    }
+
+    #[test]
+    fn streamed_bodies_show_their_full_size_only() {
+        let mut response = Response::new(200, Headers::new(), "");
+        response.body = Body::Truncated {
+            prefix: "partial".into(),
+            size: 3 * 1024 * 1024,
+        };
+        let lines = dump(3).format_flow(&flow(Some(response)));
+        assert!(lines.contains(&" << 200 OK 3.0m".to_owned()), "{lines:?}");
+        assert_eq!(lines.last().unwrap(), "    (streamed, 3.0m total)");
     }
 
     #[test]
