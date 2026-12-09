@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use bytes::BytesMut;
-use mitmora_model::{HttpFlow, Request, Response};
+use mitmora_model::{HttpFlow, Request, Response, TcpFlow};
 use mitmora_proto::http1::{
     BodyDecoder, BodyEvent, HeadScan, expected_body_size, parse_request_head, parse_response_head,
     scan_head,
@@ -243,6 +243,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
 pub(crate) struct Recorder {
     pub(crate) events: Mutex<Vec<String>>,
     pub(crate) flows: Mutex<Vec<HttpFlow>>,
+    pub(crate) tcp_flows: Mutex<Vec<TcpFlow>>,
 }
 
 #[async_trait]
@@ -272,6 +273,54 @@ impl Addon for Recorder {
     async fn error(&self, flow: &mut HttpFlow) {
         self.events.lock().unwrap().push("error".into());
         self.flows.lock().unwrap().push(flow.clone());
+    }
+    async fn websocket_start(&self, _flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_start".into());
+    }
+    async fn websocket_message(&self, _flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_message".into());
+    }
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        self.events.lock().unwrap().push("websocket_end".into());
+        self.flows.lock().unwrap().push(flow.clone());
+    }
+    async fn tcp_start(&self, _flow: &mut TcpFlow) {
+        self.events.lock().unwrap().push("tcp_start".into());
+    }
+    async fn tcp_message(&self, _flow: &mut TcpFlow) {
+        self.events.lock().unwrap().push("tcp_message".into());
+    }
+    async fn tcp_end(&self, flow: &mut TcpFlow) {
+        self.events.lock().unwrap().push("tcp_end".into());
+        self.tcp_flows.lock().unwrap().push(flow.clone());
+    }
+    async fn tcp_error(&self, flow: &mut TcpFlow) {
+        self.events.lock().unwrap().push("tcp_error".into());
+        self.tcp_flows.lock().unwrap().push(flow.clone());
+    }
+}
+
+impl Recorder {
+    /// Waits until `count` flows were recorded and returns the last one.
+    pub(crate) async fn wait_for_flows(&self, count: usize) -> HttpFlow {
+        for _ in 0..500 {
+            if let Some(flow) = self.flows.lock().unwrap().get(count - 1) {
+                return flow.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("{count} flows were not recorded");
+    }
+
+    /// Waits until a TCP flow ended and returns it.
+    pub(crate) async fn wait_for_tcp_flow(&self) -> TcpFlow {
+        for _ in 0..500 {
+            if let Some(flow) = self.tcp_flows.lock().unwrap().first() {
+                return flow.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("no TCP flow was recorded");
     }
 }
 

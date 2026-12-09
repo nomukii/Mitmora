@@ -10,7 +10,7 @@ use mitmora_model::authority::parse_authority;
 use mitmora_proto::http1::{MessageKind, parse_request_head, validate_headers};
 
 use super::Destination;
-use super::wire::ReadError;
+use crate::body::ReadError;
 use crate::options::Options;
 
 /// Why a flow ended without a regular response.

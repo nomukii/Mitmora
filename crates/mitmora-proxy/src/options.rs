@@ -19,16 +19,36 @@ pub struct Options {
     pub validate_inbound_headers: bool,
     /// Largest request or response body the proxy buffers, in bytes; `None` means unlimited.
     pub body_size_limit: Option<u64>,
+    /// Bodies larger than this many bytes are forwarded while they arrive instead of being
+    /// buffered; addons cannot modify them. `None` buffers every body.
+    pub stream_large_bodies: Option<u64>,
+    /// Keep streamed bodies, WebSocket and raw TCP connections in full rather than only their
+    /// beginning (the first 64 KiB of a body, the first 1 MiB of a connection's messages).
+    pub store_streamed_bodies: bool,
     /// Regular expressions for `host:port` destinations whose traffic is passed through without
     /// interception. Matched case-insensitively against the address and the TLS SNI.
     pub ignore_hosts: Vec<String>,
     /// The opposite of `ignore_hosts`: only matching destinations are intercepted.
     pub allow_hosts: Vec<String>,
+    /// Record connections passed through because of `ignore_hosts`/`allow_hosts` as TCP flows.
+    pub show_ignored_hosts: bool,
+    /// Regular expressions for hosts (server address or TLS SNI, without port) whose traffic is
+    /// treated as raw TCP, after TLS is intercepted.
+    pub tcp_hosts: Vec<String>,
+    /// Record connections that are not HTTP as TCP flows; when disabled, they are passed through
+    /// unrecorded.
+    pub rawtcp: bool,
     /// Do not verify upstream server certificates.
     pub ssl_insecure: bool,
     /// Connect to the server before answering the client's TLS handshake, so the generated
     /// certificate can copy the names of the real one.
     pub upstream_cert: bool,
+    /// Intercept WebSocket connections and record their messages; when disabled, upgraded
+    /// connections are passed through as raw bytes.
+    pub websocket: bool,
+    /// Offer HTTP/2 to clients and servers; when disabled, intercepted TLS connections speak
+    /// HTTP/1.1 only.
+    pub http2: bool,
 }
 
 impl Default for Options {
@@ -39,15 +59,30 @@ impl Default for Options {
             mode: vec!["regular".to_owned()],
             validate_inbound_headers: true,
             body_size_limit: None,
+            stream_large_bodies: None,
+            store_streamed_bodies: false,
             ignore_hosts: Vec::new(),
             allow_hosts: Vec::new(),
+            show_ignored_hosts: false,
+            tcp_hosts: Vec::new(),
+            rawtcp: true,
             ssl_insecure: false,
             upstream_cert: true,
+            websocket: true,
+            http2: true,
         }
     }
 }
 
+/// Message content a WebSocket or TCP flow keeps unless `store_streamed_bodies` is set.
+const KEPT_CONNECTION_CONTENT: usize = 1 << 20;
+
 impl Options {
+    /// How many bytes of messages a WebSocket or TCP flow keeps; `None` keeps everything.
+    pub(crate) fn kept_connection_content(&self) -> Option<usize> {
+        (!self.store_streamed_bodies).then_some(KEPT_CONNECTION_CONTENT)
+    }
+
     /// Sets an option from its textual form, as given by one or more `--set name=value`.
     ///
     /// Like mitmproxy, a list option takes all values while other options take exactly one.
@@ -57,6 +92,7 @@ impl Options {
             "mode" => self.mode = list(values),
             "ignore_hosts" => self.ignore_hosts = list(values),
             "allow_hosts" => self.allow_hosts = list(values),
+            "tcp_hosts" => self.tcp_hosts = list(values),
             _ => {
                 let [value] = values else {
                     return Err(invalid(name, format!("expected one value, got {values:?}")));
@@ -77,12 +113,13 @@ impl Options {
             "validate_inbound_headers" => self.validate_inbound_headers = boolean()?,
             "ssl_insecure" => self.ssl_insecure = boolean()?,
             "upstream_cert" => self.upstream_cert = boolean()?,
-            "body_size_limit" => {
-                self.body_size_limit = match value {
-                    "" => None,
-                    size => Some(parse_size(size).ok_or_else(|| invalid(name, "not a size"))?),
-                };
-            }
+            "store_streamed_bodies" => self.store_streamed_bodies = boolean()?,
+            "websocket" => self.websocket = boolean()?,
+            "rawtcp" => self.rawtcp = boolean()?,
+            "show_ignored_hosts" => self.show_ignored_hosts = boolean()?,
+            "http2" => self.http2 = boolean()?,
+            "body_size_limit" => self.body_size_limit = optional_size(name, value)?,
+            "stream_large_bodies" => self.stream_large_bodies = optional_size(name, value)?,
             _ => return Err(Error::UnknownOption(name.to_owned())),
         }
         Ok(())
@@ -98,6 +135,16 @@ impl Options {
             None => Ok(()),
         }
     }
+}
+
+/// An empty value means "no limit".
+fn optional_size(name: &str, value: &str) -> Result<Option<u64>, Error> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    parse_size(value)
+        .map(Some)
+        .ok_or_else(|| invalid(name, "not a size"))
 }
 
 fn invalid(name: &str, reason: impl Into<String>) -> Error {
@@ -152,10 +199,14 @@ mod tests {
         let mut options = Options::default();
         options.set("listen_port", &["9090"]).unwrap();
         options.set("body_size_limit", &["1m"]).unwrap();
+        options.set("stream_large_bodies", &["10k"]).unwrap();
         options.set("validate_inbound_headers", &["false"]).unwrap();
         options.set("ssl_insecure", &["true"]).unwrap();
+        options.set("websocket", &["false"]).unwrap();
+        assert!(!options.websocket);
         assert_eq!(options.listen_port, 9090);
         assert_eq!(options.body_size_limit, Some(1024 * 1024));
+        assert_eq!(options.stream_large_bodies, Some(10 * 1024));
         assert!(!options.validate_inbound_headers);
         assert!(options.ssl_insecure);
     }

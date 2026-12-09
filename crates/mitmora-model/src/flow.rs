@@ -1,13 +1,13 @@
 //! Flows: one recorded exchange (for HTTP: a request and its response).
 //!
-//! Behaviour ported from mitmproxy `flow.py` and `http.py` `HTTPFlow` (v12.2.3, MIT). TCP, UDP
-//! and DNS flows are added with the milestones that capture them.
+//! Behaviour ported from mitmproxy `flow.py` and `http.py` `HTTPFlow` (v12.2.3, MIT). UDP and
+//! DNS flows are added with the milestones that capture them; TCP flows are in [`crate::tcp`].
 
 use std::fmt;
 
 use uuid::Uuid;
 
-use crate::{ClientConn, Request, Response, ServerConn};
+use crate::{ClientConn, Request, Response, ServerConn, TcpFlow, WebSocketData};
 
 /// Unique identifier of a flow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -54,6 +54,10 @@ pub struct HttpFlow {
     pub request: Request,
     /// The response, once received or set by an addon.
     pub response: Option<Response>,
+    /// The WebSocket connection that followed an upgrade, if any.
+    ///
+    /// Set before the `response` hook runs so addons know a WebSocket connection follows.
+    pub websocket: Option<WebSocketData>,
     /// The error that ended the flow, if any.
     pub error: Option<FlowError>,
     /// Marker set by the user (empty when unmarked), as in mitmproxy.
@@ -80,6 +84,7 @@ impl HttpFlow {
             server_conn,
             request,
             response: None,
+            websocket: None,
             error: None,
             marked: String::new(),
             comment: String::new(),
@@ -92,9 +97,16 @@ impl HttpFlow {
 /// Any kind of recorded flow.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "flows are stored behind an Arc already; boxing a variant would add an allocation \
+              to every snapshot"
+)]
 pub enum Flow {
     /// An HTTP exchange.
     Http(HttpFlow),
+    /// A raw TCP connection.
+    Tcp(TcpFlow),
 }
 
 impl Flow {
@@ -102,15 +114,20 @@ impl Flow {
     pub fn id(&self) -> FlowId {
         match self {
             Flow::Http(flow) => flow.id,
+            Flow::Tcp(flow) => flow.id,
         }
     }
 
-    /// Approximate memory held by message bodies, used for storage limits.
+    /// Approximate memory held by message bodies and contents, used for storage limits.
     pub fn body_size(&self) -> usize {
         match self {
             Flow::Http(flow) => {
-                flow.request.body.len() + flow.response.as_ref().map_or(0, |r| r.body.len())
+                let messages = flow.websocket.as_ref();
+                flow.request.body.len()
+                    + flow.response.as_ref().map_or(0, |r| r.body.len())
+                    + messages.map_or(0, |websocket| websocket.messages.content_len())
             }
+            Flow::Tcp(flow) => flow.messages.content_len(),
         }
     }
 }

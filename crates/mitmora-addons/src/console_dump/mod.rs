@@ -8,8 +8,12 @@ use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use mitmora_model::{Headers, HttpFlow, format_address};
+use mitmora_model::{Body, Headers, HttpFlow, ServerConn, TcpFlow, format_address};
+use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
+
+mod tcp;
+mod websocket;
 
 /// Settings for [`ConsoleDump`], named after the mitmproxy options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +39,8 @@ impl Default for DumpOptions {
 
 /// Longest body excerpt printed at `flow_detail` 3.
 const BODY_EXCERPT: usize = 2048;
+/// Largest decoded body the console decodes for display.
+const MAX_DECODED: usize = 64 * 1024 * 1024;
 
 /// The console dump addon.
 pub struct ConsoleDump {
@@ -63,6 +69,30 @@ impl Addon for ConsoleDump {
     async fn error(&self, flow: &mut HttpFlow) {
         self.echo_flow(flow);
     }
+
+    async fn websocket_message(&self, flow: &mut HttpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_websocket_message(flow));
+        }
+    }
+
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_websocket_end(flow));
+        }
+    }
+
+    async fn tcp_message(&self, flow: &mut TcpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_tcp_message(flow));
+        }
+    }
+
+    async fn tcp_error(&self, flow: &mut TcpFlow) {
+        if self.options.flow_detail > 0 {
+            self.echo(&self.format_tcp_error(flow));
+        }
+    }
 }
 
 impl ConsoleDump {
@@ -79,7 +109,10 @@ impl ConsoleDump {
         if self.options.flow_detail == 0 {
             return;
         }
-        let lines = self.format_flow(flow);
+        self.echo(&self.format_flow(flow));
+    }
+
+    fn echo(&self, lines: &[String]) {
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         let written = lines.iter().try_for_each(|line| writeln!(out, "{line}"));
         if let Err(error) = written.and_then(|()| out.flush()) {
@@ -95,7 +128,7 @@ impl ConsoleDump {
             self.push_headers(&mut lines, &flow.request.headers);
         }
         if detail >= 3 {
-            push_body(&mut lines, flow.request.body.as_bytes());
+            push_body(&mut lines, &flow.request.headers, &flow.request.body);
         }
         if let Some(response) = &flow.response {
             lines.push(self.response_line(flow, response));
@@ -103,7 +136,7 @@ impl ConsoleDump {
                 self.push_headers(&mut lines, &response.headers);
             }
             if detail >= 3 {
-                push_body(&mut lines, response.body.as_bytes());
+                push_body(&mut lines, &response.headers, &response.body);
             }
         }
         if let Some(error) = &flow.error {
@@ -167,7 +200,7 @@ impl ConsoleDump {
             "{arrows} {version}{} {} {}",
             self.style(&code.to_string(), color, true),
             self.style(&escape(&response.reason_str()), color, true),
-            self.style(&pretty_size(response.body.len() as u64), None, true)
+            self.style(&pretty_size(response.body.size()), None, true)
         )
     }
 
@@ -196,10 +229,37 @@ const GREEN: &str = "\x1b[32m";
 const MAGENTA: &str = "\x1b[35m";
 const BLUE: &str = "\x1b[34m";
 
-fn push_body(lines: &mut Vec<String>, body: &[u8]) {
+/// Pushes the body, decoded according to `Content-Encoding` like mitmdump shows it.
+///
+/// A streamed body only kept its beginning, which cannot be decoded on its own.
+fn push_body(lines: &mut Vec<String>, headers: &Headers, body: &Body) {
+    if body.is_truncated() {
+        lines.push(format!(
+            "    (streamed, {} total)",
+            pretty_size(body.size())
+        ));
+        return;
+    }
+    let body = body.as_bytes();
     if body.is_empty() {
         return;
     }
+    let decoded = headers
+        .get("content-encoding")
+        .map(|coding| encoding::decode(body, &String::from_utf8_lossy(coding), MAX_DECODED));
+    let body = match &decoded {
+        None => body,
+        Some(Ok(decoded)) => decoded,
+        Some(Err(error)) => {
+            lines.push(format!("    (cannot decode: {error})"));
+            body
+        }
+    };
+    push_content(lines, body);
+}
+
+/// Pushes the start of `content` as text lines, or a note for binary data.
+fn push_content(lines: &mut Vec<String>, body: &[u8]) {
     let shown = &body[..body.len().min(BODY_EXCERPT)];
     match std::str::from_utf8(shown) {
         Ok(text) => lines.extend(text.lines().map(|line| format!("    {}", escape(line)))),
@@ -217,6 +277,15 @@ fn push_body(lines: &mut Vec<String>, body: &[u8]) {
 }
 
 /// Replaces control characters (other than tab) so untrusted data cannot drive the terminal.
+/// The server address as `host:port`, with IPv6 hosts in brackets.
+fn server_address(server: &ServerConn) -> String {
+    match &server.address {
+        Some((host, port)) if host.contains(':') => format!("[{host}]:{port}"),
+        Some((host, port)) => format!("{host}:{port}"),
+        None => String::new(),
+    }
+}
+
 fn escape(text: &str) -> String {
     text.chars()
         .map(|c| {
@@ -257,7 +326,7 @@ mod tests {
 
     use super::*;
 
-    fn flow(response: Option<Response>) -> HttpFlow {
+    pub(super) fn flow(response: Option<Response>) -> HttpFlow {
         let peer: SocketAddr = "127.0.0.1:59519".parse().unwrap();
         let request = mitmora_model::Request {
             host: "example.com".into(),
@@ -270,6 +339,7 @@ mod tests {
             headers: [("Host", "example.com")].into_iter().collect(),
             body: Default::default(),
             trailers: None,
+            stream: false,
             timestamp_start: None,
             timestamp_end: None,
         };
@@ -283,7 +353,7 @@ mod tests {
         flow
     }
 
-    fn dump(flow_detail: u8) -> ConsoleDump {
+    pub(super) fn dump(flow_detail: u8) -> ConsoleDump {
         let options = DumpOptions {
             flow_detail,
             ..DumpOptions::default()
@@ -323,6 +393,27 @@ mod tests {
     }
 
     #[test]
+    fn encoded_bodies_are_shown_decoded() {
+        let mut headers = Headers::new();
+        headers.append("Content-Encoding", "gzip");
+        let gzipped = encoding::encode(b"plain text", "gzip").unwrap();
+        let response = Response::new(200, headers, gzipped);
+        let lines = dump(3).format_flow(&flow(Some(response)));
+        assert!(lines.contains(&"    plain text".to_owned()), "{lines:?}");
+
+        let mut headers = Headers::new();
+        headers.append("Content-Encoding", "br");
+        let broken = Response::new(200, headers, "not brotli");
+        let lines = dump(3).format_flow(&flow(Some(broken)));
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("    (cannot decode: ")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn bodies_are_truncated_at_detail_three() {
         let mut response = Response::new(200, Headers::new(), "");
         response.set_body(vec![b'a'; 3000]);
@@ -332,6 +423,18 @@ mod tests {
                 .iter()
                 .any(|line| line == "    (truncated, 2.9k total)")
         );
+    }
+
+    #[test]
+    fn streamed_bodies_show_their_full_size_only() {
+        let mut response = Response::new(200, Headers::new(), "");
+        response.body = Body::Truncated {
+            prefix: "partial".into(),
+            size: 3 * 1024 * 1024,
+        };
+        let lines = dump(3).format_flow(&flow(Some(response)));
+        assert!(lines.contains(&" << 200 OK 3.0m".to_owned()), "{lines:?}");
+        assert_eq!(lines.last().unwrap(), "    (streamed, 3.0m total)");
     }
 
     #[test]

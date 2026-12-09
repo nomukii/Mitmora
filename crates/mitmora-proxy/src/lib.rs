@@ -5,7 +5,8 @@
 //! user interfaces or the operating system.
 //!
 //! Current scope: regular-mode HTTP/1 proxying with keep-alive and upstream connection reuse,
-//! `CONNECT` tunnels with TLS interception, and `ignore_hosts`/`allow_hosts` passthrough.
+//! `CONNECT` tunnels with TLS interception, HTTP/2 inside intercepted TLS, WebSocket, and
+//! `ignore_hosts`/`allow_hosts` passthrough.
 //! Each client connection runs in its own tokio task; protocol parsing is delegated to the
 //! sans-IO codecs in `mitmora-proto`, certificates and TLS settings to `mitmora-tls`.
 //!
@@ -13,14 +14,17 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod body;
 mod clock;
 mod error;
 mod hooks;
 mod http1;
+mod http2;
 mod ignore;
 mod options;
 mod server;
 mod stream;
+mod tcp;
 mod tls;
 
 pub use error::Error;

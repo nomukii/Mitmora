@@ -32,6 +32,34 @@ pub enum Error {
     /// The peer closed the connection before the body was complete.
     #[error("connection closed before the message body was complete")]
     IncompleteBody,
+    /// The `Content-Encoding` names a coding that is not supported.
+    #[error("unknown content encoding: {0:?}")]
+    UnknownContentEncoding(String),
+    /// The body is not valid data for its content coding.
+    #[error("invalid {coding} data: {message}")]
+    BadContentEncoding {
+        /// The coding that failed.
+        coding: &'static str,
+        /// What went wrong.
+        message: String,
+    },
+    /// A WebSocket peer broke the protocol; the connection must be closed with `code`.
+    #[error("WebSocket error: {message}")]
+    WebSocket {
+        /// The close code to send (RFC 6455 section 7.4.1).
+        code: u16,
+        /// What went wrong.
+        message: &'static str,
+    },
+    /// A message cannot be represented in HTTP/2.
+    #[error("cannot convert message for HTTP/2: {0}")]
+    Http2(String),
+    /// The decoded body would exceed the size limit.
+    #[error("decoded body exceeds {limit} bytes")]
+    DecodedBodyTooLarge {
+        /// The limit that was exceeded.
+        limit: usize,
+    },
 }
 
 /// Lossy, length-capped rendering of untrusted bytes for error messages.

@@ -12,7 +12,8 @@ use rustls_pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
-use super::wire::{Conn, write_body};
+use super::transfer::write_body;
+use super::wire::Conn;
 use crate::clock::now;
 use crate::stream::BoxStream;
 use crate::tls::record_handshake;
@@ -87,11 +88,16 @@ impl Upstream {
         })
     }
 
-    /// Sends the request head and body.
-    pub(crate) async fn send_request(&mut self, request: &Request) -> io::Result<()> {
+    /// Sends the request head (not flushed); the body follows separately.
+    pub(crate) async fn send_head(&mut self, request: &Request) -> io::Result<()> {
         let mut head = Vec::new();
         encode_request_head(request, &mut head);
-        self.conn.write(&head).await?;
+        self.conn.write(&head).await
+    }
+
+    /// Sends the request head and body.
+    pub(crate) async fn send_request(&mut self, request: &Request) -> io::Result<()> {
+        self.send_head(request).await?;
         let size =
             expected_body_size(request, None).unwrap_or(BodySize::Known(request.body.len() as u64));
         write_body(

@@ -37,3 +37,17 @@ path = "fuzz_targets/tls_client_hello.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "content_decode"
+path = "fuzz_targets/content_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "websocket_reader"
+path = "fuzz_targets/websocket_reader.rs"
+test = false
+doc = false
+bench = false

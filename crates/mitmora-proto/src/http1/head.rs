@@ -86,6 +86,7 @@ pub fn parse_request_head(head: &[u8]) -> Result<Request, Error> {
         headers: parse_headers(lines)?,
         body: Body::Empty,
         trailers: None,
+        stream: false,
         timestamp_start: None,
         timestamp_end: None,
     })
@@ -104,6 +105,7 @@ pub fn parse_response_head(head: &[u8]) -> Result<Response, Error> {
         headers: parse_headers(lines)?,
         body: Body::Empty,
         trailers: None,
+        stream: false,
         timestamp_start: None,
         timestamp_end: None,
     })

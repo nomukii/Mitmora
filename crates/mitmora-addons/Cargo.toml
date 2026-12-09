@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 async-trait.workspace = true
 mitmora-model.workspace = true
+mitmora-proto.workspace = true
 mitmora-proxy.workspace = true
 tracing.workspace = true
 

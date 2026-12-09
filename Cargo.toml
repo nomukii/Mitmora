@@ -29,8 +29,12 @@ mitmora-runtime = { path = "crates/mitmora-runtime" }
 # Third-party crates.
 anyhow = "1"
 async-trait = "0.1.92"
+brotli = "9"
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
+flate2 = "1.1"
+h2 = "0.4.13"
+http = "1.4"
 memchr = "2.8"
 pem = "4"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem", "x509-parser"] }
@@ -49,14 +53,17 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29", features = ["v4"] }
 webpki-roots = "1.0"
 x509-parser = "0.18"
+zstd = "0.14"
 
 # Test-only crates.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 http-body-util = "0.1.5"
 hyper = { version = "1.13", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 insta = "1.49"
 proptest = "1.12"
 reqwest = { version = "0.13", default-features = false }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [workspace.lints.rust]
 # `forbid` would make it impossible for mitmora-platform / mitmora-capture to opt in locally,

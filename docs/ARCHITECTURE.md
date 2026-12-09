@@ -117,6 +117,8 @@ L0                         mitmora-model
 - `ClientConn`/`ServerConn`：地址、TLS 信息（SNI、ALPN、版本、套件、证书链摘要）、
   ClientHello 摘要、时间戳、进程信息（本机模式）。
 - `WebSocketMessage`、`TcpMessage`、`UdpMessage`、`DnsMessage`。
+- `MessageLog<T>`：WebSocket/TCP 消息的分块日志（每 64 条封成一个 `Arc<[T]>` 块），克隆一条长连接的
+  流量快照只复制块指针，避免每条消息都做一次 O(n) 快照；超过保留上限的消息只计数（`Omitted`）。
 - 不放行为逻辑（除了纯计算的辅助方法，如 `Request::url()`、`Headers::get_all()`）。
 
 对应 mitmproxy：`flow.py`、`http.py`、`connection.py`、`tcp.py`、`udp.py`、`dns.py`、
@@ -129,10 +131,12 @@ L0                         mitmora-model
 - `http1`：自己实现的按行请求/响应头解析（ADR-0011）、包体分帧（Content-Length、chunked、读到关闭）、
   组装（按原始头顺序输出）。API：`scan_head` 定位头部 → `parse_request_head`/`parse_response_head`
   → `expected_body_size` → `BodyDecoder::decode(&mut BytesMut) -> Option<BodyEvent>` 增量解码包体。
-- `http2`：对 `h2` crate 的适配。`h2` 需要 `AsyncRead + AsyncWrite`，因此这里提供
-  “把 h2 连接跑在任意流上”的帮助函数和 `Headers`/伪头之间的转换，本模块是 L1 中唯一用到 tokio 的部分
-  （只用 `io` trait，不起任务）。
-- `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate（P1）。
+- `http2`：model 与 `h2` 使用的 `http` 类型之间的转换（伪头、小写头名、去掉 HTTP/2 禁止的连接专用头），
+  以及 HTTP/2 请求降级为 HTTP/1.1（`Host`、合并 `Cookie`、补分帧头，ADR-0013）。不依赖 tokio，
+  `h2` 连接由 `mitmora-proxy` 驱动。
+- `websocket`：帧解析/组装、分片重组、掩码、permessage-deflate。`Reader` 从一端读出完整消息与控制帧，
+  `Writer` 为另一端生成帧（未改动的消息沿用原分片大小；对端窗口小于 15 位时改发不压缩消息，
+  RFC 7692 允许）。
 - `encoding`：gzip/deflate/br/zstd 解码与编码。
 - `dns`：DNS 报文解析（基于 `hickory-proto`），用于 DNS 流量展示。
 
@@ -194,9 +198,16 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   对每个请求生成 Flow 并调用钩子。
   层之间通过统一的 `BoxStream`（`AsyncRead + AsyncWrite + Unpin + Send`）传递，测试用
   `tokio::io::duplex`。
+- `body`：与协议无关的包体收发（`BodySource`/`BodySink`）：`body_size_limit`、`stream_large_bodies`
+  的判断和流式包体只保留前缀，HTTP/1 与 HTTP/2 共用。
+- `http1::tunnel`/`http1::intercept`：`CONNECT` 隧道里的协议判定（TLS、HTTP、原始 TCP；请求行或 TLS
+  记录头被拆包时会等齐再判断）和 TLS 拦截（握手后按 ALPN 交给 HTTP/2、HTTP/1 或原始 TCP）。
+- `tcp`：原始 TCP 中继，两个方向并发转发，只在调用钩子时持锁；每条流量默认只保留前 1 MiB 内容。
 - `hooks`：`Addon` trait 和 `AddonChain`（按注册顺序依次调用）。已有钩子：`client_connected`、
   `client_disconnected`、`http_connect`、`tls_clienthello`（可改 `ignore_connection`）、
-  `request_headers`、`request`、`response_headers`、`response`、`error`。
+  `request_headers`、`request`、`response_headers`、`response`、`error`、`websocket_start`、
+  `websocket_message`（可改写或丢弃消息）、`websocket_end`、`tcp_start`、`tcp_message`（可改写消息）、
+  `tcp_end`、`tcp_error`。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
 - `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
   外部通过 `FlowControl` 句柄 `resume`/`kill`。
@@ -324,9 +335,13 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 客户端 ──CONNECT host:443──▶ ModeLayer(Regular)
     ◀── 200 Connection Established
 客户端 ──ClientHello──▶ TlsLayer: peek → 解析 SNI/ALPN → 钩子 tls_clienthello
-    ├─ host 命中 ignore_hosts → 透传原始 TCP（记录 TcpFlow 可选）
-    └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手
-NextLayer: ALPN=h2 → Http2Layer；否则 Http1Layer；Upgrade: websocket → WebSocketLayer
+    ├─ host 命中 ignore_hosts → 透传原始 TCP（`show_ignored_hosts` 时记录为 TcpFlow）
+    ├─ host 命中 tcp_hosts，或首字节既不是 TLS 也不是 HTTP → 原始 TCP（`rawtcp` 时记录为 TcpFlow）
+    └─ 拦截 → 连接上游（可选 upstream_cert）→ CA 签发证书 → 与客户端握手（ALPN 选择见 ADR-0013）
+NextLayer: ALPN=h2 → Http2Layer：每个 stream 一条流量，钩子顺序同 Http1Layer；上游选了 h2 就共用
+    一条连接，否则每个请求一条 HTTP/1.1 连接；否则 Http1Layer；101 + Upgrade: websocket（且 `websocket` 选项开启）
+    → WebSocketLayer：websocket_start → 每条消息 websocket_message → 关闭时 websocket_end；
+    其他 101 → 原始字节透传
 Http1Layer 每个请求：
     request_headers 钩子 → 读包体（或流式）→ request 钩子（拦截可能在此挂起）
     → 发往上游 → response_headers 钩子 → 读包体 → response 钩子 → 回写客户端
@@ -428,3 +443,4 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0008 本机抓包重定向器的分发形式（M8 前）
 - ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
 - ADR-0010 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件
+- ADR-0013 HTTP/2 的协议选择与 HTTP/2 → HTTP/1 桥接
