@@ -282,6 +282,13 @@ dependencies = [
 [[package]]
 name = "mitmora-addons"
 version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "mitmora-model",
+ "mitmora-proxy",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "mitmora-capture"
