@@ -1,6 +1,6 @@
 [package]
-name = "mitmora-api"
-description = "Mitmora local HTTP/WebSocket API (/api/v1) and embedded web UI."
+name = "mitmora-ui"
+description = "Mitmora native user interface (egui)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

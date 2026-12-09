@@ -8,18 +8,6 @@ updates:
       cargo:
         update-types: [minor, patch]
 
-  - package-ecosystem: npm
-    directory: /web
-    schedule:
-      interval: weekly
-    groups:
-      web:
-        update-types: [minor, patch]
-    ignore:
-      # typescript-eslint supports TypeScript < 6.1 only; lift when it adds support.
-      - dependency-name: typescript
-        versions: [">=6.1.0"]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

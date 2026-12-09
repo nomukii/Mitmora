@@ -25,10 +25,6 @@ name = "mitmora-addons"
 version = "0.0.0"
 
 [[package]]
-name = "mitmora-api"
-version = "0.0.0"
-
-[[package]]
 name = "mitmora-capture"
 version = "0.0.0"
 
@@ -82,6 +78,10 @@ version = "0.0.0"
 
 [[package]]
 name = "mitmora-tls"
+version = "0.0.0"
+
+[[package]]
+name = "mitmora-ui"
 version = "0.0.0"
 
 [[package]]

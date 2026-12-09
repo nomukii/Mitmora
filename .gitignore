@@ -2,13 +2,6 @@
 /target/
 **/*.rs.bk
 
-# Frontend
-node_modules/
-/web/dist/
-/web/coverage/
-/web/test-results/
-/web/playwright-report/
-
 # Editors / OS
 .idea/
 .vscode/

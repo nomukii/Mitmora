@@ -17,9 +17,9 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
 Commands:
-  ci [--rust-only | --web-only]   Run all local checks (fmt, layers, clippy, test, deny, web)
-  check-layers                    Check crate dependency directions (docs/ARCHITECTURE.md §4)
-  help                            Show this message";
+  ci              Run all local checks (fmt, layers, clippy, test, deny)
+  check-layers    Check crate dependency directions (docs/ARCHITECTURE.md §4)
+  help            Show this message";
 
 fn main() -> ExitCode {
     match dispatch(std::env::args().skip(1).collect()) {
@@ -35,27 +35,7 @@ fn dispatch(args: Vec<String>) -> Result<()> {
     let root = workspace_root();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["ci"] => ci::run(
-            &root,
-            ci::Scope {
-                rust: true,
-                web: true,
-            },
-        ),
-        ["ci", "--rust-only"] => ci::run(
-            &root,
-            ci::Scope {
-                rust: true,
-                web: false,
-            },
-        ),
-        ["ci", "--web-only"] => ci::run(
-            &root,
-            ci::Scope {
-                rust: false,
-                web: true,
-            },
-        ),
+        ["ci"] => ci::run(&root),
         ["check-layers"] => layers::run(&root),
         [] | ["help" | "-h" | "--help"] => {
             output::info(USAGE);

@@ -19,7 +19,7 @@ const LAYERS: &[(&str, u8)] = &[
     ("mitmora-platform", 2),
     ("mitmora-addons", 3),
     ("mitmora-runtime", 4),
-    ("mitmora-api", 5),
+    ("mitmora-ui", 5),
     ("mitmora-mcp", 5),
     ("mitmora-cli", 6),
     ("mitmora-desktop", 6),
@@ -32,14 +32,17 @@ const TOOLING: &[&str] = &["xtask"];
 const ONLY_DEPENDS_ON: &[(&str, &[&str])] = &[
     ("mitmora-platform", &[]),
     ("mitmora-capture", &["mitmora-model"]),
-    ("mitmora-api", &["mitmora-model", "mitmora-runtime"]),
+    ("mitmora-ui", &["mitmora-model", "mitmora-runtime"]),
     ("mitmora-mcp", &["mitmora-model", "mitmora-runtime"]),
 ];
 
 /// External crates that may only be depended on (normal/build) by the listed packages.
 const CONFINED_EXTERNAL: &[(&str, &[&str])] = &[
     ("mitmproxy", &["mitmora-capture"]),
-    ("tauri", &["mitmora-desktop"]),
+    ("eframe", &["mitmora-ui"]),
+    ("egui", &["mitmora-ui"]),
+    ("egui_extras", &["mitmora-ui"]),
+    ("rmcp", &["mitmora-mcp"]),
     ("windows", &["mitmora-platform"]),
     ("windows-sys", &["mitmora-platform"]),
     ("winreg", &["mitmora-platform"]),
@@ -249,8 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn api_may_not_reach_into_engine_crates() {
-        let violations = check(&[normal("mitmora-api", &["mitmora-runtime", "mitmora-proxy"])]);
+    fn ui_may_not_reach_into_engine_crates() {
+        let violations = check(&[normal("mitmora-ui", &["mitmora-runtime", "mitmora-proxy"])]);
         assert_eq!(violations.len(), 1);
         assert!(violations[0].message.contains("mitmora-proxy"));
     }
@@ -265,7 +268,7 @@ mod tests {
         let packages = [
             normal("mitmora-proxy", &["mitmproxy", "anyhow"]),
             normal("mitmora-runtime", &["windows-sys"]),
-            normal("mitmora-api", &["mitmora-runtime", "tauri"]),
+            normal("mitmora-mcp", &["mitmora-runtime", "egui"]),
         ];
         assert_eq!(check(&packages).len(), 4);
     }
@@ -275,7 +278,9 @@ mod tests {
         let packages = [
             normal("mitmora-capture", &["mitmora-model", "mitmproxy"]),
             normal("mitmora-platform", &["windows-sys", "winreg"]),
-            normal("mitmora-desktop", &["tauri", "anyhow"]),
+            normal("mitmora-ui", &["mitmora-runtime", "eframe", "egui"]),
+            normal("mitmora-mcp", &["mitmora-runtime", "rmcp"]),
+            normal("mitmora-desktop", &["mitmora-ui", "anyhow"]),
         ];
         assert_eq!(check(&packages), Vec::new());
     }
