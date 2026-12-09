@@ -198,7 +198,17 @@ mod tests {
         log.omit_last();
         assert_eq!(log.len(), 64);
         log.last_mut().unwrap().push(7);
-        assert_eq!(log.get(63), Some(&vec![63, 7]), "the sealed chunk was opened again");
-        assert_eq!(log.omitted(), Omitted { messages: 1, bytes: 2 });
+        assert_eq!(
+            log.get(63),
+            Some(&vec![63, 7]),
+            "the sealed chunk was opened again"
+        );
+        assert_eq!(
+            log.omitted(),
+            Omitted {
+                messages: 1,
+                bytes: 2
+            }
+        );
     }
 }

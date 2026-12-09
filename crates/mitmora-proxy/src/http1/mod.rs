@@ -16,8 +16,10 @@
 
 mod connect;
 mod forward;
+mod intercept;
 mod request;
 mod transfer;
+mod tunnel;
 mod upstream;
 mod websocket;
 mod wire;

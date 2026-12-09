@@ -1,19 +1,22 @@
-//! Which connections pass through without interception (`ignore_hosts` / `allow_hosts`).
+//! Which connections pass through without interception (`ignore_hosts` / `allow_hosts`) and
+//! which are treated as raw TCP (`tcp_hosts`).
 //!
-//! Behaviour ported from mitmproxy `addons/next_layer.py` (`_ignore_connection`, v12.2.3, MIT):
-//! every pattern is searched case-insensitively in `host:port` strings built from the server
-//! address, its resolved IP and the TLS SNI.
+//! Behaviour ported from mitmproxy `addons/next_layer.py` (`_ignore_connection`,
+//! `_is_destination_in_hosts`, v12.2.3, MIT): every pattern is searched case-insensitively in
+//! `host:port` strings built from the server address, its resolved IP, the TLS SNI and the
+//! plain-HTTP `Host` header; `tcp_hosts` patterns in the server host and the SNI, without port.
 
 use regex::{RegexSet, RegexSetBuilder};
 
 use crate::error::Error;
 use crate::options::Options;
 
-/// Compiled `ignore_hosts` and `allow_hosts` patterns.
+/// Compiled `ignore_hosts`, `allow_hosts` and `tcp_hosts` patterns.
 #[derive(Debug, Clone)]
 pub(crate) struct HostFilter {
     ignore: RegexSet,
     allow: RegexSet,
+    tcp: RegexSet,
 }
 
 impl HostFilter {
@@ -21,13 +24,24 @@ impl HostFilter {
         Ok(Self {
             ignore: compile("ignore_hosts", &options.ignore_hosts)?,
             allow: compile("allow_hosts", &options.allow_hosts)?,
+            tcp: compile("tcp_hosts", &options.tcp_hosts)?,
         })
+    }
+
+    /// Whether `ignore_hosts` or `allow_hosts` are set, so destinations must be checked.
+    pub(crate) fn is_active(&self) -> bool {
+        !(self.ignore.is_empty() && self.allow.is_empty())
+    }
+
+    /// Whether a connection to one of `hosts` (without port) is raw TCP.
+    pub(crate) fn forces_tcp<'a>(&self, hosts: impl IntoIterator<Item = &'a str>) -> bool {
+        !self.tcp.is_empty() && hosts.into_iter().any(|host| self.tcp.is_match(host))
     }
 
     /// Whether a connection known by `destinations` (each `host:port`) must not be
     /// intercepted.
     pub(crate) fn ignores<'a>(&self, destinations: impl IntoIterator<Item = &'a str>) -> bool {
-        if self.ignore.is_empty() && self.allow.is_empty() {
+        if !self.is_active() {
             return false;
         }
         let destinations: Vec<&str> = destinations.into_iter().collect();
@@ -77,6 +91,18 @@ mod tests {
         let filter = filter(&[], &["example"]);
         assert!(!filter.ignores(["api.example.com:443"]));
         assert!(filter.ignores(["other.org:443"]));
+    }
+
+    #[test]
+    fn tcp_hosts_match_hosts_without_port() {
+        let options = Options {
+            tcp_hosts: vec![r"^mail\.".to_owned()],
+            ..Options::default()
+        };
+        let filter = HostFilter::new(&options).unwrap();
+        assert!(filter.forces_tcp(["10.0.0.1", "MAIL.example.com"]));
+        assert!(!filter.forces_tcp(["example.com"]));
+        assert!(!filter.is_active());
     }
 
     #[test]

@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use mitmora_model::{ClientConn, HttpFlow, ServerConn};
+use mitmora_model::{ClientConn, HttpFlow, ServerConn, TcpFlow};
 use mitmora_tls::ClientHello;
 
 /// Data of the [`Addon::tls_clienthello`] hook.
@@ -70,6 +70,19 @@ pub trait Addon: Send + Sync + 'static {
 
     /// A WebSocket connection has ended; `flow.websocket.close_code` tells why.
     async fn websocket_end(&self, _flow: &mut HttpFlow) {}
+
+    /// A raw TCP connection has started.
+    async fn tcp_start(&self, _flow: &mut TcpFlow) {}
+
+    /// Bytes arrived on a TCP connection; they are the last of `flow.messages` and may be
+    /// changed (emptied to forward nothing) before they are forwarded.
+    async fn tcp_message(&self, _flow: &mut TcpFlow) {}
+
+    /// A TCP connection has closed. Every TCP flow ends with either this or `tcp_error`.
+    async fn tcp_end(&self, _flow: &mut TcpFlow) {}
+
+    /// A TCP connection failed; `flow.error` is set.
+    async fn tcp_error(&self, _flow: &mut TcpFlow) {}
 }
 
 /// The ordered list of addons the engine calls.
@@ -173,6 +186,30 @@ impl AddonChain {
     pub(crate) async fn websocket_end(&self, flow: &mut HttpFlow) {
         for addon in self.addons.iter() {
             addon.websocket_end(flow).await;
+        }
+    }
+
+    pub(crate) async fn tcp_start(&self, flow: &mut TcpFlow) {
+        for addon in self.addons.iter() {
+            addon.tcp_start(flow).await;
+        }
+    }
+
+    pub(crate) async fn tcp_message(&self, flow: &mut TcpFlow) {
+        for addon in self.addons.iter() {
+            addon.tcp_message(flow).await;
+        }
+    }
+
+    pub(crate) async fn tcp_end(&self, flow: &mut TcpFlow) {
+        for addon in self.addons.iter() {
+            addon.tcp_end(flow).await;
+        }
+    }
+
+    pub(crate) async fn tcp_error(&self, flow: &mut TcpFlow) {
+        for addon in self.addons.iter() {
+            addon.tcp_error(flow).await;
         }
     }
 }

@@ -24,6 +24,7 @@ mod ignore;
 mod options;
 mod server;
 mod stream;
+mod tcp;
 mod tls;
 
 pub use error::Error;
