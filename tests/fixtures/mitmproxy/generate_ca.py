@@ -24,7 +24,7 @@ def main() -> None:
         CertStore.create_store(Path(tmp), "mitmproxy", 2048)
         for name in FILES:
             shutil.copyfile(Path(tmp) / name, HERE / name)
-    (HERE / "VERSION").write_text(f"mitmproxy {version.VERSION}\n", encoding="utf-8")
+    (HERE / "VERSION").write_text(f"mitmproxy {version.VERSION}\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
