@@ -32,6 +32,23 @@ pub enum Error {
     /// The peer closed the connection before the body was complete.
     #[error("connection closed before the message body was complete")]
     IncompleteBody,
+    /// The `Content-Encoding` names a coding that is not supported.
+    #[error("unknown content encoding: {0:?}")]
+    UnknownContentEncoding(String),
+    /// The body is not valid data for its content coding.
+    #[error("invalid {coding} data: {message}")]
+    BadContentEncoding {
+        /// The coding that failed.
+        coding: &'static str,
+        /// What went wrong.
+        message: String,
+    },
+    /// The decoded body would exceed the size limit.
+    #[error("decoded body exceeds {limit} bytes")]
+    DecodedBodyTooLarge {
+        /// The limit that was exceeded.
+        limit: usize,
+    },
 }
 
 /// Lossy, length-capped rendering of untrusted bytes for error messages.
