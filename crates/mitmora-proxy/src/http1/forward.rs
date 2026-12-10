@@ -73,6 +73,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut self.client,
             decoder,
+            streaming: true,
         };
         let mut sink = Http1Sink {
             conn: &mut upstream.conn,
@@ -167,6 +168,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut upstream.conn,
             decoder: &mut decoder,
+            streaming: false,
         };
         let received = receive(&mut source, announced_length(size), response.stream, limits)
             .await
@@ -192,6 +194,7 @@ impl Session {
                         conn: &mut self.client,
                         size,
                     };
+                    source.streaming = true;
                     pending.relay(&mut source, &mut sink, limits).await
                 };
                 let relayed = relayed.await.map_err(|error| {

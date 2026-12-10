@@ -143,20 +143,33 @@ impl FlowStore {
         {
             let mut inner = self.lock();
             retain_spills(&mut inner, &flow);
-            inner.body_bytes += flow.body_size();
-            if let Some((seq, old)) = inner.flows.get(&id).cloned() {
-                inner.body_bytes -= old.body_size();
-                release_spills(&mut inner, &old, &mut to_delete);
-                inner.flows.insert(id, (seq, Arc::clone(&flow)));
-                events.push(StoreEvent::Updated(flow));
+            let original_bytes = inner
+                .originals
+                .get(&id)
+                .map_or(0, |original| original.body_size());
+            if self.limits.max_flows == 0
+                || flow.body_size().saturating_add(original_bytes) > self.limits.max_body_bytes
+            {
+                if Self::remove_locked(&mut inner, id, &mut to_delete) {
+                    events.push(StoreEvent::Removed(id));
+                }
+                release_spills(&mut inner, &flow, &mut to_delete);
             } else {
-                let seq = inner.next_seq;
-                inner.next_seq += 1;
-                inner.order.insert(seq, id);
-                inner.flows.insert(id, (seq, Arc::clone(&flow)));
-                events.push(StoreEvent::Added(flow));
+                inner.body_bytes += flow.body_size();
+                if let Some((seq, old)) = inner.flows.get(&id).cloned() {
+                    inner.body_bytes -= old.body_size();
+                    release_spills(&mut inner, &old, &mut to_delete);
+                    inner.flows.insert(id, (seq, Arc::clone(&flow)));
+                    events.push(StoreEvent::Updated(flow));
+                } else {
+                    let seq = inner.next_seq;
+                    inner.next_seq += 1;
+                    inner.order.insert(seq, id);
+                    inner.flows.insert(id, (seq, Arc::clone(&flow)));
+                    events.push(StoreEvent::Added(flow));
+                }
+                self.evict(&mut inner, &mut events, &mut to_delete);
             }
-            self.evict(&mut inner, &mut events, &mut to_delete);
         }
         delete_files(to_delete);
         self.publish(events.clone());
@@ -166,6 +179,15 @@ impl FlowStore {
     /// Applies an in-place user edit to a stored flow, saving the pre-edit snapshot on the
     /// first edit so [`FlowStore::revert`] can undo it.
     pub fn mutate(&self, id: FlowId, edit: impl FnOnce(&mut Flow)) -> Option<Arc<Flow>> {
+        self.mutate_with_events(id, edit).map(|(flow, _)| flow)
+    }
+
+    /// Applies an edit within the body budget and returns the published store events.
+    pub fn mutate_with_events(
+        &self,
+        id: FlowId,
+        edit: impl FnOnce(&mut Flow),
+    ) -> Option<(Arc<Flow>, Vec<StoreEvent>)> {
         let mut updated = {
             let inner = self.lock();
             inner.flows.get(&id).map(|(_, f)| (**f).clone())?
@@ -175,22 +197,41 @@ impl FlowStore {
         let updated = Arc::new(updated);
 
         let mut to_delete = Vec::new();
-        {
+        let mut events = Vec::new();
+        let accepted = {
             let mut inner = self.lock();
-            let (seq, old) = inner.flows.get(&id).cloned()?;
-            if !inner.originals.contains_key(&id) {
-                retain_spills(&mut inner, &old);
-                inner.originals.insert(id, Arc::clone(&old));
-            }
             retain_spills(&mut inner, &updated);
-            inner.body_bytes += updated.body_size();
-            inner.body_bytes -= old.body_size();
-            release_spills(&mut inner, &old, &mut to_delete);
-            inner.flows.insert(id, (seq, Arc::clone(&updated)));
-        }
+            let accepted = if let Some((seq, old)) = inner.flows.get(&id).cloned() {
+                let original = inner.originals.get(&id).unwrap_or(&old);
+                if original.body_size().saturating_add(updated.body_size())
+                    > self.limits.max_body_bytes
+                {
+                    false
+                } else {
+                    if !inner.originals.contains_key(&id) {
+                        retain_spills(&mut inner, &old);
+                        inner.body_bytes += old.body_size();
+                        inner.originals.insert(id, Arc::clone(&old));
+                    }
+                    inner.body_bytes += updated.body_size();
+                    inner.body_bytes -= old.body_size();
+                    release_spills(&mut inner, &old, &mut to_delete);
+                    inner.flows.insert(id, (seq, Arc::clone(&updated)));
+                    events.push(StoreEvent::Updated(Arc::clone(&updated)));
+                    self.evict(&mut inner, &mut events, &mut to_delete);
+                    true
+                }
+            } else {
+                false
+            };
+            if !accepted {
+                release_spills(&mut inner, &updated, &mut to_delete);
+            }
+            accepted
+        };
         delete_files(to_delete);
-        self.publish(vec![StoreEvent::Updated(Arc::clone(&updated))]);
-        Some(updated)
+        self.publish(events.clone());
+        accepted.then_some((updated, events))
     }
 
     /// Whether the flow has user edits that can be undone with [`FlowStore::revert`].
@@ -208,7 +249,6 @@ impl FlowStore {
                 release_spills(&mut inner, &original, &mut to_delete);
                 return None;
             };
-            inner.body_bytes += original.body_size();
             inner.body_bytes -= current.body_size();
             release_spills(&mut inner, &current, &mut to_delete);
             inner.flows.insert(id, (seq, Arc::clone(&original)));
@@ -221,6 +261,11 @@ impl FlowStore {
 
     /// Duplicates a stored flow under a fresh [`FlowId`] (FR-ACT-003).
     pub fn duplicate(&self, id: FlowId) -> Option<Arc<Flow>> {
+        self.duplicate_with_events(id).map(|(flow, _)| flow)
+    }
+
+    /// Duplicates a stored flow and returns the published store events.
+    pub fn duplicate_with_events(&self, id: FlowId) -> Option<(Arc<Flow>, Vec<StoreEvent>)> {
         let mut copy = {
             let inner = self.lock();
             inner.flows.get(&id).map(|(_, f)| (**f).clone())?
@@ -253,8 +298,8 @@ impl FlowStore {
             self.evict(&mut inner, &mut events, &mut to_delete);
         }
         delete_files(to_delete);
-        self.publish(events);
-        Some(copy)
+        self.publish(events.clone());
+        Some((copy, events))
     }
 
     /// The flow with the given id.
@@ -360,7 +405,7 @@ impl FlowStore {
 
     fn evict(&self, inner: &mut Inner, events: &mut Vec<StoreEvent>, to_delete: &mut Vec<PathBuf>) {
         while inner.flows.len() > self.limits.max_flows
-            || (inner.body_bytes > self.limits.max_body_bytes && inner.flows.len() > 1)
+            || inner.body_bytes > self.limits.max_body_bytes
         {
             let Some((_, id)) = inner.order.first_key_value().map(|(seq, id)| (*seq, *id)) else {
                 break;
@@ -378,6 +423,7 @@ impl FlowStore {
         inner.body_bytes -= flow.body_size();
         release_spills(inner, &flow, to_delete);
         if let Some(orig) = inner.originals.remove(&id) {
+            inner.body_bytes -= orig.body_size();
             release_spills(inner, &orig, to_delete);
         }
         true
@@ -518,13 +564,18 @@ mod tests {
     }
 
     #[test]
-    fn single_oversized_flow_is_kept() {
+    fn oversized_flow_does_not_evict_smaller_flows() {
         let store = FlowStore::new(StoreLimits {
             max_flows: 10,
             max_body_bytes: 1,
         });
+        let small = flow("a");
+        let id = small.id();
+        store.upsert(small);
         store.upsert(flow("too big"));
         assert_eq!(store.len(), 1);
+        assert_eq!(store.body_bytes(), 1);
+        assert!(store.get(id).is_some());
     }
 
     #[test]

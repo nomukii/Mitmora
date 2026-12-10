@@ -355,6 +355,7 @@ impl BodySource for ResponseBody {
                 let mut body = Http1Body {
                     conn: &mut upstream.conn,
                     decoder,
+                    streaming: false,
                 };
                 body.next_piece().await
             }

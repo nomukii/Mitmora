@@ -116,6 +116,7 @@ async fn read_body(
     let mut source = Http1Body {
         conn: &mut upstream.conn,
         decoder: &mut decoder,
+        streaming: false,
     };
     let limits = BodyLimits::buffered(&context.options);
     let received = receive(&mut source, announced_length(size), false, limits)

@@ -10,6 +10,7 @@ use crate::body::ReadError;
 use crate::stream::{BoxStream, Prefixed};
 
 const READ_CHUNK: usize = 16 * 1024;
+const STREAM_READ_CHUNK: usize = 256 * 1024;
 
 /// A stream plus the bytes read from it but not consumed yet.
 #[derive(Debug)]
@@ -33,7 +34,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
 
     /// Reads more bytes into the buffer; `false` on end of stream.
     pub(crate) async fn fill(&mut self) -> io::Result<bool> {
-        self.buf.reserve(READ_CHUNK);
+        self.fill_with(READ_CHUNK).await
+    }
+
+    async fn fill_with(&mut self, minimum: usize) -> io::Result<bool> {
+        self.buf.reserve(minimum);
         Ok(self.stream.read_buf(&mut self.buf).await? > 0)
     }
 
@@ -61,12 +66,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
     pub(crate) async fn next_body_event(
         &mut self,
         decoder: &mut BodyDecoder,
+        streaming: bool,
     ) -> Result<BodyEvent, ReadError> {
         loop {
             if let Some(event) = decoder.decode(&mut self.buf)? {
                 return Ok(event);
             }
-            if !self.fill().await? {
+            let chunk = if streaming {
+                STREAM_READ_CHUNK
+            } else {
+                READ_CHUNK
+            };
+            if !self.fill_with(chunk).await? {
                 return decoder.finish_eof()?.ok_or(ReadError::Closed);
             }
         }
@@ -117,7 +128,7 @@ mod tests {
         assert!(head.ends_with(b"Length: 3\r\n\r\n"));
         let mut decoder = BodyDecoder::new(BodySize::Known(3));
         let mut body = Vec::new();
-        while let BodyEvent::Data(data) = conn.next_body_event(&mut decoder).await.unwrap() {
+        while let BodyEvent::Data(data) = conn.next_body_event(&mut decoder, false).await.unwrap() {
             body.extend_from_slice(&data);
         }
         assert_eq!(body, b"abc");

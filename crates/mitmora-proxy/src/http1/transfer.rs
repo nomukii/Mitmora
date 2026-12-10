@@ -16,14 +16,21 @@ use crate::stream::BoxStream;
 pub(crate) struct Http1Body<'a> {
     pub(crate) conn: &'a mut Conn<BoxStream>,
     pub(crate) decoder: &'a mut BodyDecoder,
+    pub(crate) streaming: bool,
 }
 
 impl BodySource for Http1Body<'_> {
     async fn next_piece(&mut self) -> Result<Piece, ReadError> {
-        Ok(match self.conn.next_body_event(self.decoder).await? {
-            BodyEvent::Data(data) => Piece::Data(data),
-            BodyEvent::End { trailers } => Piece::End(trailers),
-        })
+        Ok(
+            match self
+                .conn
+                .next_body_event(self.decoder, self.streaming)
+                .await?
+            {
+                BodyEvent::Data(data) => Piece::Data(data),
+                BodyEvent::End { trailers } => Piece::End(trailers),
+            },
+        )
     }
 }
 
@@ -115,6 +122,7 @@ mod tests {
         let mut source = Http1Body {
             conn: &mut conn,
             decoder: &mut decoder,
+            streaming: false,
         };
         let limits = BodyLimits::new(&Options::default());
         let Ok(Received::Complete { body, trailers }) =
@@ -135,6 +143,7 @@ mod tests {
         let mut source = Http1Body {
             conn: &mut from,
             decoder: &mut decoder,
+            streaming: true,
         };
         let mut sink = Http1Sink {
             conn: &mut to,

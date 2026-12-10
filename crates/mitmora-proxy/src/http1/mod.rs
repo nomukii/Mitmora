@@ -309,6 +309,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut self.client,
             decoder: &mut decoder,
+            streaming: false,
         };
         let received = receive(
             &mut source,

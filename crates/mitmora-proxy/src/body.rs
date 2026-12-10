@@ -19,6 +19,8 @@ use crate::options::Options;
 
 /// How much of a streamed body the flow keeps unless `store_streamed_bodies` is set.
 const STREAMED_PREFIX: usize = 64 * 1024;
+/// Replay has no downstream stream, so it must bound the response it retains.
+const DEFAULT_REPLAY_BODY_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// Why reading a message failed.
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +80,7 @@ impl BodyLimits {
     pub(crate) fn buffered(options: &Options) -> Self {
         Self {
             stream_above: None,
+            max: options.body_size_limit.or(Some(DEFAULT_REPLAY_BODY_LIMIT)),
             ..Self::new(options)
         }
     }
@@ -156,6 +159,9 @@ pub(crate) async fn receive(
 
 impl PendingBody {
     /// Forwards the rest of the body from `source` to `sink`.
+    ///
+    /// Writing a piece and reading the next one run concurrently, so a slow write does not
+    /// leave the sending side idle (one piece in flight, which bounds memory).
     pub(crate) async fn relay(
         self,
         source: &mut impl BodySource,
@@ -165,11 +171,15 @@ impl PendingBody {
         let mut kept = Kept::new(limits.keep_streamed);
         let mut piece = self.read;
         let trailers = loop {
-            if !piece.is_empty() {
+            let next = if piece.is_empty() {
+                source.next_piece().await.map_err(RelayError::Read)?
+            } else {
                 kept.push(&piece);
-                sink.send_data(piece).await.map_err(RelayError::Write)?;
-            }
-            match source.next_piece().await.map_err(RelayError::Read)? {
+                let (written, next) = tokio::join!(sink.send_data(piece), source.next_piece());
+                written.map_err(RelayError::Write)?;
+                next.map_err(RelayError::Read)?
+            };
+            match next {
                 Piece::Data(data) => piece = data,
                 Piece::End(trailers) => break trailers,
             }

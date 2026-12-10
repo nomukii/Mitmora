@@ -67,7 +67,7 @@ impl Default for Options {
             mode: vec!["regular".to_owned()],
             validate_inbound_headers: true,
             body_size_limit: None,
-            stream_large_bodies: None,
+            stream_large_bodies: Some(16 * 1024 * 1024),
             store_streamed_bodies: false,
             ignore_hosts: Vec::new(),
             allow_hosts: Vec::new(),
