@@ -60,9 +60,15 @@ struct ThemeJson {
     bg_selected: String,
     bg_hover: String,
     border: String,
+    #[serde(default)]
+    border_strong: Option<String>,
     text_primary: String,
     text_muted: String,
     accent: String,
+    #[serde(default)]
+    on_accent: Option<String>,
+    #[serde(default)]
+    track_off: Option<String>,
     status_2xx: String,
     status_3xx: String,
     status_4xx: String,
@@ -79,8 +85,12 @@ struct ThemeJson {
     tok_tag: String,
     radius_sm: f32,
     radius_md: f32,
+    #[serde(default)]
+    radius_lg: Option<f32>,
     spacing_sm: f32,
     spacing_md: f32,
+    #[serde(default)]
+    spacing_lg: Option<f32>,
     font_body: f32,
     font_mono: f32,
 }
@@ -106,12 +116,18 @@ pub struct DesignTokens {
     pub bg_hover: Color32,
     /// Divider / border stroke colour.
     pub border: Color32,
+    /// Stronger border used for focused inputs and hovered controls.
+    pub border_strong: Color32,
     /// Primary text colour.
     pub text_primary: Color32,
     /// Secondary / muted text colour.
     pub text_muted: Color32,
     /// Brand accent colour.
     pub accent: Color32,
+    /// Text/icon colour drawn on top of an accent fill.
+    pub on_accent: Color32,
+    /// Track colour of a toggle switch in the "off" state.
+    pub track_off: Color32,
     /// 2xx HTTP status colour.
     pub status_2xx: Color32,
     /// 3xx HTTP status colour.
@@ -144,10 +160,14 @@ pub struct DesignTokens {
     pub radius_sm: f32,
     /// Medium corner radius.
     pub radius_md: f32,
+    /// Large corner radius (page-level cards).
+    pub radius_lg: f32,
     /// Compact spacing unit.
     pub spacing_sm: f32,
     /// Standard spacing unit.
     pub spacing_md: f32,
+    /// Generous spacing unit (card padding, page gutters).
+    pub spacing_lg: f32,
     /// Default proportional font size.
     pub font_body: f32,
     /// Default monospace font size.
@@ -158,6 +178,11 @@ impl DesignTokens {
     /// Parses design tokens from a theme plugin JSON payload.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let raw: ThemeJson = serde_json::from_str(json)?;
+        let border = parse_hex(&raw.border);
+        let text_muted = parse_hex(&raw.text_muted);
+        let optional = |value: &Option<String>, fallback: Color32| {
+            value.as_deref().map_or(fallback, parse_hex)
+        };
         Ok(Self {
             id: raw.id,
             name: raw.name,
@@ -167,10 +192,13 @@ impl DesignTokens {
             bg_elevated: parse_hex(&raw.bg_elevated),
             bg_selected: parse_hex(&raw.bg_selected),
             bg_hover: parse_hex(&raw.bg_hover),
-            border: parse_hex(&raw.border),
+            border,
+            border_strong: optional(&raw.border_strong, text_muted),
             text_primary: parse_hex(&raw.text_primary),
-            text_muted: parse_hex(&raw.text_muted),
+            text_muted,
             accent: parse_hex(&raw.accent),
+            on_accent: optional(&raw.on_accent, Color32::WHITE),
+            track_off: optional(&raw.track_off, border),
             status_2xx: parse_hex(&raw.status_2xx),
             status_3xx: parse_hex(&raw.status_3xx),
             status_4xx: parse_hex(&raw.status_4xx),
@@ -187,8 +215,10 @@ impl DesignTokens {
             tok_tag: parse_hex(&raw.tok_tag),
             radius_sm: raw.radius_sm,
             radius_md: raw.radius_md,
+            radius_lg: raw.radius_lg.unwrap_or(raw.radius_md + 2.0),
             spacing_sm: raw.spacing_sm,
             spacing_md: raw.spacing_md,
+            spacing_lg: raw.spacing_lg.unwrap_or(raw.spacing_md * 1.5),
             font_body: raw.font_body,
             font_mono: raw.font_mono,
         })
@@ -260,67 +290,95 @@ impl DesignTokens {
 
 /// Applies Mitmora's design tokens to an `egui::Context` so default egui skin is never used.
 pub fn apply_theme(tokens: &DesignTokens, ctx: &egui::Context) {
+    let mut style = Style {
+        visuals: build_visuals(tokens),
+        ..Style::default()
+    };
+    style.spacing.item_spacing = egui::vec2(tokens.spacing_sm + 2.0, tokens.spacing_sm);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.interact_size.y = 28.0;
+    style.spacing.window_margin = Margin::same(tokens.spacing_md as i8);
+    style.spacing.menu_margin = Margin::same(6);
+    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.floating = true;
+    style.interaction.selectable_labels = false;
+    let body = tokens.font_body;
+    for (text_style, font) in [
+        (TextStyle::Body, FontId::proportional(body)),
+        (TextStyle::Button, FontId::proportional(body)),
+        (TextStyle::Monospace, FontId::monospace(tokens.font_mono)),
+        (
+            TextStyle::Small,
+            FontId::proportional((body - 2.0).max(10.0)),
+        ),
+        (TextStyle::Heading, FontId::proportional(body + 5.0)),
+    ] {
+        style.text_styles.insert(text_style, font);
+    }
+    // Install into both egui theme slots so an OS theme switch never reveals egui's default
+    // skin; which palette is active is decided by Mitmora's own `ThemePreference`.
+    ctx.set_style_of(egui::Theme::Light, style.clone());
+    ctx.set_style_of(egui::Theme::Dark, style);
+}
+
+/// Builds `egui` visuals from tokens: hairline borders, quiet fills, accent-only focus rings.
+fn build_visuals(tokens: &DesignTokens) -> Visuals {
     let mut visuals = if tokens.dark {
         Visuals::dark()
     } else {
         Visuals::light()
     };
+    let hairline = Stroke::new(1.0_f32, tokens.border);
+    let r_sm = CornerRadius::same(tokens.radius_sm as u8);
     visuals.panel_fill = tokens.bg_canvas;
     visuals.window_fill = tokens.bg_surface;
-    visuals.extreme_bg_color = tokens.bg_surface;
-    visuals.faint_bg_color = tokens.bg_elevated;
-    visuals.override_text_color = Some(tokens.text_primary);
+    visuals.extreme_bg_color = tokens.bg_canvas;
+    visuals.text_edit_bg_color = Some(tokens.bg_canvas);
+    visuals.code_bg_color = tokens.bg_elevated;
+    visuals.faint_bg_color = tokens.bg_canvas;
+    visuals.override_text_color = None;
     visuals.hyperlink_color = tokens.accent;
     visuals.selection.bg_fill = tokens.bg_selected;
     visuals.selection.stroke = Stroke::new(1.0_f32, tokens.accent);
     visuals.window_corner_radius = CornerRadius::same(tokens.radius_md as u8);
-    visuals.window_stroke = Stroke::new(1.0_f32, tokens.border);
-
-    let r_sm = CornerRadius::same(tokens.radius_sm as u8);
-    visuals.widgets.noninteractive.bg_fill = tokens.bg_surface;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, tokens.border);
-    visuals.widgets.noninteractive.corner_radius = r_sm;
-    visuals.widgets.inactive.bg_fill = tokens.bg_elevated;
-    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    visuals.widgets.inactive.corner_radius = r_sm;
-    visuals.widgets.hovered.bg_fill = tokens.bg_hover;
-    visuals.widgets.hovered.weak_bg_fill = tokens.bg_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, tokens.border);
-    visuals.widgets.hovered.corner_radius = r_sm;
-    visuals.widgets.active.bg_fill = tokens.bg_selected;
-    visuals.widgets.active.weak_bg_fill = tokens.bg_selected;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, tokens.accent);
-    visuals.widgets.active.corner_radius = r_sm;
-
-    let mut style = Style {
-        visuals,
-        ..Style::default()
+    visuals.menu_corner_radius = CornerRadius::same(tokens.radius_md as u8);
+    visuals.window_stroke = hairline;
+    visuals.window_shadow = egui::Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(if tokens.dark { 96 } else { 28 }),
     };
-    style.spacing.item_spacing = egui::vec2(tokens.spacing_sm, tokens.spacing_sm);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
-    style.spacing.window_margin = Margin::same(tokens.spacing_md as i8);
-    style.spacing.scroll.bar_width = 6.0;
-    style.spacing.scroll.floating = true;
-    style
-        .text_styles
-        .insert(TextStyle::Body, FontId::proportional(tokens.font_body));
-    style
-        .text_styles
-        .insert(TextStyle::Button, FontId::proportional(tokens.font_body));
-    style
-        .text_styles
-        .insert(TextStyle::Monospace, FontId::monospace(tokens.font_mono));
-    style.text_styles.insert(
-        TextStyle::Small,
-        FontId::proportional((tokens.font_body - 2.0).max(10.0)),
-    );
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::proportional(tokens.font_body + 3.0),
-    );
+    visuals.popup_shadow = visuals.window_shadow;
+    visuals.warn_fg_color = tokens.warning_fg;
+    visuals.error_fg_color = tokens.error_fg;
 
-    ctx.set_style(style);
+    let text = Stroke::new(1.0_f32, tokens.text_primary);
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_fill = tokens.bg_surface;
+    widgets.noninteractive.weak_bg_fill = tokens.bg_surface;
+    widgets.noninteractive.bg_stroke = hairline;
+    widgets.noninteractive.fg_stroke = text;
+    widgets.noninteractive.corner_radius = r_sm;
+    widgets.inactive.bg_fill = tokens.bg_elevated;
+    widgets.inactive.weak_bg_fill = tokens.bg_elevated;
+    widgets.inactive.bg_stroke = hairline;
+    widgets.inactive.fg_stroke = text;
+    widgets.inactive.corner_radius = r_sm;
+    widgets.hovered.bg_fill = tokens.bg_hover;
+    widgets.hovered.weak_bg_fill = tokens.bg_hover;
+    widgets.hovered.bg_stroke = Stroke::new(1.0_f32, tokens.border_strong);
+    widgets.hovered.fg_stroke = text;
+    widgets.hovered.corner_radius = r_sm;
+    widgets.hovered.expansion = 0.0;
+    widgets.active.bg_fill = tokens.bg_selected;
+    widgets.active.weak_bg_fill = tokens.bg_selected;
+    widgets.active.bg_stroke = Stroke::new(1.0_f32, tokens.accent);
+    widgets.active.fg_stroke = text;
+    widgets.active.corner_radius = r_sm;
+    widgets.active.expansion = 0.0;
+    widgets.open = widgets.active;
+    visuals
 }
 
 fn parse_hex(hex: &str) -> Color32 {
@@ -360,9 +418,12 @@ fn fallback_tokens(dark: bool) -> DesignTokens {
         bg_selected: Color32::from_rgb(37, 99, 235),
         bg_hover: Color32::from_rgb(220, 230, 245),
         border: Color32::GRAY,
+        border_strong: Color32::DARK_GRAY,
         text_primary: if dark { Color32::WHITE } else { Color32::BLACK },
         text_muted: Color32::GRAY,
         accent: Color32::from_rgb(37, 99, 235),
+        on_accent: Color32::WHITE,
+        track_off: Color32::GRAY,
         status_2xx: Color32::GREEN,
         status_3xx: Color32::BLUE,
         status_4xx: Color32::YELLOW,
@@ -379,8 +440,10 @@ fn fallback_tokens(dark: bool) -> DesignTokens {
         tok_tag: Color32::LIGHT_BLUE,
         radius_sm: 4.0,
         radius_md: 7.0,
+        radius_lg: 10.0,
         spacing_sm: 6.0,
         spacing_md: 10.0,
+        spacing_lg: 16.0,
         font_body: 13.5,
         font_mono: 12.5,
     }

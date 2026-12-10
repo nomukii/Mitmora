@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
-    CornerRadius, FontData, FontDefinitions, FontFamily, Frame, Key, KeyboardShortcut, Margin,
-    Modifiers, Stroke,
+    FontData, FontDefinitions, FontFamily, Frame, Key, KeyboardShortcut, Margin, Modifiers,
 };
 use mitmora_runtime::{EventService, Runtime, SystemService};
 
@@ -105,7 +104,11 @@ impl MitmoraApp {
         let dark = match self.vm.theme_pref {
             ThemePreference::Light => false,
             ThemePreference::Dark => true,
-            ThemePreference::System => ctx.style().visuals.dark_mode,
+            ThemePreference::System => ctx
+                .system_theme()
+                .map_or(ctx.style().visuals.dark_mode, |theme| {
+                    theme == egui::Theme::Dark
+                }),
         };
         if self.last_dark != Some(dark) {
             let tokens = if dark {
@@ -124,100 +127,99 @@ impl MitmoraApp {
 
         // Left activity bar navigation.
         egui::SidePanel::left("mitmora_activity_bar")
-            .exact_width(58.0)
+            .exact_width(56.0)
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(tokens.bg_elevated)
-                    .stroke(Stroke::new(1.0_f32, tokens.border))
-                    .inner_margin(Margin::symmetric(6, 4)),
+                    .fill(tokens.bg_canvas)
+                    .inner_margin(Margin::symmetric(0, 4)),
             )
             .show(ctx, |ui| {
                 views::panels::show_activity_bar(ui, &mut self.vm, &tokens);
             });
 
-        // Bottom refined status bar.
+        // Bottom status bar.
         egui::TopBottomPanel::bottom("mitmora_status_bar")
             .exact_height(26.0)
             .frame(
                 Frame::new()
-                    .fill(tokens.bg_surface)
-                    .stroke(Stroke::new(1.0_f32, tokens.border))
-                    .inner_margin(Margin::symmetric(12, 4)),
+                    .fill(tokens.bg_canvas)
+                    .inner_margin(Margin::symmetric(12, 0)),
             )
             .show(ctx, |ui| {
                 views::panels::show_status_bar(ui, &self.vm, &tokens);
             });
 
-        // Page-specific workspace layout.
         match self.vm.active_page {
-            ActivePage::Flows => {
-                egui::TopBottomPanel::top("mitmora_toolbar")
-                    .frame(
-                        Frame::new()
-                            .fill(tokens.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, tokens.border))
-                            .inner_margin(Margin::symmetric(12, 8)),
-                    )
-                    .show(ctx, |ui| {
-                        views::toolbar::show_toolbar(ui, &mut self.vm, &tokens);
-                        views::panels::show_tls_failure_banner(ui, &mut self.vm, &tokens);
-                    });
-
-                egui::SidePanel::right("mitmora_detail_panel")
-                    .resizable(true)
-                    .default_width(470.0)
-                    .min_width(310.0)
-                    .frame(
-                        Frame::new()
-                            .fill(tokens.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, tokens.border))
-                            .inner_margin(Margin::same(12)),
-                    )
-                    .show(ctx, |ui| {
-                        views::detail::show_detail(ui, &mut self.vm, &tokens);
-                    });
-
-                egui::CentralPanel::default()
-                    .frame(
-                        Frame::new()
-                            .fill(tokens.bg_canvas)
-                            .inner_margin(Margin::same(8)),
-                    )
-                    .show(ctx, |ui| {
-                        Frame::new()
-                            .fill(tokens.bg_surface)
-                            .stroke(Stroke::new(1.0_f32, tokens.border))
-                            .corner_radius(CornerRadius::same(tokens.radius_md as u8))
-                            .inner_margin(Margin::same(6))
-                            .show(ui, |ui| {
-                                views::flow_table::show_flow_table(ui, &mut self.vm, &tokens);
-                            });
-                    });
-            }
+            ActivePage::Flows => self.render_flows_page(ctx, &tokens),
             ActivePage::Mcp => {
                 egui::CentralPanel::default()
-                    .frame(
-                        Frame::new()
-                            .fill(tokens.bg_canvas)
-                            .inner_margin(Margin::same(12)),
-                    )
+                    .frame(Frame::new().fill(tokens.bg_canvas))
                     .show(ctx, |ui| {
-                        views::panels::show_mcp_page(ui, &mut self.vm, &tokens);
+                        views::mcp::show_mcp_page(ui, &mut self.vm, &tokens);
                     });
             }
             ActivePage::Settings => {
-                egui::CentralPanel::default()
+                egui::SidePanel::left("mitmora_settings_nav")
+                    .exact_width(220.0)
+                    .resizable(false)
                     .frame(
                         Frame::new()
-                            .fill(tokens.bg_canvas)
-                            .inner_margin(Margin::same(12)),
+                            .fill(tokens.bg_surface)
+                            .inner_margin(Margin::symmetric(12, 16)),
                     )
                     .show(ctx, |ui| {
-                        views::panels::show_settings_page(ui, &mut self.vm, &tokens);
+                        views::settings::show_settings_nav(ui, &mut self.vm, &tokens);
+                    });
+                egui::CentralPanel::default()
+                    .frame(Frame::new().fill(tokens.bg_canvas))
+                    .show(ctx, |ui| {
+                        views::settings::show_settings_content(ui, &mut self.vm, &tokens);
                     });
             }
         }
+    }
+
+    /// Flows workspace: toolbar on top, detail inspector on the right, table in the center.
+    /// Panels touch edge to edge and are separated by single hairlines only.
+    fn render_flows_page(&mut self, ctx: &egui::Context, tokens: &DesignTokens) {
+        egui::TopBottomPanel::top("mitmora_toolbar")
+            .frame(
+                Frame::new()
+                    .fill(tokens.bg_surface)
+                    .inner_margin(Margin::symmetric(12, 10)),
+            )
+            .show(ctx, |ui| {
+                views::toolbar::show_toolbar(ui, &mut self.vm, tokens);
+                views::panels::show_tls_failure_banner(ui, &mut self.vm, tokens);
+            });
+
+        let window_width = ctx.content_rect().width();
+        let max_detail = (window_width * 0.55).max(320.0);
+        egui::SidePanel::right("mitmora_detail_panel")
+            .resizable(true)
+            .default_width((window_width * 0.36).clamp(340.0, 460.0))
+            .min_width(320.0)
+            .max_width(max_detail)
+            .frame(
+                Frame::new()
+                    .fill(tokens.bg_canvas)
+                    .inner_margin(Margin::symmetric(14, 12)),
+            )
+            .show(ctx, |ui| {
+                views::detail::show_detail(ui, &mut self.vm, tokens);
+            });
+
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(tokens.bg_surface).inner_margin(Margin {
+                left: 8,
+                right: 8,
+                top: 4,
+                bottom: 0,
+            }))
+            .show(ctx, |ui| {
+                views::flow_table::show_flow_table(ui, &mut self.vm, tokens);
+            });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {

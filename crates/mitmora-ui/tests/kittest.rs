@@ -138,3 +138,309 @@ fn kittest_virtual_scrolls_100k_flows_smoothly() {
         "rendering 5 frames with 100k virtual rows took {elapsed:?}"
     );
 }
+
+/// Layout geometry regression tests: pages must stack top-down, stay inside the window and
+/// never show developer/test content to end users.
+#[cfg(test)]
+mod layout_geometry {
+    use super::*;
+    use egui_kittest::kittest::NodeT;
+
+    /// Standard and narrow window sizes every page must lay out cleanly in.
+    const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (960.0, 640.0)];
+
+    /// Developer/test artefacts that must never appear in the end-user UI.
+    const FORBIDDEN_TEXT: [&str; 6] = [
+        "example.com",
+        "curl ",
+        "复制测试命令",
+        "Copy Test Command",
+        "Copy test command",
+        "mitm.it",
+    ];
+
+    /// Snapshot of one accessibility node: its text and its on-screen rectangle.
+    #[derive(Debug, Clone)]
+    struct Item {
+        text: String,
+        rect: egui::Rect,
+    }
+
+    fn build_runtime() -> Arc<Runtime> {
+        Arc::new(
+            Runtime::build(RuntimeConfig {
+                plugins: builtin_plugins(),
+                ..RuntimeConfig::default()
+            })
+            .unwrap(),
+        )
+    }
+
+    /// Renders `app` at `size` for a few frames and returns every labelled node.
+    fn render_items(mut app: MitmoraApp, size: (f32, f32)) -> Vec<Item> {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(size.0, size.1))
+            .build(move |ctx| app.render(ctx));
+        harness.run_steps(4);
+        harness
+            .root()
+            .children_recursive()
+            .filter_map(|node| {
+                let ak = node.accesskit_node();
+                let text = [ak.label(), ak.value()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let bounds = ak.bounding_box()?;
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                    egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+                );
+                (!text.trim().is_empty()).then_some(Item { text, rect })
+            })
+            .collect()
+    }
+
+    /// First node whose text equals `text` exactly.
+    fn find<'a>(items: &'a [Item], text: &str) -> &'a Item {
+        items
+            .iter()
+            .find(|item| item.text == text)
+            .unwrap_or_else(|| panic!("no node labelled {text:?}"))
+    }
+
+    /// All nodes whose text equals `text` exactly.
+    fn find_all<'a>(items: &'a [Item], text: &str) -> Vec<&'a Item> {
+        items.iter().filter(|item| item.text == text).collect()
+    }
+
+    fn assert_no_test_content(items: &[Item]) {
+        for item in items {
+            for bad in FORBIDDEN_TEXT {
+                assert!(
+                    !item.text.contains(bad),
+                    "user-facing UI must not contain {bad:?}: {:?}",
+                    item.text
+                );
+            }
+        }
+    }
+
+    fn assert_inside_window(items: &[Item], size: (f32, f32)) {
+        for item in items {
+            assert!(
+                item.rect.left() >= -0.5 && item.rect.right() <= size.0 + 0.5,
+                "{:?} at {:?} overflows a {}px wide window",
+                item.text,
+                item.rect,
+                size.0
+            );
+        }
+    }
+
+    /// Asserts `labels` appear in this exact top-to-bottom order without vertical overlap and
+    /// share the same left edge (a single column, not laid out sideways).
+    fn assert_stacked_column(items: &[Item], labels: &[String]) {
+        let rects: Vec<egui::Rect> = labels.iter().map(|l| find(items, l).rect).collect();
+        for (pair, names) in rects.windows(2).zip(labels.windows(2)) {
+            assert!(
+                pair[1].top() >= pair[0].bottom() - 0.5,
+                "{:?} ({:?}) must sit below {:?} ({:?})",
+                names[1],
+                pair[1],
+                names[0],
+                pair[0]
+            );
+        }
+        let left = rects[0].left();
+        for (rect, name) in rects.iter().zip(labels) {
+            assert!(
+                rect.left() >= left - 64.0 && rect.left() <= left + 64.0,
+                "{name:?} at {rect:?} is not in the same column as {:?}",
+                labels[0]
+            );
+        }
+    }
+
+    fn assert_disjoint(a: &Item, b: &Item) {
+        let overlap = a.rect.shrink(0.5).intersects(b.rect.shrink(0.5));
+        assert!(
+            !overlap,
+            "{:?} ({:?}) overlaps {:?} ({:?})",
+            a.text, a.rect, b.text, b.rect
+        );
+    }
+
+    #[test]
+    fn flows_empty_state_is_centered_stacked_and_free_of_test_content() {
+        for size in SIZES {
+            let app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+            let t = |key: &str| app.vm.i18n.t(key);
+            let labels = [
+                t("empty-title"),
+                t("empty-proxy-addr"),
+                app.vm.primary_proxy_addr(),
+                t("empty-cert-url"),
+                "http://mitmora.local/".to_owned(),
+            ];
+            let toolbar_clear = format!("{} {}", egui_phosphor::regular::TRASH, t("toolbar-clear"));
+            let copy_label = format!("{} {}", egui_phosphor::regular::COPY, t("copy-btn"));
+            let items = render_items(app, size);
+
+            assert_no_test_content(&items);
+            assert_inside_window(&items, size);
+            assert_stacked_column(&items[..], &labels[1..]);
+            let title = find(&items, &labels[0]);
+            let proxy_label = find(&items, &labels[1]);
+            assert!(title.rect.bottom() <= proxy_label.rect.top());
+            // The toolbar sits above the empty state.
+            assert!(find(&items, &toolbar_clear).rect.bottom() <= title.rect.top());
+            // Every copy button stays to the right of the value it copies.
+            let copy_buttons = find_all(&items, &copy_label);
+            assert_eq!(
+                copy_buttons.len(),
+                2,
+                "proxy address and certificate page copy buttons"
+            );
+            for (button, value) in copy_buttons.iter().zip([&labels[2], &labels[4]]) {
+                let value = find(&items, value);
+                assert!(
+                    button.rect.left() >= value.rect.right(),
+                    "{button:?} vs {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flows_with_data_keeps_table_left_of_the_inspector() {
+        for size in SIZES {
+            let runtime = build_runtime();
+            let flow = sample_flow();
+            let id = flow.id();
+            runtime.store().upsert(flow);
+            let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
+            app.vm.select_flow(Some(id));
+            let t = |key: &str| app.vm.i18n.t(key);
+            let path_header = t("col-path");
+            let method_header = t("col-method");
+            let overview_tab = t("detail-tab-overview");
+            let request_tab = t("detail-tab-request");
+            let items = render_items(app, size);
+
+            assert_no_test_content(&items);
+            assert_inside_window(&items, size);
+            let inspector_left = find(&items, &overview_tab).rect.left();
+            for header in [&method_header, &path_header] {
+                let rect = find(&items, header).rect;
+                assert!(
+                    rect.right() <= inspector_left,
+                    "column {header:?} at {rect:?} spills under the inspector at x={inspector_left}"
+                );
+            }
+            // Tabs read left-to-right on one baseline.
+            let overview = find(&items, &overview_tab).rect;
+            let request = find(&items, &request_tab).rect;
+            assert!(request.left() >= overview.right());
+            assert!((request.center().y - overview.center().y).abs() < 1.0);
+        }
+    }
+
+    #[test]
+    fn mcp_page_cards_stack_top_down_in_one_column() {
+        for size in SIZES {
+            let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+            app.vm.set_active_page(ActivePage::Mcp);
+            app.vm.toggle_mcp();
+            let t = |key: &str| app.vm.i18n.t(key);
+            let labels = [
+                t("mcp-title"),
+                t("mcp-subtitle"),
+                t("mcp-running"),
+                t("mcp-config-section"),
+                t("mcp-port"),
+                t("mcp-read-only"),
+                t("mcp-require-token"),
+                t("mcp-config-title"),
+            ];
+            let items = render_items(app, size);
+
+            assert_no_test_content(&items);
+            assert_inside_window(&items, size);
+            assert_stacked_column(&items, &labels);
+        }
+    }
+
+    #[test]
+    fn settings_page_keeps_content_right_of_category_nav_without_overlap() {
+        for size in SIZES {
+            let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+            app.vm.set_active_page(ActivePage::Settings);
+            let t = |key: &str| app.vm.i18n.t(key);
+            let nav_labels = [
+                t("settings-cat-all"),
+                t("settings-group-proxy"),
+                t("settings-group-tls"),
+                t("settings-plugins"),
+            ];
+            let page_title = t("settings-cat-all");
+            let cards = [t("cert-onboarding"), t("settings-modes")];
+            let bool_title = app.vm.option_title("http2");
+            let bool_desc = app.vm.option_description("http2", "");
+            let value_title = app.vm.option_title("listen_host");
+            let value_desc = app.vm.option_description("listen_host", "");
+            let items = render_items(app, size);
+
+            assert_no_test_content(&items);
+            assert_inside_window(&items, size);
+
+            let nav: Vec<&Item> = nav_labels.iter().map(|l| find(&items, l)).collect();
+            let nav_right = nav.iter().map(|i| i.rect.right()).fold(0.0, f32::max);
+            let nav_left = nav[0].rect.left();
+            for item in &nav {
+                assert!(
+                    (item.rect.left() - nav_left).abs() < 0.5,
+                    "nav item {item:?} is not left aligned"
+                );
+            }
+            let content_title = find_all(&items, &page_title)
+                .into_iter()
+                .map(|i| i.rect)
+                .fold(egui::Rect::NOTHING, |acc, r| {
+                    if r.left() > acc.left() || acc == egui::Rect::NOTHING {
+                        r
+                    } else {
+                        acc
+                    }
+                });
+            assert!(
+                content_title.left() >= nav_right,
+                "content title must be right of the nav"
+            );
+            assert_stacked_column(&items, &cards);
+            assert!(find(&items, &cards[0]).rect.left() >= nav_right);
+
+            // Boolean option: title above description, toggle switch right of both.
+            // The title label carries the option key tag; the switch is labelled by the title.
+            let title = find(&items, &format!("{bool_title}http2"));
+            let desc = find(&items, &bool_desc);
+            assert!(title.rect.bottom() <= desc.rect.top() + 0.5);
+            let toggle = find(&items, &bool_title);
+            assert!(
+                toggle.rect.left() > title.rect.right(),
+                "toggle must sit right of its title"
+            );
+            assert!(
+                toggle.rect.left() >= desc.rect.right(),
+                "toggle must not overlap description"
+            );
+            assert!(title.rect.left() >= nav_right);
+
+            // Value option: title/description never collide.
+            let vtitle = find(&items, &format!("{value_title}listen_host"));
+            let vdesc = find(&items, &value_desc);
+            assert_disjoint(vtitle, vdesc);
+        }
+    }
+}
