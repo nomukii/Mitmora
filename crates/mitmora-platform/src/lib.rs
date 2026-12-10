@@ -1,8 +1,9 @@
 //! Operating system integration for Mitmora (layer L2).
 //!
-//! System proxy settings, certificate trust store, LAN address discovery, elevation,
-//! single-instance handling and system font discovery, all exposed as traits with OS and
-//! `Unsupported` implementations. Depends on no other Mitmora crate.
+//! System proxy settings (with crash-safe recovery record), certificate trust store, LAN address
+//! discovery, elevation, single-instance handling, portable/installed data directories and system
+//! font discovery, all exposed as traits with OS and `Unsupported` implementations. Depends on no
+//! other Mitmora crate.
 //!
 //! Unsafe code is permitted here only inside small, documented modules with `// SAFETY:`
 //! comments (see `CLAUDE.md`).
@@ -10,6 +11,23 @@
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![warn(missing_docs)]
 
+pub mod cert_trust;
+pub mod data_dir;
+pub mod elevation;
+pub mod error;
 pub mod fonts;
+pub mod net_info;
+pub mod single_instance;
+pub mod system_proxy;
 
+pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
+pub use data_dir::{DataMode, DataPaths, default_installed_root, mitmproxy_dir};
+pub use elevation::{Elevation, UnsupportedElevation, default_elevation};
+pub use error::PlatformError;
 pub use fonts::{FontDiscovery, SystemFonts};
+pub use net_info::{NetInfo, SystemNetInfo};
+pub use single_instance::{SingleInstanceGuard, SingleInstanceOutcome};
+pub use system_proxy::{
+    DEFAULT_PROXY_BYPASS, ManagedSystemProxy, SystemProxy, SystemProxySnapshot,
+    UnsupportedSystemProxy, default_system_proxy, detect_existing_upstream,
+};

@@ -15,6 +15,7 @@ mod intercept;
 mod plugins;
 mod recorder;
 mod replay;
+mod selftest;
 pub mod service;
 
 use std::future::Future;
@@ -25,7 +26,14 @@ use std::time::Duration;
 
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules};
-pub use mitmora_platform::{FontDiscovery, SystemFonts};
+pub use mitmora_platform::{
+    CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataMode, DataPaths, Elevation,
+    FontDiscovery, ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard,
+    SingleInstanceOutcome, SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot,
+    UnsupportedCertTrust, UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust,
+    default_elevation, default_installed_root, default_system_proxy, detect_existing_upstream,
+    mitmproxy_dir,
+};
 pub use mitmora_plugins::{
     BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,
     install_from_dir, pack_plugin, uninstall_plugin,
@@ -36,6 +44,7 @@ pub use mitmora_store::{FlowStore, SpillConfig, StoreEvent, StoreLimits};
 pub use crate::ca::CaSource;
 pub use crate::intercept::Interception;
 pub use crate::replay::ReplayError;
+pub use crate::selftest::{SelftestCheck, SelftestReport, run_selftest};
 pub use crate::service::{
     Action, ActionGroup, BusEvent, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, ContentLine,
     ContentSpan, ContentTokenKind, ContentViewInfo, ContentViewOutput, Descriptor, EventService,
@@ -45,8 +54,8 @@ pub use crate::service::{
     MessageBus, MessagePatch, ModeService, ModeState, ModeStatus, OptionGroup, OptionKind,
     OptionMeta, OptionService, OptionValue, Permissions, PluginId, PluginKind, PluginLogEntry,
     PluginLogLevel, PluginService, PluginStatus, PluginSummary, PluginUpdate, RawExtension,
-    RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError, Shortcut, SystemService, Text,
-    TextTone, ThemeDecl, TlsFailureRecord, UiNode,
+    RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError, Shortcut, SystemProxyStatus,
+    SystemService, Text, TextTone, ThemeDecl, TlsFailureRecord, UiNode,
 };
 
 use crate::backend::ModeTracker;
@@ -138,6 +147,19 @@ pub struct RuntimeConfig {
     pub spill: Option<SpillConfig>,
     /// System font discovery provider (injected by apps; defaults to [`SystemFonts`]).
     pub fonts: Arc<dyn FontDiscovery>,
+    /// Optional OS system proxy backend + recovery file (disabled in default config so tests never
+    /// modify host proxy settings).
+    pub system_proxy: Option<(Box<dyn SystemProxy>, PathBuf)>,
+    /// OS certificate trust store provider (defaults to [`UnsupportedCertTrust`] in tests).
+    pub cert_trust: Box<dyn CertTrust>,
+    /// LAN IP discovery provider.
+    pub net_info: Arc<dyn NetInfo>,
+    /// Process elevation provider.
+    pub elevation: Arc<dyn Elevation>,
+    /// Active data directory storage mode (`Installed` or `Portable`).
+    pub data_mode: DataMode,
+    /// Optional marker file tracking whether first-run onboarding has been completed.
+    pub onboarding_marker: Option<PathBuf>,
     /// Console output; `None` disables it.
     pub console: Option<ConsoleConfig>,
 }
@@ -158,6 +180,12 @@ impl Default for RuntimeConfig {
             store_limits: StoreLimits::default(),
             spill: None,
             fonts: Arc::new(SystemFonts),
+            system_proxy: None,
+            cert_trust: Box::new(UnsupportedCertTrust),
+            net_info: Arc::new(SystemNetInfo),
+            elevation: Arc::new(UnsupportedElevation),
+            data_mode: DataMode::Installed,
+            onboarding_marker: None,
             console: None,
         }
     }
@@ -192,8 +220,19 @@ pub struct Runtime {
     options_state: Mutex<Options>,
     modes: Mutex<ModeTracker>,
     ca_pem: String,
+    ca_der: Vec<u8>,
+    ca_p12: Result<Vec<u8>, String>,
+    ca_dir: Option<PathBuf>,
     onboarding_host: String,
     fonts: Arc<dyn FontDiscovery>,
+    system_proxy: Option<ManagedSystemProxy<Box<dyn SystemProxy>>>,
+    detected_upstream: Mutex<Option<String>>,
+    cert_trust: Box<dyn CertTrust>,
+    net_info: Arc<dyn NetInfo>,
+    elevation: Arc<dyn Elevation>,
+    data_mode: DataMode,
+    onboarding_marker: Option<PathBuf>,
+    onboarding_done: Mutex<bool>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -213,8 +252,14 @@ impl Runtime {
         let _ = Rules::new(&config.rules)?;
         let intercept_filter = config.intercept.as_deref().map(Filter::parse).transpose()?;
         let intercept = Arc::new(Intercept::new(intercept_filter));
+        let ca_dir = match &config.ca {
+            CaSource::Directory { dir, .. } => Some(dir.clone()),
+            CaSource::Ephemeral => None,
+        };
         let ca = config.ca.load()?;
         let ca_pem = ca.certificate_pem();
+        let ca_der = ca.certificate_der().as_ref().to_vec();
+        let ca_p12 = ca.certificate_pkcs12("").map_err(|e| e.to_string());
         let onboarding = Onboarding::new(config.onboarding_host.clone(), ca_pem.clone());
         let tls = TlsSettings {
             certificates: Arc::new(CertStore::new(ca)),
@@ -253,6 +298,20 @@ impl Runtime {
         let control = proxy.flow_control().clone();
         let interception = Interception::new(intercept, control, Arc::clone(&store));
         let replayer = Replayer::new(proxy.clone(), Arc::clone(&store));
+        let system_proxy = config.system_proxy.map(|(backend, restore)| {
+            let mgr = ManagedSystemProxy::new(backend, restore);
+            // Crash recovery (FR-SYS-002): restore any proxy left behind by an abnormal exit.
+            match mgr.recover_if_dirty() {
+                Ok(true) => tracing::info!("recovered system proxy left behind by previous run"),
+                Ok(false) => {}
+                Err(err) => tracing::warn!(%err, "failed to recover previous system proxy"),
+            }
+            mgr
+        });
+        let onboarding_done = config
+            .onboarding_marker
+            .as_ref()
+            .is_none_or(|p| p.is_file());
         Ok(Self {
             proxy,
             store,
@@ -265,9 +324,46 @@ impl Runtime {
             options_state,
             modes: Mutex::new(initial_modes),
             ca_pem,
+            ca_der,
+            ca_p12,
+            ca_dir,
             onboarding_host: config.onboarding_host,
             fonts: config.fonts,
+            system_proxy,
+            detected_upstream: Mutex::new(None),
+            cert_trust: config.cert_trust,
+            net_info: config.net_info,
+            elevation: config.elevation,
+            data_mode: config.data_mode,
+            onboarding_marker: config.onboarding_marker,
+            onboarding_done: Mutex::new(onboarding_done),
         })
+    }
+
+    pub(crate) fn primary_listen_addr(&self) -> String {
+        for mode in ModeService::modes(self) {
+            if mode.state == ModeState::Running
+                && let Some(addr) = mode.listen_addr
+            {
+                return addr.to_string();
+            }
+        }
+        let opts = self
+            .options_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let port = opts.listen_port.unwrap_or(8080);
+        format!("{}:{port}", opts.listen_host)
+    }
+
+    /// Starts an upstream-chained proxy mode forwarding to `upstream_url` (e.g. an existing
+    /// Clash/VPN proxy detected before Mitmora enabled the system proxy, FR-MODE-004).
+    pub async fn start_chained_upstream(
+        &self,
+        upstream_url: &str,
+    ) -> Result<ModeStatus, ServiceError> {
+        let spec = format!("upstream:{upstream_url}");
+        ModeService::start_mode(self, &spec).await
     }
 
     /// Invokes a loaded script plugin's registered handler (e.g. `mcpTool`, `cliCommand`,

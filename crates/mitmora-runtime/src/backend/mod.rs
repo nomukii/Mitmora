@@ -4,11 +4,12 @@
 pub(crate) mod flows;
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use async_trait::async_trait;
+use mitmora_platform::{CertTrustStatus, DEFAULT_PROXY_BYPASS, DataMode};
 use mitmora_plugin_api::{ExtensionPointName, PluginId, PluginUpdate, RawExtension};
 use mitmora_plugins::{
     BusEvent, InstallPreview, LoadedKeymap, LoadedLocale, LoadedTheme, PluginLogEntry,
@@ -20,7 +21,7 @@ use crate::Runtime;
 use crate::service::{
     EventService, MCP_RESTRICTED_OPTIONS, ModeService, ModeState, ModeStatus, OptionGroup,
     OptionKind, OptionMeta, OptionService, OptionValue, PluginService, PluginSummary, ServiceError,
-    SystemService, TlsFailureRecord,
+    SystemProxyStatus, SystemService, TlsFailureRecord,
 };
 
 /// Tracks dynamically started/stopped mode servers for [`ModeService`].
@@ -490,6 +491,130 @@ fn escape_regex_literal(input: &str) -> String {
 impl SystemService for Runtime {
     fn ca_certificate_pem(&self) -> String {
         self.ca_pem.clone()
+    }
+
+    fn ca_certificate_der(&self) -> Vec<u8> {
+        self.ca_der.clone()
+    }
+
+    fn ca_certificate_p12(&self) -> Result<Vec<u8>, ServiceError> {
+        self.ca_p12
+            .clone()
+            .map_err(|msg| ServiceError::new("ca_p12_failed", msg))
+    }
+
+    fn ca_dir(&self) -> Option<PathBuf> {
+        self.ca_dir.clone()
+    }
+
+    fn cert_trust_status(&self) -> CertTrustStatus {
+        self.cert_trust
+            .is_trusted(&self.ca_der)
+            .unwrap_or(CertTrustStatus::Unsupported)
+    }
+
+    fn install_ca_cert(&self) -> Result<(), ServiceError> {
+        self.cert_trust
+            .install(&self.ca_der)
+            .map_err(|e| ServiceError::new("cert_install_failed", e.to_string()))
+    }
+
+    fn uninstall_ca_cert(&self) -> Result<bool, ServiceError> {
+        self.cert_trust
+            .uninstall(&self.ca_der)
+            .map_err(|e| ServiceError::new("cert_uninstall_failed", e.to_string()))
+    }
+
+    fn system_proxy_status(&self) -> SystemProxyStatus {
+        let Some(mgr) = &self.system_proxy else {
+            return SystemProxyStatus::default();
+        };
+        let detected = self
+            .detected_upstream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        match mgr.current() {
+            Ok(snap) => SystemProxyStatus {
+                supported: true,
+                enabled: snap.enabled,
+                owned_by_mitmora: mgr.is_owned_by_mitmora(),
+                server: snap.server,
+                detected_upstream: detected,
+            },
+            Err(_) => SystemProxyStatus {
+                supported: false,
+                enabled: false,
+                owned_by_mitmora: false,
+                server: None,
+                detected_upstream: detected,
+            },
+        }
+    }
+
+    fn enable_system_proxy(&self) -> Result<SystemProxyStatus, ServiceError> {
+        let Some(mgr) = &self.system_proxy else {
+            return Err(ServiceError::new(
+                "system_proxy_unsupported",
+                "system proxy control is not configured on this runtime",
+            ));
+        };
+        let addr = self.primary_listen_addr();
+        let detected = mgr
+            .enable(&addr, DEFAULT_PROXY_BYPASS)
+            .map_err(|e| ServiceError::new("system_proxy_enable_failed", e.to_string()))?;
+        *self
+            .detected_upstream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = detected;
+        Ok(self.system_proxy_status())
+    }
+
+    fn disable_system_proxy(&self) -> Result<bool, ServiceError> {
+        let Some(mgr) = &self.system_proxy else {
+            return Ok(false);
+        };
+        let restored = mgr
+            .disable()
+            .map_err(|e| ServiceError::new("system_proxy_disable_failed", e.to_string()))?;
+        *self
+            .detected_upstream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        Ok(restored)
+    }
+
+    fn lan_ipv4_addresses(&self) -> Vec<Ipv4Addr> {
+        self.net_info.lan_ipv4_addresses()
+    }
+
+    fn is_elevated(&self) -> bool {
+        self.elevation.is_elevated()
+    }
+
+    fn data_mode(&self) -> DataMode {
+        self.data_mode
+    }
+
+    fn needs_onboarding(&self) -> bool {
+        let done = *self
+            .onboarding_done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        !done
+    }
+
+    fn complete_onboarding(&self) {
+        *self
+            .onboarding_done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
+        if let Some(marker) = &self.onboarding_marker {
+            if let Some(parent) = marker.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(marker, "done\n");
+        }
     }
 
     fn cjk_font_paths(&self) -> Vec<PathBuf> {

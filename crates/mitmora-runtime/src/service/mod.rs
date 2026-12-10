@@ -14,7 +14,9 @@ pub use modes::{ModeService, ModeState, ModeStatus};
 pub use options::{
     MCP_RESTRICTED_OPTIONS, OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue,
 };
-pub use system::{EventService, PluginService, PluginSummary, SystemService, TlsFailureRecord};
+pub use system::{
+    EventService, PluginService, PluginSummary, SystemProxyStatus, SystemService, TlsFailureRecord,
+};
 
 // Re-export L1/L3 data types needed by L5 (`mitmora-ui` / `mitmora-mcp`), which may only depend
 // on `mitmora-runtime` and `mitmora-model` (ARCHITECTURE.md §4).
@@ -24,6 +26,7 @@ pub use mitmora_contentview::{
 };
 pub use mitmora_filter::{ErrorKind as FilterErrorKind, ParseError as FilterParseError};
 pub use mitmora_formats::ExportFormat;
+pub use mitmora_platform::{CertTrustStatus, DataMode};
 pub use mitmora_plugin_api::{
     Action, ActionGroup, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, Descriptor, ExtensionPointName,
     FlowAccess, HostPattern, KeymapDecl, KeymapFile, LocalId, LocaleDecl, Permissions, PluginId,

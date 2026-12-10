@@ -1,7 +1,9 @@
 //! System, event and plugin services (`SystemService`, `EventService`, `PluginService`).
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
+use mitmora_platform::{CertTrustStatus, DataMode};
 use mitmora_plugin_api::{
     ExtensionPointName, Permissions, PluginId, PluginKind, PluginUpdate, RawExtension,
 };
@@ -59,10 +61,69 @@ pub struct PluginSummary {
     pub warnings: Vec<String>,
 }
 
-/// System-level capabilities (certificates, fonts, recent TLS failures, later system proxy).
+/// Live status of the operating system proxy integration (FR-SYS-001/002, FR-MODE-004).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemProxyStatus {
+    /// Whether this platform backend supports reading/changing system proxy settings.
+    pub supported: bool,
+    /// Whether the OS system proxy is currently enabled.
+    pub enabled: bool,
+    /// Whether Mitmora enabled the system proxy and holds an active recovery record.
+    pub owned_by_mitmora: bool,
+    /// Active OS proxy server string (e.g. `127.0.0.1:8080`).
+    pub server: Option<String>,
+    /// Pre-existing upstream proxy detected before Mitmora enabled its system proxy.
+    pub detected_upstream: Option<String>,
+}
+
+/// System-level capabilities (certificates, fonts, recent TLS failures, system proxy, LAN info).
 pub trait SystemService: Send + Sync {
     /// PEM-encoded CA certificate for client installation.
     fn ca_certificate_pem(&self) -> String;
+
+    /// DER-encoded CA certificate bytes.
+    fn ca_certificate_der(&self) -> Vec<u8>;
+
+    /// PKCS#12 CA certificate bundle bytes (`mitmproxy-ca-cert.p12`, empty password).
+    fn ca_certificate_p12(&self) -> Result<Vec<u8>, ServiceError>;
+
+    /// Directory containing persisted CA files, if any.
+    fn ca_dir(&self) -> Option<PathBuf>;
+
+    /// Whether the CA certificate is trusted by the current user's OS certificate store.
+    fn cert_trust_status(&self) -> CertTrustStatus;
+
+    /// Installs the Mitmora CA certificate into the current user's OS trusted root store.
+    fn install_ca_cert(&self) -> Result<(), ServiceError>;
+
+    /// Removes the Mitmora CA certificate from the current user's OS trusted root store.
+    fn uninstall_ca_cert(&self) -> Result<bool, ServiceError>;
+
+    /// Current OS system proxy status.
+    fn system_proxy_status(&self) -> SystemProxyStatus;
+
+    /// Enables the OS system proxy pointing to Mitmora's primary listener (saving recovery state
+    /// first) and detects any pre-existing upstream proxy.
+    fn enable_system_proxy(&self) -> Result<SystemProxyStatus, ServiceError>;
+
+    /// Restores the OS system proxy to its prior state and clears the recovery record.
+    fn disable_system_proxy(&self) -> Result<bool, ServiceError>;
+
+    /// Discovered local LAN IPv4 addresses for mobile/device proxy setup.
+    fn lan_ipv4_addresses(&self) -> Vec<Ipv4Addr>;
+
+    /// Whether the current process runs with elevated/administrator privileges.
+    fn is_elevated(&self) -> bool;
+
+    /// Whether Mitmora is running in portable or installed data-directory mode.
+    fn data_mode(&self) -> DataMode;
+
+    /// Whether first-run onboarding should be presented to the user (FR-UI-005).
+    fn needs_onboarding(&self) -> bool;
+
+    /// Marks first-run onboarding as completed so it will not reappear automatically.
+    fn complete_onboarding(&self);
 
     /// Discovered CJK system font paths (from `mitmora-platform`).
     fn cjk_font_paths(&self) -> Vec<PathBuf>;

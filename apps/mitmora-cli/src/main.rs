@@ -17,11 +17,14 @@ use anyhow::Context as _;
 use clap::Parser as _;
 use mitmora_mcp::McpPlugin;
 use mitmora_runtime::{
-    CaSource, ConsoleConfig, PluginId, PluginService, Runtime, RuntimeConfig, inspect_archive,
-    install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
+    CaSource, ConsoleConfig, DataPaths, PluginId, PluginService, Runtime, RuntimeConfig,
+    SystemService, default_cert_trust, inspect_archive, install_from_archive, install_from_dir,
+    pack_plugin, run_selftest, uninstall_plugin,
 };
 
-use crate::args::{Cli, Command, PluginAction, PluginArgs, RunArgs};
+use crate::args::{
+    CertAction, CertArgs, Cli, Command, PluginAction, PluginArgs, RunArgs, SelftestArgs,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -30,6 +33,8 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Run(args) => run(*args).await,
         Command::Plugin(args) => handle_plugin(args).await,
+        Command::Cert(args) => handle_cert(args),
+        Command::Selftest(args) => handle_selftest(args).await,
     }
 }
 
@@ -203,6 +208,112 @@ async fn handle_plugin(args: PluginArgs) -> anyhow::Result<()> {
                 .await?;
             writeln!(out, "{}", serde_json::to_string_pretty(&result)?)?;
         }
+    }
+    Ok(())
+}
+
+fn handle_cert(args: CertArgs) -> anyhow::Result<()> {
+    let mut out = std::io::stdout();
+    let data_dir = resolve_data_dir(args.data_dir)?;
+    let runtime = Runtime::build(RuntimeConfig {
+        ca: CaSource::Directory {
+            dir: data_dir.clone(),
+            import_from: paths::mitmproxy_dir(),
+        },
+        cert_trust: default_cert_trust(),
+        ..RuntimeConfig::default()
+    })?;
+    match args.action {
+        CertAction::Status => {
+            writeln!(out, "CA directory: {}", data_dir.display())?;
+            writeln!(
+                out,
+                "PEM:  {}",
+                data_dir.join("mitmproxy-ca-cert.pem").display()
+            )?;
+            writeln!(
+                out,
+                "CER:  {}",
+                data_dir.join("mitmproxy-ca-cert.cer").display()
+            )?;
+            writeln!(
+                out,
+                "P12:  {}",
+                data_dir.join("mitmproxy-ca-cert.p12").display()
+            )?;
+            writeln!(out, "Trust status: {:?}", runtime.cert_trust_status())?;
+        }
+        CertAction::Path => {
+            writeln!(out, "{}", data_dir.display())?;
+        }
+        CertAction::Export { output, format } => {
+            let fmt = format
+                .or_else(|| {
+                    output
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                })
+                .unwrap_or_else(|| "pem".to_owned());
+            let bytes = match fmt.as_str() {
+                "pem" | "cer" => runtime.ca_certificate_pem().into_bytes(),
+                "p12" | "pfx" => runtime.ca_certificate_p12()?,
+                other => {
+                    anyhow::bail!("unsupported certificate format `{other}` (use pem, cer, p12)")
+                }
+            };
+            if let Some(parent) = output.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&output, bytes)?;
+            writeln!(out, "Exported CA ({fmt}) -> {}", output.display())?;
+        }
+        CertAction::Install => {
+            runtime.install_ca_cert()?;
+            writeln!(
+                out,
+                "Installed Mitmora CA into current user's trusted root store."
+            )?;
+        }
+        CertAction::Uninstall => {
+            let removed = runtime.uninstall_ca_cert()?;
+            if removed {
+                writeln!(
+                    out,
+                    "Removed Mitmora CA from current user's trusted root store."
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "Mitmora CA was not installed in the trusted root store."
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn handle_selftest(args: SelftestArgs) -> anyhow::Result<()> {
+    let mut out = std::io::stdout();
+    let (ca, data_paths) = match args.data_dir {
+        Some(dir) => (
+            CaSource::Directory {
+                dir: dir.clone(),
+                import_from: None,
+            },
+            DataPaths::resolve(false, None, Some(dir)),
+        ),
+        None => (CaSource::Ephemeral, None),
+    };
+    let report = run_selftest(ca, data_paths.as_ref()).await;
+    for check in &report.checks {
+        let tag = if check.ok { "PASS" } else { "FAIL" };
+        writeln!(out, "[{tag}] {:<18} {}", check.name, check.detail)?;
+    }
+    if !report.passed {
+        anyhow::bail!("selftest failed");
     }
     Ok(())
 }

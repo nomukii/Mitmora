@@ -116,6 +116,35 @@ impl CertificateAuthority {
         &self.certificate
     }
 
+    /// Exports the CA private key and certificate in PKCS#12 format (`mitmproxy-ca.p12`,
+    /// empty password by default matching mitmproxy, FR-TLS-001).
+    pub fn to_pkcs12(&self, password: &str) -> Result<Vec<u8>, Error> {
+        let cert = p12_keystore::Certificate::from_der(self.certificate.as_ref())
+            .map_err(|e| Error::Pkcs12(e.to_string()))?;
+        let key = p12_keystore::PrivateKey::from_der(&self.issuer.key().serialize_der())
+            .map_err(|e| Error::Pkcs12(e.to_string()))?;
+        let mut ks = p12_keystore::KeyStore::new();
+        let chain = p12_keystore::PrivateKeyChain::new(vec![0x01], key, vec![cert]);
+        ks.add_entry(
+            "mitmora",
+            p12_keystore::KeyStoreEntry::PrivateKeyChain(chain),
+        );
+        ks.writer(password)
+            .write()
+            .map_err(|e| Error::Pkcs12(e.to_string()))
+    }
+
+    /// Exports the CA certificate alone in PKCS#12 format (`mitmproxy-ca-cert.p12`, FR-TLS-001).
+    pub fn certificate_pkcs12(&self, password: &str) -> Result<Vec<u8>, Error> {
+        let cert = p12_keystore::Certificate::from_der(self.certificate.as_ref())
+            .map_err(|e| Error::Pkcs12(e.to_string()))?;
+        let mut ks = p12_keystore::KeyStore::new();
+        ks.add_entry("mitmora", p12_keystore::KeyStoreEntry::Certificate(cert));
+        ks.writer(password)
+            .write()
+            .map_err(|e| Error::Pkcs12(e.to_string()))
+    }
+
     /// Issues a server certificate for `spec`, ready for use by a rustls server.
     pub fn issue(&self, spec: &LeafSpec) -> Result<Arc<CertifiedKey>, Error> {
         let mut params = CertificateParams::default();
@@ -269,6 +298,20 @@ mod tests {
             CertificateAuthority::from_pem(mixed.as_bytes()),
             Err(Error::KeyMismatch)
         ));
+    }
+
+    #[test]
+    fn exports_valid_pkcs12_key_and_certificate_bundles() {
+        let ca = CertificateAuthority::generate("Mitmora").unwrap();
+        let full = ca.to_pkcs12("").unwrap();
+        let parsed_full =
+            p12_keystore::KeyStore::from_pkcs12(&full, "", Default::default()).unwrap();
+        assert_eq!(parsed_full.entries().count(), 1);
+
+        let cert_only = ca.certificate_pkcs12("").unwrap();
+        let parsed_cert =
+            p12_keystore::KeyStore::from_pkcs12(&cert_only, "", Default::default()).unwrap();
+        assert_eq!(parsed_cert.entries().count(), 1);
     }
 
     #[test]

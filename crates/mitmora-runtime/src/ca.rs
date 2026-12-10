@@ -17,8 +17,12 @@ use crate::Error;
 
 /// The private key and certificate.
 const KEY_FILE: &str = "mitmproxy-ca.pem";
+/// The private key and certificate in PKCS#12 format (empty password, mitmproxy-compatible).
+const KEY_P12_FILE: &str = "mitmproxy-ca.p12";
 /// The certificate alone, PEM-encoded under both names (`.cer` is what Android expects).
 const CERTIFICATE_FILES: [&str; 2] = ["mitmproxy-ca-cert.pem", "mitmproxy-ca-cert.cer"];
+/// The certificate alone in PKCS#12 format (Windows/macOS/Android import).
+const CERTIFICATE_P12_FILE: &str = "mitmproxy-ca-cert.p12";
 /// The name of a newly generated CA.
 const CA_NAME: &str = "Mitmora";
 
@@ -68,8 +72,18 @@ fn load_or_create(dir: &Path, import_from: Option<&Path>) -> Result<CertificateA
     for name in CERTIFICATE_FILES {
         let path = dir.join(name);
         if !path.exists() {
-            write_new(&path, &authority.certificate_pem(), false)?;
+            write_new_bytes(&path, authority.certificate_pem().as_bytes(), false)?;
         }
+    }
+    let key_p12 = dir.join(KEY_P12_FILE);
+    if !key_p12.exists() {
+        let bytes = authority.to_pkcs12("")?;
+        write_new_bytes(&key_p12, &bytes, true)?;
+    }
+    let cert_p12 = dir.join(CERTIFICATE_P12_FILE);
+    if !cert_p12.exists() {
+        let bytes = authority.certificate_pkcs12("")?;
+        write_new_bytes(&cert_p12, &bytes, false)?;
     }
     tracing::info!(
         path = %dir.join(CERTIFICATE_FILES[0]).display(),
@@ -107,6 +121,10 @@ fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, Error> {
 /// Creates `path`, failing if it exists. Secret files are readable by the owner only (on Unix;
 /// on Windows the data directory is already per-user).
 fn write_new(path: &Path, contents: &str, secret: bool) -> Result<(), Error> {
+    write_new_bytes(path, contents.as_bytes(), secret)
+}
+
+fn write_new_bytes(path: &Path, contents: &[u8], secret: bool) -> Result<(), Error> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -117,7 +135,7 @@ fn write_new(path: &Path, contents: &str, secret: bool) -> Result<(), Error> {
     let _ = secret;
     options
         .open(path)
-        .and_then(|mut file| file.write_all(contents.as_bytes()))
+        .and_then(|mut file| file.write_all(contents))
         .map_err(|source| file_error(path, source))
 }
 
@@ -154,7 +172,13 @@ mod tests {
         let loaded = source(&dir, None).load().unwrap();
 
         assert_eq!(created.certificate_der(), loaded.certificate_der());
-        for name in [KEY_FILE, CERTIFICATE_FILES[0], CERTIFICATE_FILES[1]] {
+        for name in [
+            KEY_FILE,
+            KEY_P12_FILE,
+            CERTIFICATE_FILES[0],
+            CERTIFICATE_FILES[1],
+            CERTIFICATE_P12_FILE,
+        ] {
             assert!(dir.join(name).is_file(), "{name}");
         }
         let certificate = fs::read_to_string(dir.join(CERTIFICATE_FILES[1])).unwrap();

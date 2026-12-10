@@ -22,6 +22,46 @@ pub(crate) enum Command {
     Run(Box<RunArgs>),
     /// Pack, inspect, install, uninstall, list or invoke external Mitmora plugins (FR-PLUG-010/015).
     Plugin(PluginArgs),
+    /// Inspect, export, install or remove the Mitmora root CA certificate (FR-CLI-005).
+    Cert(CertArgs),
+    /// Run an offline loopback self-test verifying CA generation and HTTP proxying (FR-CLI-005).
+    Selftest(SelftestArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct CertArgs {
+    /// Directory for Mitmora data (CA files live here).
+    #[arg(long, value_name = "DIR", global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: CertAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum CertAction {
+    /// Show CA paths and whether the CA is trusted by the OS certificate store.
+    Status,
+    /// Print the directory containing the CA files.
+    Path,
+    /// Export the CA certificate (`pem`, `cer`, or `p12`) to a file.
+    Export {
+        /// Output file path.
+        output: PathBuf,
+        /// Format (`pem`, `cer`, or `p12`; inferred from extension when omitted).
+        #[arg(long, value_name = "FMT")]
+        format: Option<String>,
+    },
+    /// Install the CA certificate into the current user's OS trusted root store.
+    Install,
+    /// Remove the CA certificate from the current user's OS trusted root store.
+    Uninstall,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct SelftestArgs {
+    /// Optional data directory override (uses ephemeral CA when omitted).
+    #[arg(long, value_name = "DIR")]
+    pub(crate) data_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
