@@ -22,7 +22,8 @@ use super::reverse::{self, carries_http};
 use super::tunnel::{Raw, Sniffed};
 use super::upstream::Upstream;
 use super::{Destination, HTTP_1_1, Next, Session};
-use crate::hooks::ClientHelloData;
+use crate::clock::now;
+use crate::hooks::{ClientHelloData, TlsFailedData};
 use crate::http2;
 use crate::route::Route;
 use crate::server::Context;
@@ -73,6 +74,7 @@ impl Session {
         if !self
             .accept_client_tls(
                 &address.0,
+                address.1,
                 upstream.as_ref().map(|upstream| &upstream.info),
                 &data.client_hello,
             )
@@ -150,6 +152,7 @@ impl Session {
     async fn accept_client_tls(
         &mut self,
         server_host: &str,
+        server_port: u16,
         server: Option<&ServerConn>,
         hello: &ClientHello,
     ) -> bool {
@@ -193,6 +196,15 @@ impl Session {
                     %error,
                     "client TLS handshake failed"
                 );
+                let data = TlsFailedData {
+                    client: self.client_info.clone(),
+                    host: server_host.to_owned(),
+                    port: server_port,
+                    sni: hello.server_name.clone(),
+                    error: error.to_string(),
+                    timestamp: now(),
+                };
+                self.context.addons.tls_failed_client(&data).await;
                 false
             }
         }

@@ -16,11 +16,13 @@
 #![warn(missing_docs)]
 
 mod builtin;
+mod bus;
 mod dispatch;
 mod host;
 mod resolve;
 
 pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
+pub use bus::{BusEvent, MessageBus};
 pub use dispatch::FlowHookAddon;
 pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
 pub use resolve::{LoadFailure, PluginStatus};

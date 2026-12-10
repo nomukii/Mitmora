@@ -4,7 +4,7 @@
 //! regular mode.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use mitmora_model::ClientConn;
 use mitmora_proto::http2::ALPN_H2;
@@ -29,7 +29,7 @@ use crate::tls::TlsSettings;
 pub(crate) struct Context {
     pub(crate) options: Options,
     pub(crate) addons: AddonChain,
-    pub(crate) hosts: HostFilter,
+    pub(crate) hosts: RwLock<HostFilter>,
     pub(crate) certificates: Arc<CertStore>,
     /// TLS settings for connections to servers.
     pub(crate) upstream_tls: UpstreamConfigs,
@@ -69,7 +69,7 @@ impl Proxy {
             http2: upstream_tls.client_config(vec![ALPN_H2.to_vec(), HTTP_1_1.to_vec()]),
         };
         let context = Context {
-            hosts: HostFilter::new(&options)?,
+            hosts: RwLock::new(HostFilter::new(&options)?),
             options,
             addons,
             certificates: tls.certificates,
@@ -83,6 +83,19 @@ impl Proxy {
     /// The options the engine was created with.
     pub fn options(&self) -> &Options {
         &self.context.options
+    }
+
+    /// Compiles and applies updated `ignore_hosts`, `allow_hosts` and `tcp_hosts` patterns
+    /// immediately for subsequent connections (e.g. one-click ignore on TLS failure, FR-TLS-006).
+    pub fn update_host_filters(&self, options: &Options) -> Result<(), Error> {
+        let compiled = HostFilter::new(options)?;
+        let mut guard = self
+            .context
+            .hosts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = compiled;
+        Ok(())
     }
 
     /// The handle for resuming and killing intercepted flows.

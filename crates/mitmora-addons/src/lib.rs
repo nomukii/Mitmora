@@ -9,8 +9,10 @@
 
 pub mod console_dump;
 pub mod intercept;
+pub mod onboarding;
 pub mod rules;
 
 pub use console_dump::{ConsoleDump, DumpOptions};
 pub use intercept::Intercept;
+pub use onboarding::{DEFAULT_ONBOARDING_HOST, Onboarding};
 pub use rules::{RuleOptions, Rules};

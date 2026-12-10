@@ -33,7 +33,7 @@ mod tls;
 
 pub use control::FlowControl;
 pub use error::Error;
-pub use hooks::{Addon, AddonChain, ClientHelloData};
+pub use hooks::{Addon, AddonChain, ClientHelloData, TlsFailedData};
 pub use mode::{Mode, ModeError, ModeSpec, Scheme, ServerSpec, Transport};
 pub use options::{Options, parse_size};
 pub use server::{Proxy, RunningProxy, RunningServer};

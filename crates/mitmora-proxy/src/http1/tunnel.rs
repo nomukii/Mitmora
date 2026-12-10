@@ -135,7 +135,13 @@ impl Session {
     /// The `Host` header of the first request, read only if `ignore_hosts`/`allow_hosts`
     /// need it. `None` if there is none or the head is malformed (the HTTP layer reports that).
     async fn read_host_header(&mut self) -> Option<String> {
-        if !self.context.hosts.is_active() {
+        let active = self
+            .context
+            .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_active();
+        if !active {
             return None;
         }
         loop {
@@ -201,12 +207,18 @@ impl Session {
         ];
         self.context
             .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ignores(destinations.iter().flatten().map(String::as_str))
     }
 
     /// Whether `tcp_hosts` lists the server host or the client's SNI.
     pub(super) fn forces_tcp(&self, host: &str, sni: Option<&str>) -> bool {
-        self.context.hosts.forces_tcp([host].into_iter().chain(sni))
+        self.context
+            .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .forces_tcp([host].into_iter().chain(sni))
     }
 }
 

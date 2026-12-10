@@ -34,6 +34,24 @@ pub struct ClientHelloData {
     pub ignore_connection: bool,
 }
 
+/// Data of the [`Addon::tls_failed_client`] hook (FR-TLS-006).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TlsFailedData {
+    /// The client connection whose handshake failed.
+    pub client: ClientConn,
+    /// Target destination host.
+    pub host: String,
+    /// Target destination port.
+    pub port: u16,
+    /// SNI offered by the client, if any.
+    pub sni: Option<String>,
+    /// Failure description (e.g. unknown CA or certificate pinning alert).
+    pub error: String,
+    /// When the failure happened (seconds since the Unix epoch).
+    pub timestamp: f64,
+}
+
 /// An engine extension. Every hook has an empty default implementation.
 #[async_trait]
 pub trait Addon: Send + Sync + 'static {
@@ -52,6 +70,10 @@ pub trait Addon: Send + Sync + 'static {
 
     /// A client started a TLS handshake inside a tunnel; decides whether to intercept it.
     async fn tls_clienthello(&self, _data: &mut ClientHelloData) {}
+
+    /// The client's TLS handshake with Mitmora failed (often certificate pinning or an
+    /// untrusted CA, FR-TLS-006).
+    async fn tls_failed_client(&self, _data: &TlsFailedData) {}
 
     /// The request head was read; the body has not been read yet.
     async fn request_headers(&self, _flow: &mut HttpFlow) {}
@@ -110,6 +132,9 @@ impl<A: Addon + ?Sized> Addon for Arc<A> {
     }
     async fn tls_clienthello(&self, data: &mut ClientHelloData) {
         (**self).tls_clienthello(data).await;
+    }
+    async fn tls_failed_client(&self, data: &TlsFailedData) {
+        (**self).tls_failed_client(data).await;
     }
     async fn request_headers(&self, flow: &mut HttpFlow) {
         (**self).request_headers(flow).await;
@@ -209,6 +234,12 @@ impl AddonChain {
     pub(crate) async fn tls_clienthello(&self, data: &mut ClientHelloData) {
         for addon in self.addons.iter() {
             addon.tls_clienthello(data).await;
+        }
+    }
+
+    pub(crate) async fn tls_failed_client(&self, data: &TlsFailedData) {
+        for addon in self.addons.iter() {
+            addon.tls_failed_client(data).await;
         }
     }
 
