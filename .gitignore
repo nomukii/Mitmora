@@ -15,7 +15,8 @@ Thumbs.db
 # Local runtime data (portable mode data dir)
 mitmora-data/
 
-# Coverage / fuzz output
+# Coverage / fuzz / snapshot pending output
 lcov.info
 /fuzz/artifacts/
 /fuzz/corpus/
+*.pending-snap
