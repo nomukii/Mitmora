@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod dialogs;
 mod tray;
 
 use std::io::Write as _;
@@ -20,7 +21,9 @@ use mitmora_runtime::{
     SingleInstanceGuard, SingleInstanceOutcome, SystemService, default_cert_trust,
     default_elevation, default_system_proxy, import_legacy, legacy_portable_root, mitmproxy_dir,
 };
-use mitmora_ui::{DesktopHost, HostCommand, McpController, McpStatus};
+use mitmora_ui::{
+    DesktopHost, FileDialogRequest, HostCommand, McpController, McpStatus, PickedFiles,
+};
 
 const SINGLE_INSTANCE_NAME: &str = "Mitmora.Desktop.SingleInstance";
 
@@ -192,6 +195,14 @@ impl DesktopHost for DesktopShellHost {
 
     fn attach_waker(&self, wake: WakerFn) {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    fn supports_file_dialogs(&self) -> bool {
+        dialogs::AVAILABLE
+    }
+
+    fn pick_files(&self, request: FileDialogRequest, done: PickedFiles) {
+        dialogs::pick(request, done);
     }
 
     fn needs_polling(&self) -> bool {

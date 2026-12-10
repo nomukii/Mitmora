@@ -21,12 +21,13 @@ fn response_harness(size: (f32, f32)) -> Harness<'static, MitmoraApp> {
     harness
 }
 
-/// Screen rect of the body view picker button.
+/// Screen rect of the response body view picker button (the right-hand column).
 fn view_picker_rect(harness: &Harness<'static, MitmoraApp>) -> egui::Rect {
     let auto = harness.state().vm.i18n.t("detail-view-auto");
     collect_items(harness)
         .into_iter()
-        .find(|item| item.text == auto)
+        .filter(|item| item.text == auto)
+        .max_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
         .expect("body view picker")
         .rect
 }

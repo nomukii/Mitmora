@@ -14,7 +14,7 @@ use mitmora_runtime::{EventService, Runtime, SystemService};
 
 use crate::extensions::UiActionId;
 use crate::icon::app_icon;
-use crate::model::{ActivePage, AppViewModel, McpController};
+use crate::model::{ActivePage, AppViewModel, FileDialogRequest, McpController, PickedFiles};
 use crate::theme::{DesignTokens, ThemePreference, apply_theme};
 use crate::views;
 
@@ -57,6 +57,17 @@ pub trait DesktopHost: Send + Sync {
     /// Receives a thread-safe callback that wakes the UI; a host that calls it whenever it
     /// queues a command makes tray clicks take effect immediately.
     fn attach_waker(&self, _wake: Arc<dyn Fn(HostCommand) + Send + Sync>) {}
+
+    /// Whether the host can show native file dialogs ([`DesktopHost::pick_files`]).
+    fn supports_file_dialogs(&self) -> bool {
+        false
+    }
+
+    /// Shows a native file dialog without blocking the UI thread and calls `done` with the
+    /// chosen paths (empty when cancelled or unsupported).
+    fn pick_files(&self, _request: FileDialogRequest, done: PickedFiles) {
+        done(Vec::new());
+    }
 
     /// Whether the UI should poll [`DesktopHost::poll_commands`] periodically even when idle.
     fn needs_polling(&self) -> bool {
@@ -105,8 +116,10 @@ impl MitmoraApp {
         mcp: Arc<dyn McpController>,
         host: Arc<dyn DesktopHost>,
     ) -> Self {
+        let mut vm = AppViewModel::new(runtime, mcp);
+        vm.files.dialogs_available = host.supports_file_dialogs();
         Self {
-            vm: AppViewModel::new(runtime, mcp),
+            vm,
             host,
             force_quit: false,
             reported_proxy: None,
@@ -222,7 +235,8 @@ impl MitmoraApp {
         self.vm.poll_events();
         self.vm.poll_system_tasks();
         self.vm.poll_capture_tasks();
-        if self.vm.system.task_pending() || self.vm.capture.pending() {
+        self.vm.poll_file_tasks();
+        if self.vm.system.task_pending() || self.vm.capture.pending() || self.vm.files.busy() {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
         }
         if !self.vm.show_onboarding {
@@ -261,7 +275,7 @@ impl MitmoraApp {
             });
 
         match self.vm.active_page {
-            ActivePage::Flows => self.render_flows_page(ctx, &tokens),
+            ActivePage::Flows => views::flows_page::show_flows_page(ctx, &mut self.vm, &tokens),
             ActivePage::Settings => {
                 egui::SidePanel::left("mitmora_settings_nav")
                     .exact_width(220.0)
@@ -285,6 +299,31 @@ impl MitmoraApp {
         if self.vm.show_onboarding {
             views::onboarding::show_onboarding(ctx, &mut self.vm, &tokens);
         }
+        self.dispatch_file_work(ctx);
+    }
+
+    /// Hands a queued file dialog to the host and imports HAR files dropped on the window.
+    fn dispatch_file_work(&mut self, ctx: &egui::Context) {
+        if let Some((request, done)) = self.vm.files.take_dialog() {
+            let repaint = ctx.clone();
+            self.host.pick_files(
+                request,
+                Box::new(move |paths| {
+                    done(paths);
+                    repaint.request_repaint();
+                }),
+            );
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.vm.import_dropped_files(dropped);
+        }
     }
 
     /// The design tokens in effect: the selected plugin theme, else the built-in light or
@@ -307,49 +346,6 @@ impl MitmoraApp {
         } else {
             ("builtin:light".to_owned(), self.light_tokens.clone())
         }
-    }
-
-    /// Flows workspace: toolbar on top, detail inspector on the right, table in the center.
-    /// Panels touch edge to edge and are separated by single hairlines only.
-    fn render_flows_page(&mut self, ctx: &egui::Context, tokens: &DesignTokens) {
-        egui::TopBottomPanel::top("mitmora_toolbar")
-            .frame(
-                Frame::new()
-                    .fill(tokens.bg_surface)
-                    .inner_margin(Margin::symmetric(12, 10)),
-            )
-            .show(ctx, |ui| {
-                views::toolbar::show_toolbar(ui, &mut self.vm, tokens);
-                views::panels::show_tls_failure_banner(ui, &mut self.vm, tokens);
-                views::system::show_upstream_banner(ui, &mut self.vm, tokens);
-            });
-
-        let window_width = ctx.content_rect().width();
-        let max_detail = (window_width * 0.55).max(320.0);
-        egui::SidePanel::right("mitmora_detail_panel")
-            .resizable(true)
-            .default_width((window_width * 0.36).clamp(340.0, 460.0))
-            .min_width(320.0)
-            .max_width(max_detail)
-            .frame(
-                Frame::new()
-                    .fill(tokens.bg_canvas)
-                    .inner_margin(Margin::symmetric(14, 12)),
-            )
-            .show(ctx, |ui| {
-                views::detail::show_detail(ui, &mut self.vm, tokens);
-            });
-
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(tokens.bg_surface).inner_margin(Margin {
-                left: 8,
-                right: 8,
-                top: 4,
-                bottom: 0,
-            }))
-            .show(ctx, |ui| {
-                views::flow_table::show_flow_table(ui, &mut self.vm, tokens);
-            });
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -382,6 +378,30 @@ impl MitmoraApp {
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.vm.dispatch_action(action);
             }
+        }
+        if self.vm.active_page == ActivePage::Flows {
+            self.handle_flow_shortcuts(ctx);
+        }
+    }
+
+    /// Ctrl+A selects every visible flow, Delete removes the selection and Escape restores a
+    /// maximized detail panel.
+    fn handle_flow_shortcuts(&mut self, ctx: &egui::Context) {
+        let (select_all, delete, escape) = ctx.input_mut(|i| {
+            (
+                i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::A)),
+                i.consume_key(Modifiers::NONE, Key::Delete),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if select_all {
+            self.vm.select_all_visible();
+        }
+        if delete && (!self.vm.selection.is_empty() || self.vm.selected_flow.is_some()) {
+            self.vm.delete_selected();
+        }
+        if escape {
+            self.vm.detail_maximized = false;
         }
     }
 }

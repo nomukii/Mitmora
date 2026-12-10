@@ -7,7 +7,7 @@
 //! to English and finally to the message key itself, so a partial language pack never shows
 //! blank text.
 
-use fluent_bundle::{FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use mitmora_runtime::BuiltinPlugin;
 use unic_langid::LanguageIdentifier;
 
@@ -235,13 +235,29 @@ impl I18n {
 
     /// Looks up the localized string for `key`, falling back to English, then `key` itself.
     pub fn t(&self, key: &str) -> String {
-        if let Some(value) = self.packs.get(self.current).and_then(|p| lookup(p, key)) {
+        self.t_with(key, &[])
+    }
+
+    /// Like [`I18n::t`], passing numeric Fluent arguments (e.g. `{ $count }`).
+    pub fn t_with(&self, key: &str, args: &[(&str, i64)]) -> String {
+        let args = (!args.is_empty()).then(|| {
+            let mut fluent = FluentArgs::new();
+            for &(name, value) in args {
+                fluent.set(name.to_owned(), value);
+            }
+            fluent
+        });
+        if let Some(value) = self
+            .packs
+            .get(self.current)
+            .and_then(|p| lookup(p, key, args.as_ref()))
+        {
             return value;
         }
         self.packs
             .iter()
             .find(|pack| pack.builtin == Some(Locale::En))
-            .and_then(|pack| lookup(pack, key))
+            .and_then(|pack| lookup(pack, key, args.as_ref()))
             .unwrap_or_else(|| key.to_owned())
     }
 
@@ -272,11 +288,11 @@ fn builtin_packs() -> Vec<Pack> {
         .collect()
 }
 
-fn lookup(pack: &Pack, key: &str) -> Option<String> {
+fn lookup(pack: &Pack, key: &str, args: Option<&FluentArgs<'_>>) -> Option<String> {
     let message = pack.bundle.get_message(key)?;
     let pattern = message.value()?;
     let mut errors = Vec::new();
-    let value = pack.bundle.format_pattern(pattern, None, &mut errors);
+    let value = pack.bundle.format_pattern(pattern, args, &mut errors);
     Some(value.into_owned())
 }
 

@@ -2,17 +2,23 @@
 
 pub mod appearance;
 pub mod capture;
+pub mod files;
 pub mod flow_row;
+pub mod hosts;
 pub mod plugins;
+pub mod selection;
 pub mod state;
 pub mod system;
 
 pub use appearance::{PluginTheme, ThemeChoice};
 pub use capture::{CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, QrMatrix, WireGuardBind};
+pub use files::{FileDialogRequest, FileTasks, HarScope, PickedFiles};
+pub use hosts::{HostList, HostSort, HostStats};
 pub use plugins::{
     InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTask, reorder,
     validate_repository_url,
 };
+pub use selection::{ClickModifiers, FlowSelection};
 
 pub use flow_row::{
     FlowRow, QuickFilter, SortDirection, format_clock, format_duration, format_size,

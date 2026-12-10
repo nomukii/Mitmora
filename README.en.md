@@ -17,7 +17,9 @@ single executable.
 - Intercept and edit, replay, map local/remote, rewrite rules
 - One-click system proxy and certificate installation, phone capture through WireGuard via a QR
   code, per-process local capture
-- Native GUI (egui): no browser or WebView, smooth scrolling through 100,000 flows
+- Native GUI (egui): no browser or WebView, smooth scrolling through 100,000 flows; a host
+  sidebar to filter by domain, and a full-width detail pane with request and response side by side
+- Export selected, filtered or all flows as HAR 1.2; import HAR files or drop them onto the window
 - Native MCP support: other agents can query, mark, resume and replay flows, and the GUI reflects
   their actions live
 - Portable single-file exe, NSIS/MSI installers and a command-line build

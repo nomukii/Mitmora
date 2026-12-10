@@ -15,8 +15,11 @@ use crate::extensions::{DetailTabId, FlowColumnId, UiActionId, UiExtensionRegist
 use crate::i18n::{I18n, Locale};
 use crate::model::appearance::PluginTheme;
 use crate::model::capture::CaptureState;
+use crate::model::files::FileTasks;
 use crate::model::flow_row::{FlowRow, QuickFilter, SortDirection};
+use crate::model::hosts::HostList;
 use crate::model::plugins::PluginPage;
+use crate::model::selection::FlowSelection;
 use crate::model::system::SystemState;
 use crate::theme::ThemePreference;
 
@@ -245,8 +248,16 @@ pub struct AppViewModel {
     /// Sort direction.
     pub sort_direction: SortDirection,
 
-    /// Currently selected flow id.
+    /// Flow shown in the detail panel (the most recently clicked selected row).
     pub selected_flow: Option<FlowId>,
+    /// Rows selected for bulk actions such as HAR export.
+    pub selection: FlowSelection,
+    /// Host sidebar counts and host filter.
+    pub hosts: HostList,
+    /// HAR export/import dialogs and background work.
+    pub files: FileTasks,
+    /// Whether the detail panel fills the whole flows workspace.
+    pub detail_maximized: bool,
     /// Active detail tab.
     pub detail_tab: DetailTabId,
     /// Cached rendered request/response views for the selected flow.
@@ -352,6 +363,10 @@ impl AppViewModel {
             sort_column: FlowColumnId::Index,
             sort_direction: SortDirection::Asc,
             selected_flow: None,
+            selection: FlowSelection::default(),
+            hosts: HostList::default(),
+            files: FileTasks::default(),
+            detail_maximized: false,
             detail_tab: DetailTabId::Overview,
             detail_cache: DetailCache {
                 req_view_id: "auto".into(),
@@ -399,6 +414,7 @@ impl AppViewModel {
         let mut changed = false;
         let mut needs_refilter = false;
         let mut selected_changed = false;
+        let mut needs_reload = false;
 
         loop {
             match self.events.try_recv() {
@@ -423,16 +439,11 @@ impl AppViewModel {
                                 self.selected_flow = None;
                                 selected_changed = true;
                             }
-                            if self.row_index_by_id.contains_key(&id) {
-                                self.reload_all_flows();
-                                needs_refilter = false;
-                            }
+                            // Rebuilt once after the batch, so deleting many flows stays O(n).
+                            needs_reload |= self.row_index_by_id.contains_key(&id);
                         }
                         BusEvent::FlowsCleared => {
-                            self.rows.clear();
-                            self.row_index_by_id.clear();
-                            self.visible.clear();
-                            self.selected_flow = None;
+                            self.forget_rows();
                             self.detail_cache.flow_id = None;
                             self.diff_result = None;
                         }
@@ -470,7 +481,9 @@ impl AppViewModel {
             }
         }
 
-        if needs_refilter {
+        if needs_reload {
+            self.reload_all_flows();
+        } else if needs_refilter {
             self.rebuild_visible();
         }
         if selected_changed {
@@ -483,6 +496,7 @@ impl AppViewModel {
     pub fn reload_all_flows(&mut self) {
         self.rows.clear();
         self.row_index_by_id.clear();
+        self.hosts.reset();
         self.next_seq = 1;
         for flow in self.runtime.all_flows() {
             self.upsert_row(&flow);
@@ -495,8 +509,10 @@ impl AppViewModel {
     pub fn load_rows_for_benchmark(&mut self, rows: Vec<FlowRow>) {
         self.rows = rows;
         self.row_index_by_id.clear();
+        self.hosts.reset();
         for (idx, row) in self.rows.iter().enumerate() {
             self.row_index_by_id.insert(row.id, idx);
+            self.hosts.observe(None, row);
         }
         self.next_seq = self.rows.len() + 1;
         self.rebuild_visible();
@@ -505,15 +521,27 @@ impl AppViewModel {
     fn upsert_row(&mut self, flow: &Flow) {
         let id = flow.id();
         if let Some(&idx) = self.row_index_by_id.get(&id) {
-            let seq = self.rows[idx].index;
-            self.rows[idx] = FlowRow::from_flow(seq, flow);
+            let row = FlowRow::from_flow(self.rows[idx].index, flow);
+            self.hosts.observe(Some(&self.rows[idx]), &row);
+            self.rows[idx] = row;
         } else {
             let seq = self.next_seq;
             self.next_seq += 1;
-            let idx = self.rows.len();
-            self.rows.push(FlowRow::from_flow(seq, flow));
-            self.row_index_by_id.insert(id, idx);
+            let row = FlowRow::from_flow(seq, flow);
+            self.hosts.observe(None, &row);
+            self.row_index_by_id.insert(id, self.rows.len());
+            self.rows.push(row);
         }
+    }
+
+    /// Drops every row after the store was cleared.
+    fn forget_rows(&mut self) {
+        self.rows.clear();
+        self.row_index_by_id.clear();
+        self.visible.clear();
+        self.hosts.reset();
+        self.selection.clear();
+        self.selected_flow = None;
     }
 
     /// Updates the mitmproxy filter expression, validating syntax and rebuilding visible rows.
@@ -577,7 +605,7 @@ impl AppViewModel {
         self.visible.clear();
         self.visible.reserve(self.rows.len());
         for (idx, row) in self.rows.iter().enumerate() {
-            if !row.matches_quick(self.quick_filter) {
+            if !row.matches_quick(self.quick_filter) || !self.hosts.accepts(&row.host) {
                 continue;
             }
             if let Some(set) = &filter_match_set
@@ -596,6 +624,7 @@ impl AppViewModel {
             }
             self.visible.push(idx);
         }
+        self.retain_visible_selection();
         self.sort_visible();
     }
 
@@ -625,12 +654,18 @@ impl AppViewModel {
         });
     }
 
-    /// Selects a flow and refreshes its decoded detail cache and edit draft.
+    /// Shows `id` in the detail panel (selecting only it unless it already is selected) and
+    /// refreshes its decoded detail cache and edit draft.
     pub fn select_flow(&mut self, id: Option<FlowId>) {
         if self.selected_flow == id && self.detail_cache.flow_id == id {
             return;
         }
         self.selected_flow = id;
+        if let Some(id) = id
+            && !self.selection.contains(id)
+        {
+            self.selection.select_only(id);
+        }
         self.editing_selected = false;
         self.refresh_selected_detail();
         self.refresh_diff();
@@ -742,10 +777,7 @@ impl AppViewModel {
             }
             UiActionId::ClearFlows => {
                 self.runtime.clear();
-                self.rows.clear();
-                self.row_index_by_id.clear();
-                self.visible.clear();
-                self.selected_flow = None;
+                self.forget_rows();
             }
             UiActionId::FocusSearch => {
                 self.focus_search_requested = true;

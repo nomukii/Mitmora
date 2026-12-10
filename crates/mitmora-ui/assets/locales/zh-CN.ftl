@@ -408,3 +408,34 @@ capture-local-elevation = 启动时会单独请求管理员权限
 udp-flow-title = UDP 数据报
 dns-flow-title = DNS 消息
 capture-wg-no-bind = 请选择监听地址
+
+# Host list, multi-select and HAR import/export
+hosts-title = 域名
+hosts-search = 搜索域名
+hosts-all = 全部域名
+hosts-pin = 置顶
+hosts-unpin = 取消置顶
+hosts-copy = 复制域名
+hosts-sort-recent = 最近
+hosts-sort-name = 名称
+hosts-sort-tip = 切换排序：按最近活动或按名称
+flows-delete-selected = 删除所选 { $count } 条
+detail-tab-exchange = 请求 / 响应
+detail-maximize = 最大化详情（Esc 还原）
+detail-restore = 还原
+detail-close = 关闭详情
+har-menu = HAR
+har-export-selected = 导出所选 { $count } 条为 HAR…
+har-export-filtered = 导出筛选结果 { $count } 条为 HAR…
+har-export-all = 导出全部 { $count } 条为 HAR…
+har-export-one = 导出为 HAR…
+har-import = 导入 HAR…
+har-drop-hint = 也可以把 .har 文件拖进窗口导入
+har-busy = 上一个导入导出还没完成
+har-exported = 已导出 { $count } 条请求
+har-export-failed = 导出失败
+har-imported = 已导入 { $count } 条请求{ $skipped ->
+    [0] {""}
+   *[other] ，跳过 { $skipped } 条无法识别的记录
+}
+har-import-failed = 导入失败

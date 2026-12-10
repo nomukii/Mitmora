@@ -127,7 +127,8 @@
 ## M9 文件格式
 
 - [ ] `mitmora-formats::mitm`：tnetstring、与 mitmproxy 12.x 格式互通；双向兼容测试（夹具由真实 mitmproxy 生成）—— FR-FILE-001
-- [ ] HAR 导入导出、导出范围 —— FR-FILE-002/003；CLI `-r`/`-w` —— FR-CLI-004
+- [x] HAR 1.2 导入导出（`mitmora-formats::har`，mitmproxy 12.2.3 对照夹具）、`FlowService::export_har`/`import_har`，桌面版导出范围（所选/筛选结果/全部）、文件对话框与拖放导入 —— FR-FILE-002/003
+- [ ] CLI `-r`/`-w` —— FR-CLI-004
 - [ ] MCP 导入/导出工具（依赖上面的文件格式）—— FR-MCP-002
 
 ## M10 1.0 打磨与发布

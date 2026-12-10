@@ -10,7 +10,7 @@ use egui_phosphor::regular as icons;
 use mitmora_runtime::FlowService;
 
 use crate::extensions::UiActionId;
-use crate::model::{AppViewModel, QuickFilter};
+use crate::model::{AppViewModel, HarScope, QuickFilter};
 use crate::theme::DesignTokens;
 use crate::views::system;
 use crate::views::widgets::{CONTROL_HEIGHT, capture_pill_button, subtle_button};
@@ -119,6 +119,51 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
     if subtle_button(ui, &clear, false, tokens).clicked() {
         vm.dispatch_action(UiActionId::ClearFlows);
     }
+    show_har_menu(ui, vm, tokens);
+}
+
+/// HAR export (selected / filtered / all) and import menu.
+fn show_har_menu(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    let busy = vm.files.busy();
+    let icon = if busy {
+        icons::HOURGLASS_MEDIUM
+    } else {
+        icons::FILE_ARROW_DOWN
+    };
+    let label =
+        RichText::new(format!("{icon} {}", vm.i18n.t("har-menu"))).color(tokens.text_primary);
+    let button = egui::Button::new(label)
+        .fill(tokens.bg_surface)
+        .stroke(Stroke::new(1.0_f32, tokens.border))
+        .corner_radius(CornerRadius::same(tokens.radius_sm as u8))
+        .min_size(vec2(0.0, CONTROL_HEIGHT));
+    let enabled = vm.files.dialogs_available && !busy;
+    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+        for scope in HarScope::ALL {
+            let count = vm.har_scope_count(scope);
+            let text = vm
+                .i18n
+                .t_with(scope.label_key(), &[("count", count as i64)]);
+            if ui
+                .add_enabled(enabled && count > 0, egui::Button::new(text))
+                .clicked()
+            {
+                vm.request_har_export(scope);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let import = format!("{} {}", icons::FILE_ARROW_UP, vm.i18n.t("har-import"));
+        if ui.add_enabled(enabled, egui::Button::new(import)).clicked() {
+            vm.request_har_import();
+            ui.close();
+        }
+        ui.label(
+            RichText::new(vm.i18n.t("har-drop-hint"))
+                .size(11.5)
+                .color(tokens.text_muted),
+        );
+    });
 }
 
 fn show_proxy_address(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {

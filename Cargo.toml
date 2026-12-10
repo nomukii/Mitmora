@@ -82,6 +82,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tray-icon = { version = "0.24.2", default-features = false }
+rfd = { version = "0.18.0", default-features = false }
 unic-langid = "0.9.6"
 uuid = { version = "1.29", features = ["v4"] }
 webpki-roots = "1.0"

@@ -4,11 +4,15 @@
 use egui::{CornerRadius, Frame, Margin, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
-use mitmora_runtime::{ExportFormat, SystemService};
+use mitmora_model::FlowId;
+use mitmora_runtime::SystemService;
 
-use crate::extensions::{FlowColumnId, UiActionId};
-use crate::model::{AppViewModel, SortDirection, format_clock, format_duration, format_size};
+use crate::extensions::FlowColumnId;
+use crate::model::{
+    AppViewModel, ClickModifiers, SortDirection, format_clock, format_duration, format_size,
+};
 use crate::theme::DesignTokens;
+use crate::views::flow_menu::{RowAction, apply_row_action, row_context_menu};
 use crate::views::system;
 use crate::views::widgets::{
     centered_column, copy_field_row, pill_badge, row_divider, section_card,
@@ -96,8 +100,8 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
     let host_width = host_column_width(&active_columns, available, spacing);
 
     let mut sort_clicked: Option<FlowColumnId> = None;
-    let mut newly_selected: Option<mitmora_model::FlowId> = None;
-    let mut context_action: Option<(mitmora_model::FlowId, UiActionId)> = None;
+    let mut clicked: Option<(FlowId, ClickModifiers)> = None;
+    let mut context_action: Option<(FlowId, RowAction)> = None;
 
     let mut builder = TableBuilder::new(ui)
         .id_salt(("flow_table", active_columns.len()))
@@ -119,6 +123,7 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
     let sort_col = vm.sort_column;
     let sort_dir = vm.sort_direction;
     let selected_id = vm.selected_flow;
+    let selection_len = vm.selection.len();
     let row_count = vm.visible.len();
     let held_label = vm.i18n.t("badge-held");
     let error_label = vm.i18n.t("badge-error");
@@ -177,7 +182,8 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                     return;
                 };
                 let id = row.id;
-                row_ui.set_selected(selected_id == Some(id));
+                let in_selection = vm.selection.contains(id);
+                row_ui.set_selected(in_selection || selected_id == Some(id));
 
                 for &col in &active_columns {
                     row_ui.col(|ui| match col {
@@ -270,37 +276,19 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
 
                 let resp = row_ui.response();
                 if resp.clicked() {
-                    newly_selected = Some(id);
-                }
-                resp.context_menu(|ui| {
-                    if ui.button(vm.i18n.t("detail-replay")).clicked() {
-                        context_action = Some((id, UiActionId::ReplayFlow));
-                        ui.close();
-                    }
-                    if ui.button(vm.i18n.t("detail-duplicate")).clicked() {
-                        context_action = Some((id, UiActionId::DuplicateFlow));
-                        ui.close();
-                    }
-                    if ui.button(vm.i18n.t("detail-revert")).clicked() {
-                        context_action = Some((id, UiActionId::RevertFlow));
-                        ui.close();
-                    }
-                    if ui.button(vm.i18n.t("detail-compare")).clicked() {
-                        context_action = Some((id, UiActionId::PinForDiff));
-                        ui.close();
-                    }
-                    ui.separator();
-                    ui.menu_button(vm.i18n.t("detail-copy-as"), |ui| {
-                        for &fmt in ExportFormat::ALL {
-                            if ui.button(fmt.id()).clicked() {
-                                context_action = Some((id, UiActionId::CopyAs(fmt)));
-                                ui.close();
-                            }
-                        }
+                    let modifiers = resp.ctx.input(|i| ClickModifiers {
+                        toggle: i.modifiers.command,
+                        range: i.modifiers.shift,
                     });
-                    ui.separator();
-                    if ui.button(vm.i18n.t("detail-delete")).clicked() {
-                        context_action = Some((id, UiActionId::DeleteFlow));
+                    clicked = Some((id, modifiers));
+                }
+                if resp.secondary_clicked() && !in_selection {
+                    clicked = Some((id, ClickModifiers::default()));
+                }
+                let bulk = (in_selection && selection_len > 1).then_some(selection_len);
+                resp.context_menu(|ui| {
+                    if let Some(action) = row_context_menu(ui, vm, bulk) {
+                        context_action = Some((id, action));
                         ui.close();
                     }
                 });
@@ -310,15 +298,11 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
     if let Some(col) = sort_clicked {
         vm.toggle_sort(col);
     }
-    if let Some(id) = newly_selected {
-        vm.select_flow(Some(id));
+    if let Some((id, modifiers)) = clicked {
+        vm.click_flow(id, modifiers);
     }
     if let Some((id, action)) = context_action {
-        vm.select_flow(Some(id));
-        vm.dispatch_action(action);
-        if let Some(exported) = &vm.last_exported {
-            ui.ctx().copy_text(exported.clone());
-        }
+        apply_row_action(ui, vm, id, action);
     }
 }
 

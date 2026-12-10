@@ -96,7 +96,7 @@ fn show_overview(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &D
     }
 }
 
-fn show_message(
+pub(crate) fn show_message(
     ui: &mut Ui,
     vm: &mut AppViewModel,
     http: &HttpFlow,

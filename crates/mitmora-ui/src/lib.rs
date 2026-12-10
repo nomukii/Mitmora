@@ -27,10 +27,11 @@ pub use extensions::{
 pub use i18n::{EnLocalePlugin, I18n, LanguageInfo, Locale, ZhCnLocalePlugin};
 pub use icon::app_icon;
 pub use model::{
-    ActivePage, AppViewModel, CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, DetailCache,
-    EditDraft, FlowRow, InstallPathKind, McpController, McpStatus, NoopMcpController,
-    PendingInstall, PluginNotice, PluginPage, PluginTask, PluginTheme, QuickFilter,
-    SettingsCategory, SortDirection, SystemNotice, SystemState, ThemeChoice, WireGuardBind,
+    ActivePage, AppViewModel, CaptureKind, CaptureState, ClickModifiers, DEFAULT_WIREGUARD_PORT,
+    DetailCache, EditDraft, FileDialogRequest, FlowRow, FlowSelection, HarScope, HostList,
+    HostSort, InstallPathKind, McpController, McpStatus, NoopMcpController, PendingInstall,
+    PickedFiles, PluginNotice, PluginPage, PluginTask, PluginTheme, QuickFilter, SettingsCategory,
+    SortDirection, SystemNotice, SystemState, ThemeChoice, WireGuardBind,
 };
 pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
 pub use views::plugin_ui::render_ui_node;

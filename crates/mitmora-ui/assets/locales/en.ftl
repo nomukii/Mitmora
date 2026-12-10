@@ -408,3 +408,40 @@ capture-local-elevation = Asks for administrator rights separately on start
 udp-flow-title = UDP datagrams
 dns-flow-title = DNS messages
 capture-wg-no-bind = Select a listen address
+
+# Host list, multi-select and HAR import/export
+hosts-title = Hosts
+hosts-search = Search hosts
+hosts-all = All hosts
+hosts-pin = Pin to top
+hosts-unpin = Unpin
+hosts-copy = Copy host
+hosts-sort-recent = Recent
+hosts-sort-name = Name
+hosts-sort-tip = Sort by recent activity or by name
+flows-delete-selected = Delete { $count } selected
+detail-tab-exchange = Request / Response
+detail-maximize = Maximize details (Esc to restore)
+detail-restore = Restore
+detail-close = Close details
+har-menu = HAR
+har-export-selected = Export { $count } selected as HAR…
+har-export-filtered = Export { $count } filtered as HAR…
+har-export-all = Export all { $count } as HAR…
+har-export-one = Export as HAR…
+har-import = Import HAR…
+har-drop-hint = You can also drop .har files onto the window
+har-busy = The previous import or export is still running
+har-exported = Exported { $count ->
+    [one] 1 flow
+   *[other] { $count } flows
+}
+har-export-failed = Export failed
+har-imported = Imported { $count ->
+    [one] 1 flow
+   *[other] { $count } flows
+}{ $skipped ->
+    [0] {""}
+   *[other] , skipped { $skipped } unreadable entries
+}
+har-import-failed = Import failed

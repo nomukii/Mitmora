@@ -154,6 +154,7 @@ mod layout_geometry {
 
     mod capture;
     mod detail;
+    mod flows_page;
     mod plugin_pages;
     mod system;
 
@@ -330,7 +331,7 @@ mod layout_geometry {
     }
 
     #[test]
-    fn flows_with_data_keeps_table_left_of_the_inspector() {
+    fn flows_with_data_show_hosts_left_and_the_detail_below_at_full_width() {
         for size in SIZES {
             let runtime = build_runtime();
             let flow = sample_flow();
@@ -338,28 +339,53 @@ mod layout_geometry {
             runtime.store().upsert(flow);
             let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
             app.vm.select_flow(Some(id));
+            app.vm.detail_tab = mitmora_ui::DetailTabId::Response;
             let t = |key: &str| app.vm.i18n.t(key);
             let path_header = t("col-path");
             let method_header = t("col-method");
+            let all_hosts = t("hosts-all");
             let overview_tab = t("detail-tab-overview");
-            let request_tab = t("detail-tab-request");
+            let exchange_tab = t("detail-tab-exchange");
+            let request_title = t("detail-tab-request");
+            let response_title = t("detail-tab-response");
             let items = render_items(app, size);
 
             assert_no_test_content(&items);
             assert_inside_window(&items, size);
-            let inspector_left = find(&items, &overview_tab).rect.left();
+            let hosts = find(&items, &all_hosts).rect;
+            let overview = find(&items, &overview_tab).rect;
             for header in [&method_header, &path_header] {
                 let rect = find(&items, header).rect;
                 assert!(
-                    rect.right() <= inspector_left,
-                    "column {header:?} at {rect:?} spills under the inspector at x={inspector_left}"
+                    rect.left() >= hosts.right(),
+                    "{size:?}: {header:?} overlaps hosts"
+                );
+                assert!(
+                    rect.bottom() <= overview.top(),
+                    "{size:?}: {header:?} below detail"
                 );
             }
-            // Tabs read left-to-right on one baseline.
-            let overview = find(&items, &overview_tab).rect;
-            let request = find(&items, &request_tab).rect;
-            assert!(request.left() >= overview.right());
-            assert!((request.center().y - overview.center().y).abs() < 1.0);
+            assert!(
+                hosts.bottom() <= overview.top(),
+                "{size:?}: hosts reach into detail"
+            );
+            // The detail spans the full width, starting under the host list.
+            assert!(
+                overview.left() <= hosts.left() + 16.0,
+                "{size:?}: {overview:?}"
+            );
+            // Tabs read left-to-right on one baseline; request and response sit side by side.
+            let exchange = find(&items, &exchange_tab).rect;
+            assert!(exchange.left() >= overview.right());
+            assert!((exchange.center().y - overview.center().y).abs() < 1.0);
+            let request = find(&items, &request_title).rect;
+            let response = find(&items, &response_title).rect;
+            assert!(
+                response.left() >= size.0 / 2.0,
+                "{size:?}: response at {response:?}"
+            );
+            assert!(request.right() <= response.left());
+            assert!((request.center().y - response.center().y).abs() < 1.0);
         }
     }
 
