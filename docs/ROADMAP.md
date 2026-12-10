@@ -80,17 +80,17 @@
       中文输入法、托盘实现；结论回写 ADR-0009
 - [x] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
 - [x] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
-- [ ] 界面按扩展点组织：动作与动作组、快捷键、工具窗口、详情标签、列表列、状态栏、设置页；
+- [x] 界面按扩展点组织：动作与动作组、快捷键、工具窗口、详情标签、列表列、状态栏、设置页；
       Fluent 语言包（zh-CN、en 为内置语言包插件）、主题令牌（浅色/深色为内置主题插件）—— FR-PLUG-005/011
-- [ ] `mitmora-ui`：主题与图标、流量列表（只布局可见行）、详情、过滤、WebSocket 视图、拦截编辑、重放、
+- [x] `mitmora-ui`：主题与图标、流量列表（只布局可见行）、详情、过滤、WebSocket 视图、拦截编辑、重放、
       标记备注、删除清空、对比、复制为 cURL 等、设置页、中英文、深浅色 —— FR-VIEW-*、FR-ACT-*、FR-UI-*
-- [ ] `mitmora-desktop` 最小组装：runtime + 界面窗口，能经代理抓到流量并显示
-- [ ] TLS 失败提示与一键忽略 —— FR-TLS-006；证书下载页 —— FR-TLS-010
-- [ ] 界面测试：视图模型单测 + `egui_kittest`；性能用例：灌入 10 万条流量测列表滚动与过滤 —— FR-VIEW-002
+- [x] `mitmora-desktop` 最小组装：runtime + 界面窗口，能经代理抓到流量并显示
+- [x] TLS 失败提示与一键忽略 —— FR-TLS-006；证书下载页 —— FR-TLS-010
+- [x] 界面测试：视图模型单测 + `egui_kittest`；性能用例：灌入 10 万条流量测列表滚动与过滤 —— FR-VIEW-002
 - [x] `mitmora-mcp`（内置插件，把各插件的 `mitmora.mcp*` 扩展暴露为 MCP 能力）：除导入/导出外的全部工具、只读模式、禁止修改的选项、默认开启的访问令牌、
       `Host`/`Origin` 校验 —— FR-MCP-001~005
-- [ ] 界面里的 MCP 开关、一键复制接入配置；`mitmora run --mcp` —— FR-MCP-001
-- [ ] 界面与 MCP 共用服务层：agent 的操作实时反映在界面上 —— FR-MCP-006
+- [x] 界面里的 MCP 开关、一键复制接入配置；`mitmora run --mcp` —— FR-MCP-001
+- [x] 界面与 MCP 共用服务层：agent 的操作实时反映在界面上 —— FR-MCP-006
 - [x] MCP 集成测试：用 rmcp 客户端连 `127.0.0.1:0` 上的服务，列出工具并调用；令牌缺失或 `Origin` 不符时被拒绝
 
 ## M6 外部插件（ADR-0010）

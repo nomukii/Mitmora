@@ -8,7 +8,7 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M2 done: HTTP/HTTPS proxy + command line). There is no release yet.
+> Early development (milestone M5 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI and MCP server). There is no release yet.
 
 ## Planned features
 
@@ -22,14 +22,22 @@ single executable.
   their actions live
 - Portable single-file exe, NSIS/MSI installers and a command-line build
 
-## Trying it (command line)
+## Trying it (desktop & command line)
 
 ```powershell
-cargo run -p mitmora-cli -- run                         # listen on 127.0.0.1:8080, print flows
+cargo run -p mitmora-desktop                            # launch native egui desktop UI (default 127.0.0.1:8080)
+cargo run -p mitmora-cli -- run                         # headless proxy on 127.0.0.1:8080, print flows
+cargo run -p mitmora-cli -- run --mcp                   # also enable embedded MCP server (127.0.0.1:8000/mcp with bearer token)
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # other port, also print headers
 curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
+
+Visit `http://mitm.it/` through the proxy to open the CA certificate download page (`.pem` / `.cer`).
+
+MCP flags (in the desktop app, toggle MCP and copy the client config JSON from the toolbar):
+`--mcp`, `--mcp-port PORT` (default 8000, bound to `127.0.0.1`), `--mcp-read-only`,
+`--mcp-token TOKEN` (random by default), `--mcp-no-token`.
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
 `mitmproxy-ca-cert.pem/.cer`) in its data directory (`%APPDATA%\Mitmora` by default, or

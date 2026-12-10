@@ -6,7 +6,7 @@
 复用 [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs) 的底层组件，中文优先的现代化原生界面，
 内置 MCP 服务器供其他 agent 使用，Windows 上一个 exe 开箱即用。
 
-> 项目处于早期开发阶段（已完成里程碑 M2：HTTP/HTTPS 代理 + 命令行），尚无正式发布版本。
+> 项目处于早期开发阶段（已完成里程碑 M5：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面与 MCP 服务器），尚无正式发布版本。
 
 ## 计划功能
 
@@ -17,14 +17,22 @@
 - 原生支持 MCP：其他 agent 可以直接查询、标记、拦截放行、重放流量，操作实时反映在界面上
 - 便携版单文件 exe、NSIS/MSI 安装包、命令行版
 
-## 试用（命令行）
+## 试用（桌面版与命令行）
 
 ```powershell
-cargo run -p mitmora-cli -- run                         # 监听 127.0.0.1:8080，打印流量摘要
+cargo run -p mitmora-desktop                            # 启动原生 egui 桌面界面（默认监听 127.0.0.1:8080）
+cargo run -p mitmora-cli -- run                         # 无界面运行，监听 127.0.0.1:8080 并打印流量摘要
+cargo run -p mitmora-cli -- run --mcp                   # 同时开启内置 MCP 服务器（默认 127.0.0.1:8000/mcp，带访问令牌）
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # 换端口，同时打印头部
 curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
+
+浏览器或手机经代理访问 `http://mitm.it/` 可打开证书下载页下载 `.pem`/`.cer` 根证书。
+
+MCP 服务器选项（桌面版可在界面内一键开关并复制客户端接入 JSON）：
+`--mcp`、`--mcp-port PORT`（默认 8000，仅监听 `127.0.0.1`）、`--mcp-read-only`（只读模式）、
+`--mcp-token TOKEN`（默认随机生成）、`--mcp-no-token`（关闭令牌，仅限受信任本机环境）。
 
 HTTPS：首次启动在数据目录（默认 `%APPDATA%\Mitmora`，可用 `--data-dir` 指定）生成与 mitmproxy
 格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer`）；如果 `~/.mitmproxy` 里已有
