@@ -45,7 +45,8 @@ Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data
 
 Proxy modes use mitmproxy's `--mode` syntax and can be repeated to run several side by side (one
 listening port each): `-m regular` (default, port 8080), `-m socks5` (default port 1080),
-`-m regular@8081 -m socks5@127.0.0.1:1081`.
+`-m upstream:http://127.0.0.1:10809` (everything goes through another proxy; authenticate with
+`--set upstream_auth=user:password`), `-m regular@8081 -m socks5@127.0.0.1:1081`.
 
 Rewrite rules use mitmproxy's syntax (`/` may be any separator; the filter is optional):
 

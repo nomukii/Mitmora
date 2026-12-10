@@ -22,12 +22,14 @@ use crate::body::{
     BodyLimits, BodySink, BodySource, PendingBody, Piece, ReadError, RelayError, Relayed,
 };
 use crate::http1::{Destination, Failure, Http1Body, Http1Sink, Upstream, announced_length};
+use crate::route::Route;
 use crate::server::Context;
 use crate::stream::Prefixed;
 
 /// Server connections for the streams of one client connection.
 pub(super) struct Servers {
     destination: Destination,
+    route: Route,
     state: Mutex<State>,
 }
 
@@ -71,9 +73,14 @@ pub(super) enum ResponseBody {
 }
 
 impl Servers {
-    pub(super) fn new(destination: Destination, preconnected: Option<Upstream>) -> Self {
+    pub(super) fn new(
+        destination: Destination,
+        route: Route,
+        preconnected: Option<Upstream>,
+    ) -> Self {
         Self {
             destination,
+            route,
             state: Mutex::new(State::New(preconnected)),
         }
     }
@@ -86,7 +93,7 @@ impl Servers {
     ) -> Result<Server, Failure> {
         let destination = Destination::for_request(&flow.request, Some(&self.destination))?;
         if destination != self.destination {
-            let upstream = open(context, &destination, None, false).await?;
+            let upstream = open(context, &self.route, &destination, None, false).await?;
             flow.server_conn = upstream.info.clone();
             return Ok(Server::Http1(Box::new(upstream)));
         }
@@ -102,7 +109,7 @@ impl Servers {
             }
             State::Http1 => {
                 drop(state);
-                let upstream = open(context, &self.destination, None, false).await?;
+                let upstream = open(context, &self.route, &self.destination, None, false).await?;
                 flow.server_conn = upstream.info.clone();
                 return Ok(Server::Http1(Box::new(upstream)));
             }
@@ -115,6 +122,7 @@ impl Servers {
         };
         let upstream = open(
             context,
+            &self.route,
             &self.destination,
             preconnected,
             context.options.http2,
@@ -153,14 +161,21 @@ impl Servers {
 /// or a new one.
 async fn open(
     context: &Context,
+    route: &Route,
     destination: &Destination,
     preconnected: Option<Upstream>,
     offer_h2: bool,
 ) -> Result<Upstream, Failure> {
     let bad_gateway = |message| Failure::respond(502, message);
-    let upstream = match preconnected {
-        Some(upstream) => upstream,
-        None => Upstream::connect(&destination.address)
+    let tls = &context.upstream_tls;
+    let upstream = match (preconnected, &destination.server_name) {
+        (Some(upstream), _) => upstream,
+        (None, None) => route
+            .plain_http(tls, &destination.address)
+            .await
+            .map_err(bad_gateway)?,
+        (None, Some(_)) => route
+            .tunnel(tls, &destination.address)
             .await
             .map_err(bad_gateway)?,
     };

@@ -43,6 +43,7 @@ use self::wire::Conn;
 use crate::body::{BodyLimits, Received, receive};
 use crate::clock::now;
 use crate::mode::{Mode, ModeSpec};
+use crate::route::Route;
 use crate::server::Context;
 use crate::stream::BoxStream;
 
@@ -101,10 +102,17 @@ impl Destination {
             && self.server_name.is_some() == (&request.scheme[..] == b"https")
     }
 
-    /// Whether `server` is a connection to this destination.
-    fn is_served_by(&self, server: &ServerConn) -> bool {
-        server.address.as_ref() == Some(&self.address)
-            && server.tls.is_some() == self.server_name.is_some()
+    /// Whether requests to this destination can go over `upstream`: a connection to it, or
+    /// (for plain HTTP) to the upstream proxy that forwards them.
+    fn is_served_by(&self, upstream: &Upstream) -> bool {
+        let server = &upstream.info;
+        match upstream.forwarding {
+            Some(_) => self.server_name.is_none(),
+            None => {
+                server.address.as_ref() == Some(&self.address)
+                    && server.tls.is_some() == self.server_name.is_some()
+            }
+        }
     }
 }
 
@@ -148,6 +156,8 @@ pub(crate) struct Session {
     context: Arc<Context>,
     /// The mode of the server the client connected to.
     mode: Arc<ModeSpec>,
+    /// How servers are reached in this mode.
+    route: Route,
     client: Conn<BoxStream>,
     client_info: ClientConn,
     upstream: Option<Upstream>,
@@ -162,9 +172,11 @@ impl Session {
         stream: BoxStream,
         client_info: ClientConn,
     ) -> Self {
+        let route = Route::for_mode(mode.mode(), context.options.upstream_auth.as_deref());
         Self {
             context,
             mode,
+            route,
             client: Conn::new(stream),
             client_info,
             upstream: None,

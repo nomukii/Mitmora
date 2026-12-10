@@ -96,7 +96,7 @@ impl Session {
     async fn connect_upstream(&mut self, flow: &mut HttpFlow) -> Result<bool, Failure> {
         let destination = Destination::for_request(&flow.request, self.tunnel.as_ref())?;
         if let Some(upstream) = &self.upstream
-            && destination.is_served_by(&upstream.info)
+            && destination.is_served_by(upstream)
         {
             flow.server_conn = upstream.info.clone();
             return Ok(true);
@@ -106,13 +106,19 @@ impl Session {
             // The tunnel's connection, opened before TLS with the server was started.
             Some(upstream)
                 if upstream.info.tls.is_none()
+                    && upstream.forwarding.is_none()
                     && upstream.info.address.as_ref() == Some(&destination.address) =>
             {
                 upstream
             }
-            _ => Upstream::connect(&destination.address)
-                .await
-                .map_err(bad_gateway)?,
+            _ => {
+                let tls = &self.context.upstream_tls;
+                let opened = match destination.server_name {
+                    None => self.route.plain_http(tls, &destination.address).await,
+                    Some(_) => self.route.tunnel(tls, &destination.address).await,
+                };
+                opened.map_err(bad_gateway)?
+            }
         };
         let upstream = match destination.server_name {
             None => tcp,

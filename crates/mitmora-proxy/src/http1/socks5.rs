@@ -13,7 +13,6 @@ use mitmora_proto::socks5::{
     parse_connect, parse_greeting,
 };
 
-use super::upstream::Upstream;
 use super::{Next, Session};
 
 impl Session {
@@ -40,7 +39,11 @@ impl Session {
         };
         self.client.buf.advance(len);
         let address = (host, port);
-        let upstream = match Upstream::connect(&address).await {
+        let upstream = match self
+            .route
+            .tunnel(&self.context.upstream_tls, &address)
+            .await
+        {
             Ok(upstream) => upstream,
             Err(message) => {
                 tracing::debug!(%message, "cannot open SOCKS5 connection");

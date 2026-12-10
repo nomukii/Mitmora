@@ -221,6 +221,12 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `RunningServer`，任一失败则停掉已启动的）；`Proxy::start_mode(spec)` 单独启动一个，
   `RunningServer::shutdown` 单独停止（FR-MODE-002）。尚未实现的模式在 `Options::validate` 时报
   `UnsupportedMode`。外部包源（`mitmora-capture`）提供的连接走 `serve_connection(spec, …)`。
+- 上游代理模式（`route`，对应 mitmproxy `_upstream_proxy.py`、`upstream_auth.py`）：每个会话按模式得到
+  `Route`（`Direct` 或 `Via(上游代理)`），所有建连点（CONNECT、转发、HTTP/2、TLS 拦截、SOCKS5）都经它。
+  TLS 目标和隧道通过上游代理的 `CONNECT` 到达；明文 HTTP 请求以绝对形式发给上游代理，共用一条连接。
+  `https://` 上游代理先建 TLS。客户端的 `CONNECT` 会先经上游代理连通再应答（mitmproxy 先回 200），
+  上游拒绝时把原因以 502 返回给客户端。`upstream_auth` 的 `Proxy-Authorization` 只加在发往上游代理的
+  报文上，不进流量记录（mitmproxy 会写进流量）。客户端重放目前总是直连。
 - SOCKS5 模式（`http1::socks5`）：握手后先连上目标（eager）再应答，之后与 `CONNECT` 隧道走同一套处理
   （TLS 拦截、HTTP 流量、原始 TCP、`ignore_hosts`）；握手本身不产生流量记录。
 - `conn`：每个客户端连接一个 tokio 任务，按“层”处理：

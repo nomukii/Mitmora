@@ -23,6 +23,7 @@ use super::upstream::Upstream;
 use super::{Destination, HTTP_1_1, Next, Session};
 use crate::hooks::ClientHelloData;
 use crate::http2;
+use crate::route::Route;
 use crate::server::Context;
 use crate::tls::{offered, record_handshake};
 
@@ -92,7 +93,8 @@ impl Session {
             let stream = Box::new(self.client.take());
             let client = self.client_info.clone();
             let context = Arc::clone(&self.context);
-            http2::serve(context, stream, client, destination, upstream).await;
+            let route = self.route.clone();
+            http2::serve(context, stream, client, (destination, route), upstream).await;
             return Next::Close;
         }
         let sni = data.client_hello.server_name.as_deref();
@@ -113,7 +115,8 @@ impl Session {
             None
         };
         if let Some(raw) = raw {
-            if let Some(upstream) = secure_upstream(&self.context, upstream, &destination).await {
+            let secured = secure_upstream(&self.context, &self.route, upstream, &destination);
+            if let Some(upstream) = secured.await {
                 self.relay_raw(upstream, raw).await;
             }
             return Next::Close;
@@ -179,13 +182,15 @@ impl Session {
 /// The server connection with TLS, started now if it is still plain TCP or missing.
 async fn secure_upstream(
     context: &Context,
+    route: &Route,
     upstream: Option<Upstream>,
     destination: &Destination,
 ) -> Option<Upstream> {
     let upstream = match upstream {
         Some(upstream) if upstream.info.tls.is_some() => return Some(upstream),
         Some(upstream) => upstream,
-        None => Upstream::connect(&destination.address)
+        None => route
+            .tunnel(&context.upstream_tls, &destination.address)
             .await
             .inspect_err(|message| tracing::debug!(%message, "cannot connect to the server"))
             .ok()?,

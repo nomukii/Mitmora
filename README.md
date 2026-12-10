@@ -37,7 +37,8 @@ Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION
 `--flow-detail 0-3`、`-q`、`--showhost`。
 
 代理模式与 mitmproxy 的 `--mode` 写法相同，可重复以同时运行多个（每个模式一个监听端口）：
-`-m regular`（默认，8080）、`-m socks5`（默认 1080）、`-m regular@8081 -m socks5@127.0.0.1:1081`。
+`-m regular`（默认，8080）、`-m socks5`（默认 1080）、`-m upstream:http://127.0.0.1:10809`
+（所有流量经上游代理，认证用 `--set upstream_auth=用户:密码`）、`-m regular@8081 -m socks5@127.0.0.1:1081`。
 
 改写规则与 mitmproxy 写法相同（`/` 可换成任意分隔符，过滤表达式可省略）：
 

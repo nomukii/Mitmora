@@ -15,6 +15,7 @@ use tokio_rustls::TlsConnector;
 use super::transfer::write_body;
 use super::wire::Conn;
 use crate::clock::now;
+use crate::route::UpstreamProxy;
 use crate::stream::BoxStream;
 use crate::tls::record_handshake;
 
@@ -25,6 +26,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) struct Upstream {
     pub(crate) conn: Conn<BoxStream>,
     pub(crate) info: ServerConn,
+    /// Set on a connection to an upstream proxy that plain HTTP requests are forwarded to.
+    pub(crate) forwarding: Option<Arc<UpstreamProxy>>,
 }
 
 impl Upstream {
@@ -49,6 +52,7 @@ impl Upstream {
         Ok(Self {
             conn: Conn::new(Box::new(stream)),
             info,
+            forwarding: None,
         })
     }
 
@@ -58,7 +62,11 @@ impl Upstream {
         config: Arc<ClientConfig>,
         server_name: ServerName<'static>,
     ) -> Result<Self, String> {
-        let Self { conn, mut info } = self;
+        let Self {
+            conn,
+            mut info,
+            forwarding,
+        } = self;
         let (stream, pending) = conn.into_parts();
         if !pending.is_empty() {
             return Err("Server sent data before the TLS handshake.".to_owned());
@@ -85,13 +93,17 @@ impl Upstream {
         Ok(Self {
             conn: Conn::new(Box::new(stream)),
             info,
+            forwarding,
         })
     }
 
     /// Sends the request head (not flushed); the body follows separately.
     pub(crate) async fn send_head(&mut self, request: &Request) -> io::Result<()> {
         let mut head = Vec::new();
-        encode_request_head(request, &mut head);
+        match &self.forwarding {
+            Some(proxy) => encode_request_head(&proxy.forwarded(request), &mut head),
+            None => encode_request_head(request, &mut head),
+        }
         self.conn.write(&head).await
     }
 

@@ -43,6 +43,9 @@ pub struct Options {
     /// Record connections that are not HTTP as TCP flows; when disabled, they are passed through
     /// unrecorded.
     pub rawtcp: bool,
+    /// `username:password` for HTTP Basic authentication to the upstream proxy (upstream mode).
+    /// Sent as `Proxy-Authorization` on the wire only; recorded flows do not contain it.
+    pub upstream_auth: Option<String>,
     /// Do not verify upstream server certificates.
     pub ssl_insecure: bool,
     /// Connect to the server before answering the client's TLS handshake, so the generated
@@ -71,6 +74,7 @@ impl Default for Options {
             show_ignored_hosts: false,
             tcp_hosts: Vec::new(),
             rawtcp: true,
+            upstream_auth: None,
             ssl_insecure: false,
             upstream_cert: true,
             websocket: true,
@@ -120,6 +124,13 @@ impl Options {
             }
             "validate_inbound_headers" => self.validate_inbound_headers = boolean()?,
             "ssl_insecure" => self.ssl_insecure = boolean()?,
+            "upstream_auth" => {
+                // mitmproxy requires at least one character before a colon.
+                if value.find(':').is_none_or(|colon| colon == 0) {
+                    return Err(invalid(name, "expected username:password"));
+                }
+                self.upstream_auth = Some(value.to_owned());
+            }
             "upstream_cert" => self.upstream_cert = boolean()?,
             "store_streamed_bodies" => self.store_streamed_bodies = boolean()?,
             "websocket" => self.websocket = boolean()?,
@@ -188,7 +199,7 @@ impl Options {
 
 /// Whether the engine can run servers for `mode` yet.
 fn is_supported(mode: &Mode) -> bool {
-    matches!(mode, Mode::Regular | Mode::Socks5)
+    matches!(mode, Mode::Regular | Mode::Upstream(_) | Mode::Socks5)
 }
 
 /// An empty value means "no limit".
@@ -281,6 +292,8 @@ mod tests {
         ));
         for (name, values) in [
             ("listen_port", &["70000"][..]),
+            ("upstream_auth", &["nocolon"]),
+            ("upstream_auth", &[":password"]),
             ("ssl_insecure", &["a", "b"]),
         ] {
             assert!(matches!(

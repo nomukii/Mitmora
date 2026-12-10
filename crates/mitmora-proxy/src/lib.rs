@@ -25,6 +25,7 @@ mod ignore;
 mod mode;
 mod options;
 mod replay;
+mod route;
 mod server;
 mod stream;
 mod tcp;
