@@ -15,7 +15,7 @@
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="!(loc.Downgrade)" />
     <MediaTemplate EmbedCab="yes" />
 
-    <Icon Id="MitmoraIcon" SourceFile="$(var.DesktopExe)" />
+    <Icon Id="MitmoraIcon" SourceFile="apps/mitmora-desktop/assets/mitmora.ico" />
     <Property Id="ARPPRODUCTICON" Value="MitmoraIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/nomukii/Mitmora" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
