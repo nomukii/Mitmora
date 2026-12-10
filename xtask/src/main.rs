@@ -22,6 +22,7 @@ Commands:
   check-layers            Check crate dependency directions (docs/ARCHITECTURE.md §4)
   verify-version <tag>    Verify Git tag matches [workspace.package].version
   dist <target>           Build release artifacts (portable | cli | installers | all)
+  fetch-capture-helper    Fetch and verify the pinned Windows capture helper
   smoke <dir>             Smoke-test built release artifacts without modifying host OS
   checksums <dir>         Generate SHA256SUMS.txt for release artifacts
   help                    Show this message";
@@ -44,6 +45,7 @@ fn dispatch(args: Vec<String>) -> Result<()> {
         ["check-layers"] => layers::run(&root),
         ["verify-version", tag] => dist::verify_version(&root, tag),
         ["dist", target] => dist::dist(&root, target),
+        ["fetch-capture-helper"] => dist::fetch_capture_helper(&root).map(|_| ()),
         ["smoke", dir] => dist::smoke(Path::new(dir)),
         ["checksums", dir] => dist::checksums(Path::new(dir)),
         [] | ["help" | "-h" | "--help"] => {

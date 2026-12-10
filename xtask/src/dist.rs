@@ -44,6 +44,21 @@ pub(crate) fn dist(root: &Path, target: &str) -> Result<()> {
     let dist_dir = root.join("target").join("dist");
     fs::create_dir_all(&dist_dir)
         .with_context(|| format!("failed to create {}", dist_dir.display()))?;
+    if cfg!(all(windows, target_arch = "x86_64"))
+        && matches!(target, "portable" | "cli" | "installers" | "all")
+    {
+        let wheel = fetch_capture_helper(root)?;
+        let mut archive = zip::ZipArchive::new(File::open(wheel)?)?;
+        let mut license = archive.by_name("mitmproxy_windows/LICENSE")?;
+        io::copy(
+            &mut license,
+            &mut File::create(dist_dir.join("WINDOWS-REDIRECTOR-LICENSE.txt"))?,
+        )?;
+        fs::copy(
+            root.join("THIRD_PARTY_NOTICES.md"),
+            dist_dir.join("THIRD_PARTY_NOTICES.md"),
+        )?;
+    }
 
     match target {
         "portable" => build_portable(root, &dist_dir, &version),
@@ -59,6 +74,47 @@ pub(crate) fn dist(root: &Path, target: &str) -> Result<()> {
             bail!("unknown dist target `{other}` (expected portable, cli, installers, or all)")
         }
     }
+}
+
+/// Fetches the same upstream release as the mitmproxy_rs Rust dependency.
+pub(crate) fn fetch_capture_helper(root: &Path) -> Result<PathBuf> {
+    const NAME: &str = "mitmproxy_windows-0.12.16-py3-none-any.whl";
+    const SHA: &str = "76212883db106952baebd2327f6c6ab08c2a70ab988cc3ddc7b170d54941a799";
+    const SOURCE: &str = concat!(
+        "https://files.pythonhosted.org/packages/a4/b4/",
+        "70ad7323eef1b86ee3d211bb2bde44a8fe42f998a5fd04f881dff3cbf0e4/",
+        "mitmproxy_windows-0.12.16-py3-none-any.whl"
+    );
+    let assets = root.join("crates").join("mitmora-capture").join("assets");
+    let path = assets.join(NAME);
+    if !path.is_file() {
+        fs::create_dir_all(&assets)?;
+        let temp = tempfile::NamedTempFile::new_in(&assets)?;
+        let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+        let status = Command::new(curl)
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--output",
+            ])
+            .arg(temp.path())
+            .arg(SOURCE)
+            .status()
+            .context("cannot download the Windows capture helper with curl")?;
+        if !status.success() || sha256_file(temp.path())? != SHA {
+            bail!("downloaded Windows capture helper failed verification");
+        }
+        temp.persist_noclobber(&path)?;
+    }
+    if sha256_file(&path)? != SHA {
+        bail!(
+            "Windows capture helper checksum mismatch: {}",
+            path.display()
+        );
+    }
+    Ok(path)
 }
 
 fn build_portable(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
@@ -108,6 +164,15 @@ fn build_cli(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
         if doc_path.is_file() {
             add_file_to_zip(&mut writer, &doc_path, doc, options)?;
         }
+    }
+    let helper_license = dist_dir.join("WINDOWS-REDIRECTOR-LICENSE.txt");
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        add_file_to_zip(
+            &mut writer,
+            &helper_license,
+            "WINDOWS-REDIRECTOR-LICENSE.txt",
+            options,
+        )?;
     }
     writer
         .finish()

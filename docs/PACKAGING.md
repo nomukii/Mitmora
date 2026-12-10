@@ -1,6 +1,6 @@
 # Mitmora 构建、打包与发布
 
-> 状态：M7 已落地 `xtask verify-version` / `dist` / `smoke` / `checksums`、`packaging/installer.nsi` 与 `.github/workflows/release.yml`（便携版单文件 exe、NSIS 安装包与 CLI zip）。WinDivert 嵌入与 MSI 安装包分别随 M8、M10 接入。
+> M8 的 Windows x64 发布包已接入 WinDivert 和独立重定向器。MSI 安装包计划在 M10 接入。
 
 ## 1. 产物
 
@@ -27,10 +27,10 @@
   rustflags = ["-C", "target-feature=+crt-static"]
   ```
   使 exe 不依赖 VC++ 运行库。
-- **WinDivert（本机抓包）**：CI 下载固定版本的 WinDivert 发行包并校验 SHA256，放到
-  `crates/mitmora-capture/assets/`（git 忽略），`include_bytes!` 编入（feature `local-capture`）；
-  运行时释放到 `<数据目录>\bin\windivert-<版本>\` 再启动重定向器。WinDivert 为 LGPLv3/GPLv2 双许可，
-  作为独立文件分发，在 `THIRD_PARTY_NOTICES.md` 中声明并附许可文本。
+- **WinDivert（本机抓包）**：Windows x64 的 `cargo xtask dist` 自动下载并核验固定的
+  `mitmproxy-windows 0.12.16` 上游包。构建将缓存的包编入 exe，用户开启本机抓包时才解包到临时目录。
+  开发构建可先运行 `cargo xtask fetch-capture-helper`。许可与源码出处见 `THIRD_PARTY_NOTICES.md` 和
+  发布目录内的 `WINDOWS-REDIRECTOR-LICENSE.txt`。
 - **图标与版本信息**：桌面版和 CLI 都用 `winresource`（build script）写入 exe 资源（图标、产品名、版本号）；
   桌面版另设 `windows_subsystem = "windows"`，不弹控制台窗口。
 
@@ -126,8 +126,8 @@ jobs:
       - name: verify tag matches workspace version
         run: cargo xtask verify-version "${{ github.ref_name }}"
 
-      - name: fetch WinDivert (pinned + sha256)
-        run: cargo xtask fetch-windivert
+      - name: fetch Windows capture helper
+        run: cargo xtask fetch-capture-helper
 
       - name: installers (NSIS + MSI)
         run: cargo xtask dist installers      # 内部调用 makensis（NSIS）和 WiX 工具链生成安装包
