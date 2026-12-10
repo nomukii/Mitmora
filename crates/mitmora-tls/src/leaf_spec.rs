@@ -170,8 +170,8 @@ mod tests {
             AltName::Ip("::1".parse().unwrap())
         );
         assert_eq!(
-            AltName::from_host("Example.COM"),
-            AltName::Dns("example.com".into())
+            AltName::from_host("Mitmora.COM"),
+            AltName::Dns("mitmora.com".into())
         );
     }
 
@@ -179,12 +179,12 @@ mod tests {
     fn sni_and_server_host_name_the_certificate() {
         let spec = LeafSpec::for_connection(&ConnectionNames {
             upstream_certificate: None,
-            sni: Some("www.example.com"),
+            sni: Some("www.mitmora.com"),
             local_ip: local(),
-            server_host: Some("www.example.com"),
+            server_host: Some("www.mitmora.com"),
         });
-        assert_eq!(spec.common_name.as_deref(), Some("www.example.com"));
-        assert_eq!(spec.alt_names, [AltName::Dns("www.example.com".into())]);
+        assert_eq!(spec.common_name.as_deref(), Some("www.mitmora.com"));
+        assert_eq!(spec.alt_names, [AltName::Dns("www.mitmora.com".into())]);
     }
 
     #[test]
@@ -206,27 +206,27 @@ mod tests {
         let upstream_ca = CertificateAuthority::generate("Upstream Org").unwrap();
         let upstream = upstream_ca
             .issue(&LeafSpec {
-                common_name: Some("example.com".into()),
+                common_name: Some("mitmora.com".into()),
                 alt_names: vec![
-                    AltName::from_host("example.com"),
-                    AltName::from_host("*.example.com"),
+                    AltName::from_host("mitmora.com"),
+                    AltName::from_host("*.mitmora.com"),
                 ],
-                organization: Some("Example Inc".into()),
+                organization: Some("Mitmora Test Org".into()),
             })
             .unwrap();
         let spec = LeafSpec::for_connection(&ConnectionNames {
             upstream_certificate: Some(&upstream.cert[0]),
-            sni: Some("api.example.com"),
+            sni: Some("api.mitmora.com"),
             local_ip: local(),
-            server_host: Some("api.example.com"),
+            server_host: Some("api.mitmora.com"),
         });
-        assert_eq!(spec.organization.as_deref(), Some("Example Inc"));
+        assert_eq!(spec.organization.as_deref(), Some("Mitmora Test Org"));
         assert_eq!(
             spec.alt_names,
             [
-                AltName::Dns("example.com".into()),
-                AltName::Dns("*.example.com".into()),
-                AltName::Dns("api.example.com".into()),
+                AltName::Dns("mitmora.com".into()),
+                AltName::Dns("*.mitmora.com".into()),
+                AltName::Dns("api.mitmora.com".into()),
             ]
         );
     }

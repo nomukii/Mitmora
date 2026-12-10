@@ -73,6 +73,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut self.client,
             decoder,
+            streaming: true,
         };
         let mut sink = Http1Sink {
             conn: &mut upstream.conn,
@@ -94,12 +95,9 @@ impl Session {
     /// Makes sure an upstream connection to the request's destination exists; returns whether
     /// it was reused.
     async fn connect_upstream(&mut self, flow: &mut HttpFlow) -> Result<bool, Failure> {
-        let destination = match &self.tunnel {
-            Some(tunnel) => tunnel.clone(),
-            None => Destination::of(&flow.request)?,
-        };
+        let destination = Destination::for_request(&flow.request, self.tunnel.as_ref())?;
         if let Some(upstream) = &self.upstream
-            && destination.is_served_by(&upstream.info)
+            && destination.is_served_by(upstream)
         {
             flow.server_conn = upstream.info.clone();
             return Ok(true);
@@ -109,13 +107,19 @@ impl Session {
             // The tunnel's connection, opened before TLS with the server was started.
             Some(upstream)
                 if upstream.info.tls.is_none()
+                    && upstream.forwarding.is_none()
                     && upstream.info.address.as_ref() == Some(&destination.address) =>
             {
                 upstream
             }
-            _ => Upstream::connect(&destination.address)
-                .await
-                .map_err(bad_gateway)?,
+            _ => {
+                let tls = &self.context.upstream_tls;
+                let opened = match destination.server_name {
+                    None => self.route.plain_http(tls, &destination.address).await,
+                    Some(_) => self.route.tunnel(tls, &destination.address).await,
+                };
+                opened.map_err(bad_gateway)?
+            }
         };
         let upstream = match destination.server_name {
             None => tcp,
@@ -149,6 +153,7 @@ impl Session {
         response.timestamp_start = Some(now());
         flow.response = Some(response);
         self.context.addons.response_headers(flow).await;
+        Failure::unless_killed(flow).map_err(RoundTripError::Failed)?;
         let Some(response) = flow.response.as_mut() else {
             return Err(bad_gateway("An addon removed the response.".to_owned()));
         };
@@ -163,6 +168,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut upstream.conn,
             decoder: &mut decoder,
+            streaming: false,
         };
         let received = receive(&mut source, announced_length(size), response.stream, limits)
             .await
@@ -188,6 +194,7 @@ impl Session {
                         conn: &mut self.client,
                         size,
                     };
+                    source.streaming = true;
                     pending.relay(&mut source, &mut sink, limits).await
                 };
                 let relayed = relayed.await.map_err(|error| {

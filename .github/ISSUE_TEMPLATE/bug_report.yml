@@ -15,7 +15,7 @@ body:
       label: 复现步骤 / Steps to reproduce
       placeholder: |
         1. mitmora run --listen 127.0.0.1:8080
-        2. curl -x http://127.0.0.1:8080 http://example.com/
+        2. curl -x http://127.0.0.1:8080 http://mitmora.com/
     validations:
       required: true
   - type: input

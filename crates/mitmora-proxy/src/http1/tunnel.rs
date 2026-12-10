@@ -43,12 +43,13 @@ pub(super) enum Raw {
     Ignored,
     /// Not HTTP.
     Unknown,
-    /// Listed in `tcp_hosts`.
-    TcpHost,
+    /// Raw TCP by configuration: listed in `tcp_hosts`, or a reverse proxy to a `tcp`/`tls`
+    /// server.
+    Tcp,
 }
 
 /// The outcome of reading a ClientHello.
-enum Hello {
+pub(super) enum Hello {
     Parsed(ClientHello),
     Unparsable,
     Closed,
@@ -58,6 +59,22 @@ enum Hello {
 const MAX_METHOD: usize = 20;
 
 impl Session {
+    /// Runs the normal tunnel protocol detection for a captured connection without CONNECT.
+    pub(super) async fn serve_transparent(&mut self, target: std::net::SocketAddr) -> Next {
+        let address = (target.ip().to_string(), target.port());
+        match self
+            .route
+            .tunnel(&self.context.upstream_tls, &address)
+            .await
+        {
+            Ok(upstream) => self.serve_tunnel(address, upstream).await,
+            Err(message) => {
+                tracing::debug!(%message, %target, "cannot connect to captured destination");
+                Next::Close
+            }
+        }
+    }
+
     /// Serves what the client sends through an established tunnel to `address`.
     pub(super) async fn serve_tunnel(
         &mut self,
@@ -72,7 +89,7 @@ impl Session {
                 Hello::Unparsable => Raw::Unknown,
                 Hello::Closed => return Next::Close,
             },
-            _ if self.forces_tcp(&address.0, None) => Raw::TcpHost,
+            _ if self.forces_tcp(&address.0, None) => Raw::Tcp,
             Sniffed::Http => {
                 let host = self.read_host_header().await;
                 if self.ignores(&upstream.info, None, host.as_deref()) {
@@ -115,7 +132,7 @@ impl Session {
         }
     }
 
-    async fn read_client_hello(&mut self) -> Hello {
+    pub(super) async fn read_client_hello(&mut self) -> Hello {
         loop {
             match parse_client_hello(&self.client.buf) {
                 Ok(Some(hello)) => return Hello::Parsed(hello),
@@ -134,7 +151,13 @@ impl Session {
     /// The `Host` header of the first request, read only if `ignore_hosts`/`allow_hosts`
     /// need it. `None` if there is none or the head is malformed (the HTTP layer reports that).
     async fn read_host_header(&mut self) -> Option<String> {
-        if !self.context.hosts.is_active() {
+        let active = self
+            .context
+            .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_active();
+        if !active {
             return None;
         }
         loop {
@@ -159,7 +182,7 @@ impl Session {
         let record = match raw {
             Raw::Ignored => options.show_ignored_hosts,
             Raw::Unknown => options.rawtcp,
-            Raw::TcpHost => true,
+            Raw::Tcp => true,
         };
         if !record {
             self.pipe(upstream).await;
@@ -200,12 +223,18 @@ impl Session {
         ];
         self.context
             .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .ignores(destinations.iter().flatten().map(String::as_str))
     }
 
     /// Whether `tcp_hosts` lists the server host or the client's SNI.
     pub(super) fn forces_tcp(&self, host: &str, sni: Option<&str>) -> bool {
-        self.context.hosts.forces_tcp([host].into_iter().chain(sni))
+        self.context
+            .hosts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .forces_tcp([host].into_iter().chain(sni))
     }
 }
 
@@ -266,9 +295,9 @@ mod tests {
 
     #[test]
     fn host_headers_get_the_server_port_unless_they_have_one() {
-        assert!(has_port("example.com:8080"));
+        assert!(has_port("mitmora.com:8080"));
         assert!(has_port("[::1]:80"));
-        assert!(!has_port("example.com"));
+        assert!(!has_port("mitmora.com"));
         assert!(!has_port("[::1]"));
     }
 }

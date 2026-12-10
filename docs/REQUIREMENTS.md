@@ -60,7 +60,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-MODE-002 | 同时运行多个模式实例（如常规代理 + WireGuard），每个可单独启停 | P0 | M4 |
 | FR-MODE-003 | 上游代理（upstream）：所有流量转发到上游 HTTP 代理，支持上游认证 | P0 | M4 |
 | FR-MODE-004 | 自动链式上游：启用系统代理前若已存在系统代理（如 `127.0.0.1:10809`），可选择把它作为上游，避免断网 | P1 | M7 |
-| FR-MODE-005 | 反向代理（reverse）：`reverse:https://example.com` | P1 | M4 |
+| FR-MODE-005 | 反向代理（reverse）：`reverse:https://mitmora.com` | P1 | M4 |
 | FR-MODE-006 | SOCKS5 代理 | P1 | M4 |
 | FR-MODE-007 | WireGuard 模式：复用 mitmproxy_rs；界面显示客户端配置二维码 | P0 | M8 |
 | FR-MODE-008 | WireGuard 绑定地址选择：列出本机局域网地址（带默认网关的排前），默认只监听选中地址；监听所有网卡时提示“开着全局 VPN 时手机可能收不到回应” | P0 | M8 |
@@ -101,18 +101,18 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-TLS-007 | `ssl_insecure`：不校验上游证书；默认校验（使用系统根证书 + 内置 webpki 根） | P0 | M2 |
 | FR-TLS-008 | 客户端证书（mTLS 到上游） | P2 | — |
 | FR-TLS-009 | Windows 一键安装 CA 到“当前用户-受信任的根证书颁发机构”，可卸载；不要求管理员 | P0 | M7 |
-| FR-TLS-010 | 证书下载页：手机经代理访问特定地址（兼容 `mitm.it`）可下载 CA 和安装说明 | P1 | M5 |
+| FR-TLS-010 | 证书下载页：手机/电脑经代理访问 `http://mitmora.local/`（并静默兼容 `mitm.it`）可下载 CA 和安装说明 | P1 | M5 |
 
 ### 5.4 流量查看（FR-VIEW）
 
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
-| FR-VIEW-001 | 流量列表：实时追加，列含序号、方法、主机、路径、状态码、类型、大小、耗时、时间；列可显示/隐藏、排序 | P0 | M5 |
+| FR-VIEW-001 | 流量列表：实时追加，列含序号、方法、主机、路径、状态码、类型、大小、耗时、时间；列可显示/隐藏、排序；Ctrl/Shift 多选、Ctrl+A 全选，右键对所选批量导出 HAR、删除 | P0 | M5 |
 | FR-VIEW-002 | 10 万条流量时列表滚动、筛选不卡顿（见 NFR-PERF） | P0 | M5 |
-| FR-VIEW-003 | 详情：请求/响应头、包体、Cookie、查询参数、表单、时间线（DNS/连接/TLS/首字节/完成）、连接与 TLS 信息 | P0 | M5 |
+| FR-VIEW-003 | 详情：请求/响应头、包体、Cookie、查询参数、表单、时间线（DNS/连接/TLS/首字节/完成）、连接与 TLS 信息；详情在列表下方全宽显示（分隔条可拖动、可一键最大化，Esc 还原），宽度足够时请求与响应左右并排 | P0 | M5 |
 | FR-VIEW-004 | 包体视图：自动识别 JSON、XML/HTML、表单、图片、JavaScript/CSS、protobuf、msgpack、十六进制；可手动切换 | P0 | M5 |
 | FR-VIEW-005 | 过滤：兼容 mitmproxy 过滤语法（`~d`、`~u`、`~m`、`~c`、`~h`、`~b`、`~t`、`~q`、`~s`、`~websocket`、`!`、`&`、`|`、括号），语法错误给出位置提示 | P0 | M4/M5 |
-| FR-VIEW-006 | 快捷筛选：按类型（XHR/JS/CSS/图片/WS）、按主机、只看错误 | P1 | M5 |
+| FR-VIEW-006 | 快捷筛选：按类型（XHR/JS/CSS/图片/WS）、按主机（左侧域名列表：每个域名的流量数与错误数，按最近活动或名称排序，可搜索、置顶，单击只看该域名、Ctrl+单击多选）、只看错误 | P1 | M5 |
 | FR-VIEW-007 | 全文搜索（URL、头、包体），大包体只搜已缓存部分 | P1 | M5 |
 | FR-VIEW-008 | WebSocket 消息列表视图 | P0 | M5 |
 | FR-VIEW-009 | 两条流量对比（diff） | P1 | M5 |
@@ -146,7 +146,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
 | FR-FILE-001 | 读写 mitmproxy 流量文件（tnetstring 格式），读取 mitmproxy 12.x 生成的文件，写出的文件 mitmproxy 12.x 能打开 | P0 | M9 |
-| FR-FILE-002 | 导入/导出 HAR 1.2 | P0 | M9 |
+| FR-FILE-002 | 导入/导出 HAR 1.2（界面：工具栏 HAR 菜单、把 .har 文件拖进窗口） | P0 | M9 |
 | FR-FILE-003 | 导出选中流量 / 筛选结果 / 全部 | P0 | M9 |
 | FR-FILE-004 | 可选自动保存会话，崩溃后可恢复 | P2 | — |
 
@@ -161,7 +161,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-SYS-005 | 列出局域网地址（排除回环、链路本地；带默认路由的排前） | P0 | M7 |
 | FR-SYS-006 | ~~WebView2 缺失时自动退回系统浏览器打开界面~~（已废弃：原生界面不依赖 WebView2，ADR-0009） | — | — |
 | FR-SYS-007 | 开机自启 | P2 | — |
-| FR-SYS-008 | 便携模式：数据存放在 exe 同目录 `mitmora-data\`；安装版存放在 `%APPDATA%\Mitmora` | P0 | M7 |
+| FR-SYS-008 | 数据目录：便携版与安装版均使用 `%APPDATA%\Mitmora` | P0 | M7 |
 
 ### 5.9 MCP 服务器（FR-MCP）
 
@@ -194,6 +194,9 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-UI-004 | 键盘快捷键（清空、暂停记录、拦截开关、搜索） | P1 | M5 |
 | FR-UI-005 | 新手引导：证书安装、系统代理、手机抓包三步 | P1 | M7 |
 | FR-UI-006 | 现代化原生界面（egui，ADR-0009）：统一主题（配色、圆角、间距、字号）、图标，不使用框架默认皮肤；中文用系统字体渲染，支持中文输入法 | P0 | M5 |
+| FR-UI-007 | 侧栏导航：上方抓包流量、抓包方式、插件；下方语言、主题、关于、设置。只用图标，名称在悬停提示与无障碍标签里；MCP 只在设置页 | P0 | M10 |
+| FR-UI-008 | 「关于」页：显示版本与项目地址；用户点击时才查询 GitHub 最新正式版本（忽略草稿与预发布），区分检查中、已是最新、暂无正式版、有新版本（打开项目自己的发布页）、失败可重试；不自动下载或安装 | P1 | M10 |
+| FR-UI-009 | 设置跨重启保留：桌面版把用户改过的选项、插件启用/顺序/自定义仓库、主题、语言、置顶域名、域名排序、关闭到托盘和 MCP 表单写入数据目录的 `settings.json`（原子替换；损坏时另存为 `settings.invalid.json` 并用默认值）。拦截开关和 MCP 智能体改的选项只在本次运行有效 | P0 | M10 |
 
 ### 5.12 插件系统（FR-PLUG，ADR-0010）
 
@@ -201,7 +204,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
-| FR-PLUG-001 | 插件描述文件 `plugin.json`：id、名称、版本、作者、说明、图标、兼容的插件 API 版本范围、必选/可选依赖、扩展、动作、权限；加载前校验并给出可读错误 | P0 | M4 |
+| FR-PLUG-001 | 插件描述文件 `plugin.json`：id、名称、版本、作者、说明、图标、兼容的插件 API 版本范围、必选/可选依赖、扩展、动作、权限；加载前校验并给出可读错误。id 用反向域名：`mitmora.*` 只给内置插件；`com.mitmora.*` 是官方插件命名空间，只能安装官方仓库索引里列出的安装包（id、版本、SHA-256 都要一致），目录安装一律拒绝；第三方插件用自己的域名（没有域名可用 `io.github.<用户名>.*`） | P0 | M4 |
 | FR-PLUG-002 | 扩展点模型：核心定义 `mitmora.*` 扩展点；插件可以声明自己的扩展点供其他插件扩展；依赖解析决定加载顺序，缺少必选依赖则不加载并说明原因 | P0 | M4 |
 | FR-PLUG-003 | 流量钩子扩展（`mitmora.flowHook`）：全部钩子；可修改请求/响应、返回模拟响应、改写目标、断开、挂起等待用户拦截编辑；必须声明 `match` 过滤表达式，只对命中流量调用 | P0 | M4/M6 |
 | FR-PLUG-004 | 内置插件：MCP、规则引擎、控制台输出、证书下载页、导入导出格式、内置内容视图、zh-CN/en 语言包、默认主题均以内置插件实现，可在插件管理里禁用 | P0 | M4/M5 |
@@ -214,7 +217,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-PLUG-011 | 资源插件：语言包（Fluent `.ftl`，可覆盖核心和其他插件的文案）、主题（设计令牌 JSON）、快捷键方案 | P0 | M5/M6 |
 | FR-PLUG-012 | 规则包：一组拦截/改写规则 + 内嵌的响应文件打成资源插件，安装后即可对指定域名的接口生效，无需写代码 | P0 | M4/M6 |
 | FR-PLUG-013 | 插件管理页：列表、启用/禁用、排序、设置、权限查看、插件日志 | P0 | M6 |
-| FR-PLUG-014 | 插件仓库：支持添加自定义仓库 URL（JSON 索引）；检查更新需用户手动触发或开启 | P1 | M6 |
+| FR-PLUG-014 | 插件仓库：内置官方仓库（列表第一行，不可移除，不写入用户配置），支持添加自定义仓库 URL（JSON 索引）；检查更新需用户手动触发或开启 | P1 | M6 |
 | FR-PLUG-015 | 开发体验：TypeScript 类型定义、插件模板、示例插件、开发模式热重载（`mitmora run --plugin <目录>`） | P1 | M6 |
 | FR-PLUG-016 | 插件签名与官方插件市场 | P2 | — |
 
@@ -224,7 +227,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | --- | --- |
 | CA 文件 | 读写 `mitmproxy-ca.pem`（PEM 私钥+证书）、`mitmproxy-ca-cert.pem/.cer/.p12`、`mitmproxy-dhparam.pem` 可忽略 |
 | WireGuard 密钥 | 读写 mitmproxy 的 `wireguard.conf`（JSON：`server_key`、`client_key`） |
-| 流量文件 | tnetstring，`FLOW_FORMAT_VERSION` 与 mitmproxy 12.x 一致；读取时支持其兼容升级链覆盖的版本（至少 12.x 生成的文件） |
+| 流量文件 | tnetstring，读写 mitmproxy 12.x 的 `FLOW_FORMAT_VERSION = 21` |
 | 过滤语法 | `mitmproxy/flowfilter.py` 中的全部表达式 |
 | 选项名 | 同名同义：`listen_host`、`listen_port`、`mode`、`ignore_hosts`、`allow_hosts`、`ssl_insecure`、`upstream_cert`、`http2`、`websocket`、`rawtcp`、`tcp_hosts`、`show_ignored_hosts`、`stream_large_bodies`、`body_size_limit`、`anticache`、`anticomp`、`showhost`、`map_local`、`map_remote`、`modify_headers`、`modify_body`、`block_list`、`intercept` 等 |
 | 模式规格 | 与 `mitmproxy/proxy/mode_specs.py` 一致 |
@@ -235,7 +238,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 
 - NFR-PERF-001：本机回环测试下，代理转发小请求的额外延迟 p50 < 1 ms、p99 < 5 ms。
 - NFR-PERF-002：支持 ≥ 2000 并发连接不报错。
-- NFR-PERF-003：吞吐：大文件下载经代理 ≥ 直连的 80%（流式模式下）。
+- NFR-PERF-003：吞吐：本机回环下，大文件经代理流式下载 ≥ 理想 TCP 中继（两个套接字之间直接拷贝字节）的 80%。经代理时每个字节要多走一次回环协议栈，任何用户态代理都只有直连的一半左右，所以直连速度只记录作参考。
 - NFR-PERF-004：界面在 10 万条流量时，列表滚动保持 60 fps 级流畅，过滤 < 500 ms。
 - NFR-PERF-005：启动到可用 < 1 s（不含首次生成 CA），空闲 CPU ≈ 0。
 - NFR-PERF-006：内存可控：默认最多保留 5 万条流量或包体总量 1 GB（可配置），超出按最旧淘汰。

@@ -1,0 +1,12 @@
+{
+  "id": "mitmora.theme.dark",
+  "name": "Mitmora Dark Theme",
+  "version": "1.0.0",
+  "description": "Built-in modern dark theme tokens.",
+  "compatibility": { "apiVersion": "^1.0.0" },
+  "extensions": {
+    "mitmora.theme": [
+      { "id": "dark", "name": "Dark", "resource": "themes/dark.json" }
+    ]
+  }
+}

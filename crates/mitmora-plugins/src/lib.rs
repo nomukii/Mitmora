@@ -8,3 +8,35 @@
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+mod builtin;
+mod bus;
+mod dispatch;
+mod host;
+mod package;
+mod resolve;
+mod resources;
+mod script;
+mod script_flow;
+mod storage;
+mod watch;
+
+pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
+pub use bus::{BusEvent, MessageBus};
+pub use dispatch::FlowHookAddon;
+pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
+pub use package::{
+    InstallPreview, InstallTrust, InstalledPlugin, PackageError, inspect_archive,
+    install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
+};
+pub use resolve::{LoadFailure, PluginStatus};
+pub use resources::{
+    LoadedKeymap, LoadedLocale, LoadedTheme, read_plugin_text, resolve_plugin_path,
+};
+pub use script::{
+    DEFAULT_CALL_TIMEOUT, DEFAULT_MAX_CONSECUTIVE_FAILURES, DEFAULT_MEMORY_LIMIT_BYTES,
+    DEFAULT_STACK_LIMIT_BYTES, PluginFetchRequest, PluginFetchResponse, PluginFetcher, ScriptError,
+    ScriptHostCallbacks, ScriptLimits, ScriptRuntime,
+};
+pub use storage::{PluginKvStore, PluginLogBuffer, PluginLogEntry, PluginLogLevel};
+pub use watch::{DirFingerprint, spawn_dev_watcher};

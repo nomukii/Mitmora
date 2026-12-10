@@ -1,10 +1,367 @@
 //! The Mitmora desktop shell (layer L6).
 //!
-//! Builds the runtime, optionally starts the MCP server, and runs the native `mitmora-ui`
-//! window with a tray icon. Contains no business logic (ADR-0009).
-//!
-//! Placeholder until milestone M5. The release executable is renamed to `Mitmora.exe` by the
-//! packaging step.
+//! Builds the runtime with bundled UI/MCP plugins and OS platform services (system proxy with
+//! crash recovery, certificate trust store, LAN discovery, single-instance lock, system tray and
+//! the per-user data directory), then opens the native `eframe` window (ADR-0009, FR-SYS-*).
 #![forbid(unsafe_code)]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-fn main() {}
+mod dialogs;
+mod tray;
+
+use std::io::Write as _;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use mitmora_mcp::{McpConfig, McpPlugin, RunningMcpServer};
+use mitmora_runtime::{
+    CaSource, DataPaths, ManagedSystemProxy, Runtime, RuntimeConfig, SingleInstanceGuard,
+    SingleInstanceOutcome, SystemService, default_cert_trust, default_elevation,
+    default_system_proxy, mitmproxy_dir,
+};
+use mitmora_ui::{
+    DesktopHost, FileDialogRequest, HostCommand, McpController, McpStatus, PickedFiles,
+};
+
+const SINGLE_INSTANCE_NAME: &str = "Mitmora.Desktop.SingleInstance";
+
+struct DesktopMcpController {
+    runtime: Arc<Runtime>,
+    tokio: tokio::runtime::Handle,
+    state: Mutex<(Option<RunningMcpServer>, McpStatus)>,
+}
+
+impl DesktopMcpController {
+    fn new(runtime: Arc<Runtime>, tokio: tokio::runtime::Handle) -> Self {
+        Self {
+            runtime,
+            tokio,
+            state: Mutex::new((None, McpStatus::default())),
+        }
+    }
+
+    fn shutdown(&self) {
+        let server = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .take();
+        if let Some(server) = server {
+            self.tokio.block_on(server.shutdown());
+        }
+    }
+}
+
+impl McpController for DesktopMcpController {
+    fn status(&self) -> McpStatus {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .1
+            .clone()
+    }
+
+    fn start(&self, port: u16, read_only: bool, require_token: bool) -> McpStatus {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = guard.0.take() {
+            self.tokio.block_on(existing.shutdown());
+        }
+        let cfg = McpConfig {
+            listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port),
+            read_only,
+            require_token,
+            token: None,
+        };
+        let result = self
+            .tokio
+            .block_on(mitmora_mcp::start_server(Arc::clone(&self.runtime), cfg));
+        match result {
+            Ok(server) => {
+                let status = McpStatus {
+                    running: true,
+                    port: server.local_addr().port(),
+                    endpoint_url: server.endpoint_url(),
+                    read_only: server.is_read_only(),
+                    require_token: server.token().is_some(),
+                    token: server.token().map(str::to_owned),
+                    client_config_json: server.client_config_json(),
+                    last_error: None,
+                };
+                guard.0 = Some(server);
+                guard.1 = status.clone();
+                status
+            }
+            Err(err) => {
+                let status = McpStatus {
+                    running: false,
+                    port,
+                    read_only,
+                    require_token,
+                    last_error: Some(err.to_string()),
+                    ..McpStatus::default()
+                };
+                guard.1 = status.clone();
+                status
+            }
+        }
+    }
+
+    fn stop(&self) -> McpStatus {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = guard.0.take() {
+            self.tokio.block_on(existing.shutdown());
+        }
+        guard.1.running = false;
+        guard.1.last_error = None;
+        guard.1.clone()
+    }
+}
+
+type WakerFn = Arc<dyn Fn(HostCommand) + Send + Sync>;
+
+/// Bridges tray events and second-instance activation signals into `mitmora-ui` via
+/// [`DesktopHost`], waking the UI immediately even while hidden to the system tray.
+struct DesktopShellHost {
+    queue: Mutex<Vec<HostCommand>>,
+    waker: Mutex<Option<WakerFn>>,
+    single_instance: Option<Arc<SingleInstanceGuard>>,
+    stop_watcher: AtomicBool,
+}
+
+impl DesktopShellHost {
+    fn new(single_instance: Option<Arc<SingleInstanceGuard>>) -> Self {
+        Self {
+            queue: Mutex::new(Vec::new()),
+            waker: Mutex::new(None),
+            single_instance,
+            stop_watcher: AtomicBool::new(false),
+        }
+    }
+
+    fn push(&self, cmd: HostCommand) {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(cmd);
+        let waker = self
+            .waker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = waker {
+            wake(cmd);
+        }
+    }
+
+    fn spawn_activation_watcher(self: &Arc<Self>, tokio: &tokio::runtime::Handle) {
+        let Some(guard) = self.single_instance.as_ref().map(Arc::clone) else {
+            return;
+        };
+        let host = Arc::clone(self);
+        tokio.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if host.stop_watcher.load(Ordering::Relaxed) {
+                    break;
+                }
+                if guard.take_activation_signal() {
+                    host.push(HostCommand::ShowWindow);
+                }
+            }
+        });
+    }
+
+    fn stop(&self) {
+        self.stop_watcher.store(true, Ordering::Relaxed);
+    }
+}
+
+impl DesktopHost for DesktopShellHost {
+    fn poll_commands(&self) -> Vec<HostCommand> {
+        let mut cmds =
+            std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(guard) = &self.single_instance
+            && guard.take_activation_signal()
+        {
+            cmds.push(HostCommand::ShowWindow);
+        }
+        cmds
+    }
+
+    fn attach_waker(&self, wake: WakerFn) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    fn supports_file_dialogs(&self) -> bool {
+        dialogs::AVAILABLE
+    }
+
+    fn pick_files(&self, request: FileDialogRequest, done: PickedFiles) {
+        dialogs::pick(request, done);
+    }
+
+    fn needs_polling(&self) -> bool {
+        // Tray callbacks and the single-instance watcher call the waker directly, so no idle
+        // polling timer is required.
+        false
+    }
+}
+
+fn init_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .try_init();
+}
+
+fn restore_proxy_if_dirty() -> anyhow::Result<()> {
+    let Some(paths) = DataPaths::resolve(None) else {
+        return Ok(());
+    };
+    let manager = ManagedSystemProxy::new(default_system_proxy(), paths.proxy_restore_file);
+    let _ = manager.recover_if_dirty()?;
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            mitmora_runtime::show_fatal_error(
+                "Mitmora",
+                &format!("Mitmora 启动失败 / failed to start:\n\n{err:#}"),
+            );
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+
+    // Support `--version` for smoke tests without launching a GUI window (docs/PACKAGING.md §5).
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        let mode = if cfg!(feature = "portable") {
+            "portable"
+        } else {
+            "installed"
+        };
+        let _ = writeln!(
+            std::io::stdout(),
+            "mitmora-desktop {} ({mode})",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+
+    // Support `--restore-proxy` invoked by the NSIS uninstaller before removing files
+    // (docs/PACKAGING.md §6).
+    if args.iter().any(|a| a == "--restore-proxy") {
+        return restore_proxy_if_dirty();
+    }
+
+    init_logging();
+
+    // Single-instance guard: if another instance is running, signal it to activate and exit.
+    let single_instance = match SingleInstanceGuard::acquire(SINGLE_INSTANCE_NAME) {
+        Ok(SingleInstanceOutcome::Primary(guard)) => Some(Arc::new(guard)),
+        Ok(SingleInstanceOutcome::AlreadyRunning) => {
+            tracing::info!(
+                "another Mitmora instance is already running; activated existing window"
+            );
+            return Ok(());
+        }
+        Err(err) => {
+            tracing::warn!(%err, "single-instance guard unavailable; continuing");
+            None
+        }
+    };
+
+    let tokio_rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let _enter = tokio_rt.enter();
+
+    let mut plugins = mitmora_ui::builtin_plugins();
+    plugins.push(Arc::new(McpPlugin));
+
+    let data_paths = DataPaths::resolve(None);
+    let data_dir = data_paths.as_ref().map(|paths| paths.root.clone());
+    let settings_file = data_paths.as_ref().map(|paths| paths.settings_file.clone());
+    let (ca, plugins_dir, plugin_data_dir, system_proxy, onboarding_marker) = match data_paths {
+        Some(paths) => (
+            CaSource::Directory {
+                dir: paths.root.clone(),
+                import_from: mitmproxy_dir(),
+            },
+            Some(paths.plugins_dir),
+            Some(paths.plugin_data_dir),
+            Some((default_system_proxy(), paths.proxy_restore_file)),
+            Some(paths.onboarding_marker),
+        ),
+        None => (CaSource::Ephemeral, None, None, None, None),
+    };
+
+    let runtime = Arc::new(Runtime::build(RuntimeConfig {
+        plugins,
+        plugins_dir,
+        plugin_data_dir,
+        official_plugin_repository: Some(mitmora_runtime::OFFICIAL_PLUGIN_REPOSITORY.into()),
+        ca,
+        system_proxy,
+        cert_trust: default_cert_trust(),
+        elevation: Arc::from(default_elevation()),
+        data_dir,
+        onboarding_marker,
+        settings_file,
+        ..RuntimeConfig::default()
+    })?);
+    let _bus_bridge = runtime.spawn_plugin_event_bridge();
+    tokio_rt.block_on(runtime.start_managed_modes());
+
+    let shell_host = Arc::new(DesktopShellHost::new(single_instance));
+    shell_host.spawn_activation_watcher(tokio_rt.handle());
+
+    let tray_host = Arc::clone(&shell_host);
+    let tray = match tray::SystemTray::create(Arc::new(move |cmd| tray_host.push(cmd))) {
+        Ok(t) => Some(t),
+        Err(err) => {
+            tracing::warn!(%err, "system tray initialization failed; continuing without tray");
+            None
+        }
+    };
+
+    let mcp = Arc::new(DesktopMcpController::new(
+        Arc::clone(&runtime),
+        tokio_rt.handle().clone(),
+    ));
+    let ui_result = mitmora_ui::run_desktop_with_host(
+        Arc::clone(&runtime),
+        Arc::clone(&mcp) as _,
+        Arc::clone(&shell_host) as _,
+    );
+
+    // Ensure system proxy is always restored on normal exit (crash recovery handles abnormal exit).
+    if let Err(err) = runtime.disable_system_proxy() {
+        tracing::warn!(%err, "failed to restore system proxy on shutdown");
+    }
+    shell_host.stop();
+    // Remove the tray icon before shutting down (the non-Windows stub holds nothing).
+    #[cfg(windows)]
+    drop(tray);
+    #[cfg(not(windows))]
+    let _ = tray;
+    drop(shell_host);
+    mcp.shutdown();
+    tokio_rt.block_on(runtime.stop_all_modes());
+    ui_result?;
+    Ok(())
+}

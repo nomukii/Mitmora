@@ -8,7 +8,7 @@ use bytes::Bytes;
 use crate::message_log::{LoggedMessage, MessageLog};
 use crate::{ClientConn, FlowError, FlowId, ServerConn};
 
-/// Bytes received from one side of a TCP connection in one read.
+/// Bytes received from one side of a transport, in one read or datagram.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TcpMessage {
     /// Whether the client sent the bytes.
@@ -25,9 +25,9 @@ impl LoggedMessage for TcpMessage {
     }
 }
 
-/// A TCP connection the proxy relayed without understanding its protocol.
+/// Common metadata and message log for raw transports.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TcpFlow {
+pub struct TransportFlow {
     /// Identifier.
     pub id: FlowId,
     /// The client side.
@@ -48,7 +48,7 @@ pub struct TcpFlow {
     pub timestamp_created: f64,
 }
 
-impl TcpFlow {
+impl TransportFlow {
     /// A live flow for a connection that just started.
     pub fn new(client_conn: ClientConn, server_conn: ServerConn, timestamp_created: f64) -> Self {
         Self {
@@ -64,3 +64,6 @@ impl TcpFlow {
         }
     }
 }
+
+/// A TCP connection the proxy relayed without understanding its protocol.
+pub type TcpFlow = TransportFlow;

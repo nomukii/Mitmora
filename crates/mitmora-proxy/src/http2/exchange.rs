@@ -27,6 +27,8 @@ pub(super) struct Connection {
     pub(super) context: Arc<Context>,
     pub(super) client: ClientConn,
     pub(super) destination: Destination,
+    /// The host requests get in reverse mode.
+    pub(super) host_header: Option<Bytes>,
     pub(super) servers: Servers,
 }
 
@@ -55,6 +57,9 @@ pub(super) async fn serve_stream(
     } else {
         b"http"
     });
+    if let Some(host) = &connection.host_header {
+        crate::http1::set_host_header(&mut request, host.clone());
+    }
     request.timestamp_start = Some(started);
     let server = ServerConn::new(Some(destination.address.clone()));
     let mut flow = HttpFlow::new(connection.client.clone(), server, request, started);
@@ -88,6 +93,7 @@ impl Stream {
             ));
         }
         addons.request_headers(flow).await;
+        Failure::unless_killed(flow)?;
         let limits = BodyLimits::new(&context.options);
         let streamed = match self.receive_request(flow, limits).await? {
             Some(sent) => self.receive_response(flow, sent, limits).await?,
@@ -96,6 +102,7 @@ impl Stream {
         };
         flow.live = false;
         addons.response(flow).await;
+        Failure::unless_killed(flow)?;
         if !streamed {
             let Some(response) = flow.response.as_ref() else {
                 return Err(Failure::respond(502, "An addon removed the response."));
@@ -128,6 +135,7 @@ impl Stream {
             Received::Streaming(pending) => Some(self.stream_request(flow, pending, limits).await?),
         };
         connection.context.addons.request(flow).await;
+        Failure::unless_killed(flow)?;
         if flow.response.is_some() {
             return Ok(None);
         }
@@ -176,6 +184,7 @@ impl Stream {
         response.timestamp_start = Some(now());
         flow.response = Some(response);
         self.connection.context.addons.response_headers(flow).await;
+        Failure::unless_killed(flow)?;
         let Some(response) = flow.response.as_mut() else {
             return Err(Failure::respond(502, "An addon removed the response."));
         };

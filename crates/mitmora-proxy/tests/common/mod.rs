@@ -243,6 +243,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
 pub(crate) struct Recorder {
     pub(crate) events: Mutex<Vec<String>>,
     pub(crate) flows: Mutex<Vec<HttpFlow>>,
+    /// The flows as the `request` hook saw them.
+    pub(crate) requests: Mutex<Vec<HttpFlow>>,
     pub(crate) tcp_flows: Mutex<Vec<TcpFlow>>,
 }
 
@@ -260,8 +262,9 @@ impl Addon for Recorder {
     async fn request_headers(&self, _flow: &mut HttpFlow) {
         self.events.lock().unwrap().push("request_headers".into());
     }
-    async fn request(&self, _flow: &mut HttpFlow) {
+    async fn request(&self, flow: &mut HttpFlow) {
         self.events.lock().unwrap().push("request".into());
+        self.requests.lock().unwrap().push(flow.clone());
     }
     async fn response_headers(&self, _flow: &mut HttpFlow) {
         self.events.lock().unwrap().push("response_headers".into());
@@ -341,7 +344,7 @@ pub(crate) async fn start_proxy_with_tls(
 ) -> RunningProxy {
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..options
     };
     Proxy::new(options, AddonChain::new(addons), tls)

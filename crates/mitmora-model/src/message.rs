@@ -7,8 +7,9 @@ use std::borrow::Cow;
 
 use bytes::Bytes;
 
-use crate::authority::host_port;
-use crate::{Body, Headers};
+use crate::authority::{InvalidUrl, host_port, parse_url, split_host_port};
+use crate::cookies::{SetCookie, parse_cookie_header, parse_set_cookie_header};
+use crate::{Body, Headers, urlencoded};
 
 /// An HTTP request.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +118,27 @@ impl Request {
         self.headers.get("host")
     }
 
+    /// The host named by the `Host` header (or `:authority`), else [`Request::host`]
+    /// (mitmproxy `Request.pretty_host`). A header that is not a valid authority is used as it
+    /// is, as mitmproxy does.
+    pub fn pretty_host(&self) -> Cow<'_, str> {
+        let Some(authority) = self.host_header().filter(|authority| !authority.is_empty()) else {
+            return Cow::Borrowed(&self.host);
+        };
+        let host = std::str::from_utf8(authority)
+            .ok()
+            .and_then(split_host_port)
+            .map(|(host, _)| {
+                host.strip_prefix('[')
+                    .and_then(|host| host.strip_suffix(']'))
+                    .unwrap_or(host)
+            });
+        match host {
+            Some(host) => Cow::Borrowed(host),
+            None => String::from_utf8_lossy(authority),
+        }
+    }
+
     /// The full URL built from scheme, host, port and path (mitmproxy `Request.url`).
     pub fn url(&self) -> String {
         if self.is_method("CONNECT") {
@@ -147,9 +169,41 @@ impl Request {
         )
     }
 
+    /// Points the request at another URL: sets scheme, host, port and path, and rewrites the
+    /// `Host` header and the authority if the request has them (mitmproxy `Request.url`
+    /// setter).
+    pub fn set_url(&mut self, url: &str) -> Result<(), InvalidUrl> {
+        let parts = parse_url(url)?;
+        self.scheme = parts.scheme.into();
+        self.host = parts.host;
+        self.port = parts.port;
+        self.path = parts.path.into();
+        let host = host_port(&self.scheme, &self.host, self.port);
+        if !self.authority.is_empty() {
+            self.authority = host.clone().into();
+        }
+        if self.headers.contains("host") {
+            self.headers.set("host", host);
+        }
+        Ok(())
+    }
+
     /// Replaces the raw body and updates `Content-Length` (see [`Response::set_body`]).
     pub fn set_body(&mut self, body: impl Into<Body>) {
         replace_body(&mut self.headers, &mut self.body, body.into());
+    }
+
+    /// The decoded query parameters of the path, in order (mitmproxy `Request.query`).
+    pub fn query(&self) -> Vec<(String, String)> {
+        let path = String::from_utf8_lossy(&self.path);
+        urlencoded::query_of(&path).map_or_else(Vec::new, urlencoded::parse_pairs)
+    }
+
+    /// The cookies of every `Cookie` header, in order (mitmproxy `Request.cookies`).
+    pub fn cookies(&self) -> Vec<(String, String)> {
+        header_values(&self.headers, b"cookie")
+            .flat_map(|line| parse_cookie_header(&line))
+            .collect()
     }
 }
 
@@ -177,6 +231,14 @@ impl Response {
         String::from_utf8_lossy(&self.reason)
     }
 
+    /// The cookies of every `Set-Cookie` header, one per header (mitmproxy `Response.cookies`,
+    /// see [`crate::cookies`] for how commas are handled).
+    pub fn set_cookies(&self) -> Vec<SetCookie> {
+        header_values(&self.headers, b"set-cookie")
+            .filter_map(|line| parse_set_cookie_header(&line))
+            .collect()
+    }
+
     /// Whether this is an HTTP/1.0 response.
     pub fn is_http10(&self) -> bool {
         is_version(&self.http_version, b"HTTP/1.0")
@@ -200,13 +262,21 @@ impl Response {
     }
 }
 
+/// The values of every header named `name` (ASCII case-insensitive), as lossy text.
+fn header_values<'a>(headers: &'a Headers, name: &'a [u8]) -> impl Iterator<Item = Cow<'a, str>> {
+    headers
+        .iter()
+        .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| String::from_utf8_lossy(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn request() -> Request {
         Request {
-            host: "example.com".into(),
+            host: "mitmora.com".into(),
             port: 8080,
             method: Bytes::from_static(b"GET"),
             scheme: Bytes::from_static(b"http"),
@@ -223,9 +293,78 @@ mod tests {
     }
 
     #[test]
+    fn set_url_moves_the_request_and_its_host_header() {
+        let mut request = request();
+        request.set_url("https://new.test/x?y").unwrap();
+        assert_eq!(request.url(), "https://new.test/x?y");
+        assert_eq!(request.headers.get_str("Host"), Some("new.test"));
+        assert!(
+            request.authority.is_empty(),
+            "origin-form requests stay origin-form"
+        );
+
+        let mut h2 = self::request();
+        h2.authority = Bytes::from_static(b"mitmora.com:8080");
+        h2.headers.remove("host");
+        h2.set_url("http://other.test:81/").unwrap();
+        assert_eq!(&h2.authority[..], b"other.test:81");
+        assert!(!h2.headers.contains("host"), "no Host header is added");
+        assert!(h2.set_url("not a url").is_err());
+        assert_eq!(h2.host, "other.test", "a failed set_url changes nothing");
+    }
+
+    #[test]
+    fn query_and_cookies_are_decoded_from_every_header() {
+        let mut request = request();
+        request.path = Bytes::from_static(b"/s?q=%E4%B8%AD+1&x#frag");
+        request.headers.append("Cookie", "a=1; b=2");
+        request.headers.append("cookie", "c=3");
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        assert_eq!(request.query(), pairs(&[("q", "中 1"), ("x", "")]));
+        assert_eq!(
+            request.cookies(),
+            pairs(&[("a", "1"), ("b", "2"), ("c", "3")])
+        );
+
+        let mut headers = Headers::new();
+        headers.append("Set-Cookie", "sid=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
+        headers.append("set-cookie", "theme=dark; Path=/");
+        let names: Vec<_> = Response::new(200, headers, "")
+            .set_cookies()
+            .into_iter()
+            .map(|cookie| cookie.name)
+            .collect();
+        assert_eq!(names, ["sid", "theme"]);
+    }
+
+    #[test]
     fn url_uses_host_and_non_default_port() {
-        assert_eq!(request().url(), "http://example.com:8080/a?b=1");
+        assert_eq!(request().url(), "http://mitmora.com:8080/a?b=1");
         assert_eq!(request().pretty_url(), "http://alias.test/a?b=1");
+    }
+
+    #[test]
+    fn pretty_host_prefers_the_host_header_without_its_port() {
+        let host = |header: &str| {
+            let mut request = request();
+            request.headers.set("host", header.to_owned());
+            request.pretty_host().into_owned()
+        };
+        assert_eq!(host("alias.test:8443"), "alias.test");
+        assert_eq!(host("[::1]:80"), "::1");
+        assert_eq!(
+            host("bad:port"),
+            "bad:port",
+            "used as it is, like mitmproxy"
+        );
+        assert_eq!(host(""), "mitmora.com");
+        let mut no_header = request();
+        no_header.headers.remove("host");
+        assert_eq!(no_header.pretty_host(), "mitmora.com");
     }
 
     #[test]

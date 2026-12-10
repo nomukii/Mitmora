@@ -3,13 +3,21 @@
 //! Hook names follow mitmproxy events (`requestheaders` → [`Addon::request_headers`] …).
 //! Hooks run sequentially in registration order and may modify the flow; setting
 //! `flow.response` in [`Addon::request`] answers the request without contacting the upstream
-//! server (how map-local and blocking work, as in mitmproxy).
+//! server (how map-local and blocking work, as in mitmproxy). Killing the flow
+//! ([`HttpFlow::kill`](mitmora_model::HttpFlow::kill)) in any HTTP hook from `request_headers`
+//! to `response` stops it: nothing more is forwarded, the `error` hook runs and the client
+//! connection is closed (an HTTP/2 stream is reset). Intercepting it
+//! ([`HttpFlow::intercept`](mitmora_model::HttpFlow::intercept)) in `request` or `response`
+//! holds it after the hook, once every addon ran, until the chain's [`FlowControl`] resumes or
+//! kills it.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use mitmora_model::{ClientConn, HttpFlow, ServerConn, TcpFlow};
 use mitmora_tls::ClientHello;
+
+use crate::control::FlowControl;
 
 /// Data of the [`Addon::tls_clienthello`] hook.
 #[derive(Debug, Clone)]
@@ -24,6 +32,24 @@ pub struct ClientHelloData {
     /// Pass the connection through without interception. Preset from `ignore_hosts` and
     /// `allow_hosts`; addons may change it.
     pub ignore_connection: bool,
+}
+
+/// Data of the [`Addon::tls_failed_client`] hook (FR-TLS-006).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TlsFailedData {
+    /// The client connection whose handshake failed.
+    pub client: ClientConn,
+    /// Target destination host.
+    pub host: String,
+    /// Target destination port.
+    pub port: u16,
+    /// SNI offered by the client, if any.
+    pub sni: Option<String>,
+    /// Failure description (e.g. unknown CA or certificate pinning alert).
+    pub error: String,
+    /// When the failure happened (seconds since the Unix epoch).
+    pub timestamp: f64,
 }
 
 /// An engine extension. Every hook has an empty default implementation.
@@ -44,6 +70,10 @@ pub trait Addon: Send + Sync + 'static {
 
     /// A client started a TLS handshake inside a tunnel; decides whether to intercept it.
     async fn tls_clienthello(&self, _data: &mut ClientHelloData) {}
+
+    /// The client's TLS handshake with Mitmora failed (often certificate pinning or an
+    /// untrusted CA, FR-TLS-006).
+    async fn tls_failed_client(&self, _data: &TlsFailedData) {}
 
     /// The request head was read; the body has not been read yet.
     async fn request_headers(&self, _flow: &mut HttpFlow) {}
@@ -85,10 +115,70 @@ pub trait Addon: Send + Sync + 'static {
     async fn tcp_error(&self, _flow: &mut TcpFlow) {}
 }
 
+/// A shared addon is an addon, so one instance can be registered and still be configured.
+#[async_trait]
+impl<A: Addon + ?Sized> Addon for Arc<A> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+    async fn client_connected(&self, client: &ClientConn) {
+        (**self).client_connected(client).await;
+    }
+    async fn client_disconnected(&self, client: &ClientConn) {
+        (**self).client_disconnected(client).await;
+    }
+    async fn http_connect(&self, flow: &mut HttpFlow) {
+        (**self).http_connect(flow).await;
+    }
+    async fn tls_clienthello(&self, data: &mut ClientHelloData) {
+        (**self).tls_clienthello(data).await;
+    }
+    async fn tls_failed_client(&self, data: &TlsFailedData) {
+        (**self).tls_failed_client(data).await;
+    }
+    async fn request_headers(&self, flow: &mut HttpFlow) {
+        (**self).request_headers(flow).await;
+    }
+    async fn request(&self, flow: &mut HttpFlow) {
+        (**self).request(flow).await;
+    }
+    async fn response_headers(&self, flow: &mut HttpFlow) {
+        (**self).response_headers(flow).await;
+    }
+    async fn response(&self, flow: &mut HttpFlow) {
+        (**self).response(flow).await;
+    }
+    async fn error(&self, flow: &mut HttpFlow) {
+        (**self).error(flow).await;
+    }
+    async fn websocket_start(&self, flow: &mut HttpFlow) {
+        (**self).websocket_start(flow).await;
+    }
+    async fn websocket_message(&self, flow: &mut HttpFlow) {
+        (**self).websocket_message(flow).await;
+    }
+    async fn websocket_end(&self, flow: &mut HttpFlow) {
+        (**self).websocket_end(flow).await;
+    }
+    async fn tcp_start(&self, flow: &mut TcpFlow) {
+        (**self).tcp_start(flow).await;
+    }
+    async fn tcp_message(&self, flow: &mut TcpFlow) {
+        (**self).tcp_message(flow).await;
+    }
+    async fn tcp_end(&self, flow: &mut TcpFlow) {
+        (**self).tcp_end(flow).await;
+    }
+    async fn tcp_error(&self, flow: &mut TcpFlow) {
+        (**self).tcp_error(flow).await;
+    }
+}
+
 /// The ordered list of addons the engine calls.
 #[derive(Clone, Default)]
 pub struct AddonChain {
     addons: Arc<[Arc<dyn Addon>]>,
+    control: FlowControl,
 }
 
 impl std::fmt::Debug for AddonChain {
@@ -104,7 +194,13 @@ impl AddonChain {
     pub fn new(addons: Vec<Arc<dyn Addon>>) -> Self {
         Self {
             addons: addons.into(),
+            control: FlowControl::default(),
         }
+    }
+
+    /// The handle for resuming and killing the flows addons intercept.
+    pub fn flow_control(&self) -> &FlowControl {
+        &self.control
     }
 
     /// Number of addons in the chain.
@@ -141,6 +237,12 @@ impl AddonChain {
         }
     }
 
+    pub(crate) async fn tls_failed_client(&self, data: &TlsFailedData) {
+        for addon in self.addons.iter() {
+            addon.tls_failed_client(data).await;
+        }
+    }
+
     pub(crate) async fn request_headers(&self, flow: &mut HttpFlow) {
         for addon in self.addons.iter() {
             addon.request_headers(flow).await;
@@ -151,6 +253,7 @@ impl AddonChain {
         for addon in self.addons.iter() {
             addon.request(flow).await;
         }
+        self.control.hold(flow).await;
     }
 
     pub(crate) async fn response_headers(&self, flow: &mut HttpFlow) {
@@ -163,6 +266,7 @@ impl AddonChain {
         for addon in self.addons.iter() {
             addon.response(flow).await;
         }
+        self.control.hold(flow).await;
     }
 
     pub(crate) async fn error(&self, flow: &mut HttpFlow) {

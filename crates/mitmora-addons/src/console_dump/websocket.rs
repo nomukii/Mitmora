@@ -93,7 +93,7 @@ mod tests {
 
     fn websocket_flow(websocket: WebSocketData) -> HttpFlow {
         let mut flow = flow(None);
-        flow.server_conn.address = Some(("example.com".into(), 80));
+        flow.server_conn.address = Some(("mitmora.com".into(), 80));
         flow.websocket = Some(websocket);
         flow
     }
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(
             dump(3).format_websocket_message(&flow),
             [
-                "127.0.0.1:59519 <- WebSocket text message <- example.com:80/",
+                "127.0.0.1:59519 <- WebSocket text message <- mitmora.com:80/",
                 "    hi there"
             ]
         );
@@ -128,7 +128,7 @@ mod tests {
         let lines = dump(1).format_websocket_end(&websocket_flow(closed(1006, "")));
         assert_eq!(
             lines,
-            ["Error in WebSocket connection to example.com:80: WebSocket Error: ABNORMAL_CLOSURE"]
+            ["Error in WebSocket connection to mitmora.com:80: WebSocket Error: ABNORMAL_CLOSURE"]
         );
         let error = close_error(&closed(4000, "x"), "x");
         assert_eq!(error, "UNKNOWN_ERROR=4000 (reason: x)");

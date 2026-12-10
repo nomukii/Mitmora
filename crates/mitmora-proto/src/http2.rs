@@ -225,16 +225,16 @@ mod tests {
 
     #[test]
     fn received_requests_take_host_and_port_from_the_authority() {
-        let parts = h2_request("https://example.com/a?b=1", &[("cookie", "a=1")]);
+        let parts = h2_request("https://mitmora.com/a?b=1", &[("cookie", "a=1")]);
         let request = request_from_h2(&parts).unwrap();
-        assert_eq!((request.host.as_str(), request.port), ("example.com", 443));
-        assert_eq!(&request.authority[..], b"example.com");
+        assert_eq!((request.host.as_str(), request.port), ("mitmora.com", 443));
+        assert_eq!(&request.authority[..], b"mitmora.com");
         assert_eq!(&request.path[..], b"/a?b=1");
         assert!(request.is_http2());
-        assert_eq!(request.url(), "https://example.com/a?b=1");
+        assert_eq!(request.url(), "https://mitmora.com/a?b=1");
         assert_eq!(request.headers.get("cookie"), Some(&b"a=1"[..]));
 
-        let explicit = request_from_h2(&h2_request("http://example.com:8080/", &[])).unwrap();
+        let explicit = request_from_h2(&h2_request("http://mitmora.com:8080/", &[])).unwrap();
         assert_eq!(explicit.port, 8080);
     }
 
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn downgraded_requests_get_a_host_header_one_cookie_and_framing() {
         let parts = h2_request(
-            "https://example.com/",
+            "https://mitmora.com/",
             &[("cookie", "a=1"), ("cookie", "b=2")],
         );
         let request = request_from_h2(&parts).unwrap();
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(
             fields,
             [
-                (&b"Host"[..], &b"example.com"[..]),
+                (&b"Host"[..], &b"mitmora.com"[..]),
                 (b"cookie", b"a=1; b=2"),
                 (b"content-length", b"5"),
             ]
@@ -313,7 +313,7 @@ mod tests {
             Some(&b"chunked"[..])
         );
 
-        let mut get = request_from_h2(&h2_request("https://example.com/", &[])).unwrap();
+        let mut get = request_from_h2(&h2_request("https://mitmora.com/", &[])).unwrap();
         get.method = Bytes::from_static(b"GET");
         assert!(
             !downgrade_request(&get, Some(0))

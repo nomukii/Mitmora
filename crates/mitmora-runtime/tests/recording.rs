@@ -31,7 +31,7 @@ async fn proxied_flow_is_recorded_with_response() {
             .unwrap();
     });
     let options = Options {
-        listen_port: 0,
+        listen_port: Some(0),
         ..Options::default()
     };
     let runtime = Runtime::build(RuntimeConfig {

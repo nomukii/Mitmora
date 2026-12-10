@@ -16,19 +16,25 @@
 
 mod body;
 mod clock;
+mod control;
 mod error;
 mod hooks;
 mod http1;
 mod http2;
 mod ignore;
+mod mode;
 mod options;
+mod replay;
+mod route;
 mod server;
 mod stream;
 mod tcp;
 mod tls;
 
+pub use control::FlowControl;
 pub use error::Error;
-pub use hooks::{Addon, AddonChain, ClientHelloData};
+pub use hooks::{Addon, AddonChain, ClientHelloData, TlsFailedData};
+pub use mode::{Mode, ModeError, ModeSpec, Scheme, ServerSpec, Transport};
 pub use options::{Options, parse_size};
-pub use server::{Proxy, RunningProxy};
+pub use server::{Proxy, RunningProxy, RunningServer};
 pub use tls::TlsSettings;

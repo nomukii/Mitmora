@@ -153,7 +153,7 @@ async fn allow_hosts_pass_through_everything_else() {
     let server_ca = authority("test server CA");
     let upstream = Upstream::start_tls(Arc::new(|_| ok("direct")), &server_ca).await;
     let options = Options {
-        allow_hosts: vec![r"example\.com".to_owned()],
+        allow_hosts: vec![r"mitmora\.com".to_owned()],
         ..Options::default()
     };
     let proxy = InterceptingProxy::start(options, vec![], RootCertStore::empty()).await;
@@ -206,7 +206,7 @@ async fn plain_http_inside_a_tunnel_is_proxied() {
 
     let mut client = Client::tunnel(&proxy, &format!("127.0.0.1:{}", upstream.port)).await;
     client
-        .send(b"GET /inside HTTP/1.1\r\nHost: example.com\r\n\r\n")
+        .send(b"GET /inside HTTP/1.1\r\nHost: mitmora.com\r\n\r\n")
         .await;
     let response = client.response("GET").await;
 
@@ -236,4 +236,49 @@ async fn connect_to_an_unreachable_server_is_refused_with_502() {
     assert_eq!(response.status_code, 502);
     assert!(client.is_closed().await);
     proxy.shutdown().await;
+}
+
+/// Sends every request to `target` instead, like mitmproxy map-remote.
+struct Redirect {
+    target: String,
+}
+
+#[async_trait]
+impl Addon for Redirect {
+    fn name(&self) -> &str {
+        "redirect"
+    }
+    async fn request(&self, flow: &mut mitmora_model::HttpFlow) {
+        flow.request.set_url(&self.target).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn requests_redirected_inside_a_tunnel_reach_the_new_destination() {
+    let server_ca = authority("test server CA");
+    let original = Upstream::start_tls(Arc::new(|_| ok("original")), &server_ca).await;
+    let other = Upstream::start(Arc::new(|_| ok("redirected"))).await;
+    let target = format!("http://127.0.0.1:{}/elsewhere", other.port);
+    let proxy = InterceptingProxy::start(
+        Options::default(),
+        vec![Arc::new(Redirect { target })],
+        roots(&server_ca),
+    )
+    .await;
+
+    let tunnel = Client::tunnel(&proxy.proxy, &format!("127.0.0.1:{}", original.port)).await;
+    let mut client = tunnel
+        .start_tls(proxy.client_roots.clone(), "localhost")
+        .await
+        .unwrap();
+    client.send(GET).await;
+
+    assert_eq!(client.response("GET").await.body.as_bytes(), b"redirected");
+    let head = other.request_heads()[0].clone();
+    assert!(head.starts_with("GET /elsewhere HTTP/1.1\r\n"), "{head}");
+    assert!(
+        head.contains(&format!("Host: 127.0.0.1:{}", other.port)),
+        "{head}"
+    );
+    proxy.proxy.shutdown().await;
 }

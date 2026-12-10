@@ -1,30 +1,89 @@
 //! Runtime assembly and service layer for Mitmora (layer L4).
 //!
-//! Builds options, CA, store, addons, proxy and capture from configuration and exposes the
-//! service traits used by the native UI, the MCP server and the CLI.
-//!
-//! Current scope: assembles the certificate authority, the proxy engine, the flow store (fed by
-//! a recorder addon, ADR-0006) and the optional console dump. Service traits arrive with M5.
+//! Builds options, CA, store, bundled plugins, addons and proxy from configuration and exposes
+//! the service traits ([`FlowService`], [`ModeService`], [`OptionService`], [`SystemService`],
+//! [`EventService`], [`PluginService`]) used in-process by the native UI, the MCP server and
+//! the CLI (ADR-0009, ADR-0010).
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod application_update;
+mod backend;
 mod ca;
+mod capture;
+mod flow_file;
+mod intercept;
+mod plugins;
 mod recorder;
+mod replay;
+mod selftest;
+pub mod service;
+mod settings;
 
+use std::future::Future;
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-pub use mitmora_addons::DumpOptions;
-use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
+pub use application_update::{ApplicationUpdate, PROJECT_URL};
+pub use capture::dns_message_summary;
+pub use flow_file::FlowRecording;
+pub use mitmora_addons::rules::Error as RuleError;
+pub use mitmora_addons::{
+    ConsoleDump, DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules,
+};
+/// The official registry enabled by the desktop application.
+pub const OFFICIAL_PLUGIN_REPOSITORY: &str =
+    "https://raw.githubusercontent.com/nomukii/Mitmora-Plugins/main/index.json";
+pub use mitmora_capture::CaptureProcess;
+pub use mitmora_formats::mitm::read_flow as read_mitm_flow;
+#[cfg(windows)]
+pub use mitmora_platform::show_native_window;
+pub use mitmora_platform::{
+    CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataPaths, Elevation, FontDiscovery,
+    ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard, SingleInstanceOutcome,
+    SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot, UnsupportedCertTrust,
+    UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust, default_elevation,
+    default_root, default_system_proxy, detect_existing_upstream, mitmproxy_dir, show_fatal_error,
+};
+pub use mitmora_plugins::{
+    BuiltinPlugin, FlowHookHandler, InstallTrust, PackageError, inspect_archive,
+    install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
+};
 pub use mitmora_proxy::{Options, RunningProxy};
-pub use mitmora_store::{FlowStore, StoreEvent, StoreLimits};
-use mitmora_tls::CertStore;
+pub use mitmora_store::{FlowStore, SpillConfig, StoreEvent, StoreLimits};
 
 pub use crate::ca::CaSource;
-use crate::recorder::StoreRecorder;
+pub use crate::intercept::Interception;
+pub use crate::replay::ReplayError;
+pub use crate::selftest::{SelftestCheck, SelftestReport, run_selftest};
+pub use crate::service::{
+    Action, ActionGroup, BusEvent, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, ContentLine,
+    ContentSpan, ContentTokenKind, ContentViewInfo, ContentViewOutput, Descriptor, EventService,
+    ExportFormat, ExtensionPointName, FilterErrorKind, FilterParseError, FlowAccess, FlowDiff,
+    FlowFileFormat, FlowFileImportSummary, FlowPatch, FlowService, HeaderDiff, HostPattern,
+    InstallPreview, KeymapDecl, KeymapFile, LoadedKeymap, LoadedLocale, LoadedTheme, LocalId,
+    LocaleDecl, MCP_RESTRICTED_OPTIONS, MessageBus, MessagePatch, ModeService, ModeState,
+    ModeStatus, OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue, Permissions,
+    PluginId, PluginKind, PluginLogEntry, PluginLogLevel, PluginService, PluginStatus,
+    PluginSummary, PluginUpdate, RawExtension, RepositoryIndex, RepositoryPlugin, ScriptLimits,
+    ServiceError, Shortcut, SystemProxyStatus, SystemService, Text, TextTone, ThemeDecl,
+    TlsFailureRecord, UiNode,
+};
+
+use crate::backend::ModeTracker;
+use crate::plugins::{PluginManager, PluginManagerConfig};
+use crate::recorder::{StoreRecorder, TlsFailureLog};
+use crate::replay::Replayer;
+use mitmora_addons::Intercept;
+use mitmora_contentview::Registry as ContentViewRegistry;
+use mitmora_filter::Filter;
+use mitmora_model::{FlowId, HttpFlow};
+use mitmora_proxy::{Addon, AddonChain, ModeSpec, Proxy, TlsSettings};
+use mitmora_tls::CertStore;
 
 /// An error building or starting the runtime.
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +95,12 @@ pub enum Error {
     /// Generating the certificate authority failed.
     #[error(transparent)]
     Tls(#[from] mitmora_tls::Error),
+    /// A rule option is invalid.
+    #[error(transparent)]
+    Rules(#[from] RuleError),
+    /// The intercept filter is invalid.
+    #[error("invalid intercept filter: {0}")]
+    Intercept(#[from] mitmora_filter::ParseError),
     /// A CA file could not be read or written.
     #[error("cannot access {}: {source}", path.display())]
     CaFile {
@@ -71,44 +136,391 @@ impl std::fmt::Debug for ConsoleConfig {
 }
 
 /// Everything needed to build a [`Runtime`].
-#[derive(Debug, Default)]
 pub struct RuntimeConfig {
     /// Proxy options.
     pub options: Options,
+    /// Rewrite rules (map local, map remote, …).
+    pub rules: RuleOptions,
+    /// The filter of flows to intercept (mitmproxy `intercept`); `None` intercepts nothing.
+    pub intercept: Option<String>,
+    /// Domain served by the CA certificate onboarding page (default `mitmora.local`, FR-TLS-010).
+    pub onboarding_host: String,
+    /// Bundled plugins the application adds to Mitmora's own.
+    pub plugins: Vec<Arc<dyn BuiltinPlugin>>,
+    /// Managed directory where installed external plugins live (`<dir>/<plugin_id>/`).
+    pub plugins_dir: Option<PathBuf>,
+    /// Directory where external plugins store private KV data (`<dir>/<plugin_id>.kv.json`).
+    pub plugin_data_dir: Option<PathBuf>,
+    /// An optional built-in plugin registry, checked only at the user's request.
+    pub official_plugin_repository: Option<String>,
+    /// Additional external plugin directories loaded in-place (development mode `--plugin <dir>`).
+    pub dev_plugin_dirs: Vec<PathBuf>,
+    /// Resource limits enforced on every QuickJS script plugin runtime.
+    pub script_limits: ScriptLimits,
     /// Where the certificate authority for TLS interception comes from.
     pub ca: CaSource,
     /// Flow store capacity.
     pub store_limits: StoreLimits,
+    /// Optional disk spilling configuration for large bodies (ADR-0006).
+    pub spill: Option<SpillConfig>,
+    /// System font discovery provider (injected by apps; defaults to [`SystemFonts`]).
+    pub fonts: Arc<dyn FontDiscovery>,
+    /// Optional OS system proxy backend + recovery file (disabled in default config so tests never
+    /// modify host proxy settings).
+    pub system_proxy: Option<(Box<dyn SystemProxy>, PathBuf)>,
+    /// OS certificate trust store provider (defaults to [`UnsupportedCertTrust`] in tests).
+    pub cert_trust: Box<dyn CertTrust>,
+    /// LAN IP discovery provider.
+    pub net_info: Arc<dyn NetInfo>,
+    /// Process elevation provider.
+    pub elevation: Arc<dyn Elevation>,
+    /// Data directory shown to the user (CA, `wireguard.conf`, plugins); `None` when ephemeral.
+    pub data_dir: Option<PathBuf>,
+    /// Optional marker file tracking whether first-run onboarding has been completed.
+    pub onboarding_marker: Option<PathBuf>,
     /// Console output; `None` disables it.
     pub console: Option<ConsoleConfig>,
+    /// Optional recording that receives each completed flow independently of the store capacity.
+    pub recording: Option<Arc<FlowRecording>>,
+    /// Where user settings persist across restarts (`settings.json`); `None` keeps them in
+    /// memory only.
+    pub settings_file: Option<PathBuf>,
 }
 
-/// The assembled application backend.
-#[derive(Debug)]
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            options: Options::default(),
+            rules: RuleOptions::default(),
+            intercept: None,
+            onboarding_host: DEFAULT_ONBOARDING_HOST.to_owned(),
+            plugins: Vec::new(),
+            plugins_dir: None,
+            plugin_data_dir: None,
+            official_plugin_repository: None,
+            dev_plugin_dirs: Vec::new(),
+            script_limits: ScriptLimits::default(),
+            ca: CaSource::default(),
+            store_limits: StoreLimits::default(),
+            spill: None,
+            fonts: Arc::new(SystemFonts),
+            system_proxy: None,
+            cert_trust: Box::new(UnsupportedCertTrust),
+            net_info: Arc::new(SystemNetInfo),
+            elevation: Arc::new(UnsupportedElevation),
+            data_dir: None,
+            onboarding_marker: None,
+            console: None,
+            recording: None,
+            settings_file: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for RuntimeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeConfig")
+            .field("options", &self.options)
+            .field("rules", &self.rules)
+            .field("intercept", &self.intercept)
+            .field("onboarding_host", &self.onboarding_host)
+            .field("plugins", &self.plugins.len())
+            .field("ca", &self.ca)
+            .field("store_limits", &self.store_limits)
+            .field("spill", &self.spill)
+            .field("console", &self.console)
+            .field("recording", &self.recording.is_some())
+            .finish()
+    }
+}
+
+/// The assembled application backend implementing all service traits.
 pub struct Runtime {
     proxy: Proxy,
     store: Arc<FlowStore>,
+    recording: Option<Arc<FlowRecording>>,
+    interception: Interception,
+    replayer: Replayer,
+    plugins: Arc<PluginManager>,
+    bus: MessageBus,
+    tls_failures: Arc<TlsFailureLog>,
+    content_views: Arc<ContentViewRegistry>,
+    options_state: Mutex<Options>,
+    modes: Mutex<ModeTracker>,
+    mode_changes: tokio::sync::Mutex<()>,
+    ca_pem: String,
+    ca_der: Vec<u8>,
+    ca_p12: Result<Vec<u8>, String>,
+    ca_dir: Option<PathBuf>,
+    onboarding_host: String,
+    fonts: Arc<dyn FontDiscovery>,
+    system_proxy: Option<ManagedSystemProxy<Box<dyn SystemProxy>>>,
+    detected_upstream: Mutex<Option<String>>,
+    cert_trust: Box<dyn CertTrust>,
+    net_info: Arc<dyn NetInfo>,
+    elevation: Arc<dyn Elevation>,
+    data_dir: Option<PathBuf>,
+    onboarding_marker: Option<PathBuf>,
+    onboarding_done: Mutex<bool>,
+    settings: settings::SettingsFile,
+}
+
+impl std::fmt::Debug for Runtime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Runtime")
+            .field("options", self.proxy.options())
+            .field("onboarding_host", &self.onboarding_host)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Runtime {
-    /// Builds the engine, store and built-in addons. Loads (or creates) the CA and reads the
-    /// operating system's root certificates.
+    /// Official plugin index used alongside user-configured repositories.
+    pub fn official_plugin_repository(&self) -> Option<&str> {
+        self.plugins.official_repository()
+    }
+
+    /// Verifies that an archive in the official `com.mitmora` namespace is listed in the
+    /// official plugin index (`index_url`). Blocking; used by the CLI before installing.
+    pub fn verify_official_plugin_archive(
+        path: &Path,
+        index_url: &str,
+    ) -> Result<(), ServiceError> {
+        let preview = inspect_archive(path)
+            .map_err(|e| ServiceError::new("invalid_plugin_archive", e.to_string()))?;
+        let fetcher = plugins::fetcher::RuntimePluginFetcher::new();
+        plugins::official::verify(&fetcher, index_url, path, &preview)
+    }
+
+    /// Checks GitHub for a newer stable application release. Call from a blocking worker.
+    pub fn check_application_update(
+        &self,
+        current: &str,
+    ) -> Result<ApplicationUpdate, ServiceError> {
+        application_update::check(self.plugins.fetcher(), current)
+    }
+
+    /// Builds the engine, store, bundled plugins and built-in addons. Loads (or creates) the CA
+    /// and reads the operating system's root certificates.
     pub fn build(config: RuntimeConfig) -> Result<Self, Error> {
+        // Validate base rule options upfront before wiring the dynamic plugin manager.
+        let _ = Rules::new(&config.rules)?;
+        let intercept_filter = config.intercept.as_deref().map(Filter::parse).transpose()?;
+        let intercept = Arc::new(Intercept::new(intercept_filter));
+        let settings = settings::SettingsFile::load(config.settings_file);
+        let saved = settings.snapshot();
+        let options = settings::with_saved_options(config.options, &saved.options);
+        let ca_dir = match &config.ca {
+            CaSource::Directory { dir, .. } => Some(dir.clone()),
+            CaSource::Ephemeral => None,
+        };
+        let ca = config.ca.load()?;
+        let ca_pem = ca.certificate_pem();
+        let ca_der = ca.certificate_der().as_ref().to_vec();
+        let ca_p12 = ca.certificate_pkcs12("").map_err(|e| e.to_string());
+        let onboarding = Onboarding::new(config.onboarding_host.clone(), ca_pem.clone());
         let tls = TlsSettings {
-            certificates: Arc::new(CertStore::new(config.ca.load()?)),
+            certificates: Arc::new(CertStore::new(ca)),
             trusted_roots: mitmora_tls::trusted_roots(),
         };
-        let store = Arc::new(FlowStore::new(config.store_limits));
-        let mut addons: Vec<Arc<dyn Addon>> = Vec::new();
+        let store = Arc::new(FlowStore::with_spill(config.store_limits, config.spill));
+        let bus = MessageBus::new();
+        let tls_failures = Arc::new(TlsFailureLog::default());
+        let plugins = Arc::new(PluginManager::new(PluginManagerConfig {
+            onboarding,
+            rule_options: config.rules,
+            intercept: Arc::clone(&intercept),
+            bundled_extras: config.plugins,
+            plugins_dir: config.plugins_dir,
+            data_dir: config.plugin_data_dir,
+            official_repository: config.official_plugin_repository,
+            saved: saved.plugins,
+            dev_dirs: config.dev_plugin_dirs,
+            script_limits: config.script_limits,
+            bus: bus.clone(),
+        }));
+        // Plugins change flows before the console and the store see them.
+        let mut addons: Vec<Arc<dyn Addon>> = vec![plugins.flow_hooks()];
         if let Some(console) = config.console {
-            addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
-                console.options,
-                console.output,
-            )));
+            addons.push(Arc::new(ConsoleDump::new(console.options, console.output)));
         }
-        addons.push(Arc::new(StoreRecorder::new(Arc::clone(&store))));
-        let proxy = Proxy::new(config.options, AddonChain::new(addons), tls)?;
-        Ok(Self { proxy, store })
+        addons.push(Arc::new(
+            StoreRecorder::new(Arc::clone(&store), bus.clone(), Arc::clone(&tls_failures))
+                .with_recording(config.recording.clone()),
+        ));
+        let initial_modes = ModeTracker::with_configured(&options.mode);
+        let options_state = Mutex::new(options.clone());
+        let proxy = Proxy::new(options, AddonChain::new(addons), tls)?;
+        let control = proxy.flow_control().clone();
+        let interception = Interception::new(intercept, control, Arc::clone(&store));
+        let replayer = Replayer::new(proxy.clone(), Arc::clone(&store));
+        let system_proxy = config.system_proxy.map(|(backend, restore)| {
+            let mgr = ManagedSystemProxy::new(backend, restore);
+            // Crash recovery (FR-SYS-002): restore any proxy left behind by an abnormal exit.
+            match mgr.recover_if_dirty() {
+                Ok(true) => tracing::info!("recovered system proxy left behind by previous run"),
+                Ok(false) => {}
+                Err(err) => tracing::warn!(%err, "failed to recover previous system proxy"),
+            }
+            mgr
+        });
+        let onboarding_done = config
+            .onboarding_marker
+            .as_ref()
+            .is_none_or(|p| p.is_file());
+        Ok(Self {
+            proxy,
+            store,
+            recording: config.recording,
+            interception,
+            replayer,
+            plugins,
+            bus,
+            tls_failures,
+            content_views: Arc::new(ContentViewRegistry::builtin()),
+            options_state,
+            modes: Mutex::new(initial_modes),
+            mode_changes: tokio::sync::Mutex::new(()),
+            ca_pem,
+            ca_der,
+            ca_p12,
+            ca_dir,
+            onboarding_host: config.onboarding_host,
+            fonts: config.fonts,
+            system_proxy,
+            detected_upstream: Mutex::new(None),
+            cert_trust: config.cert_trust,
+            net_info: config.net_info,
+            elevation: config.elevation,
+            data_dir: config.data_dir,
+            onboarding_marker: config.onboarding_marker,
+            onboarding_done: Mutex::new(onboarding_done),
+            settings,
+        })
+    }
+
+    pub(crate) fn primary_listen_addr(&self) -> String {
+        for mode in ModeService::modes(self) {
+            if mode.state == ModeState::Running
+                && ModeSpec::parse(&mode.spec).is_ok_and(|spec| {
+                    matches!(
+                        spec.mode(),
+                        mitmora_proxy::Mode::Regular | mitmora_proxy::Mode::Upstream(_)
+                    )
+                })
+                && let Some(addr) = mode.listen_addr
+            {
+                return addr.to_string();
+            }
+        }
+        let opts = self
+            .options_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let port = opts.listen_port.unwrap_or(8080);
+        format!("{}:{port}", opts.listen_host)
+    }
+
+    /// Starts an upstream-chained proxy mode forwarding to `upstream_url` (e.g. an existing
+    /// Clash/VPN proxy detected before Mitmora enabled the system proxy, FR-MODE-004).
+    pub async fn start_chained_upstream(
+        &self,
+        upstream_url: &str,
+    ) -> Result<ModeStatus, ServiceError> {
+        let spec = format!("upstream:{upstream_url}");
+        ModeService::start_mode(self, &spec).await
+    }
+
+    /// Invokes a loaded script plugin's registered handler (e.g. `mcpTool`, `cliCommand`,
+    /// `codeGenerator`, `exporter`, `importer`, `bodyCodec`, `filterPredicate`, `ruleType`).
+    pub async fn call_plugin_extension(
+        &self,
+        plugin_id: &PluginId,
+        category: &str,
+        id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, ServiceError> {
+        let host = self.plugins.host();
+        host.call_script_extension(plugin_id, category, id, payload)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Invokes a script plugin's `mitmora.contentView` extension.
+    pub async fn invoke_plugin_content_view(
+        &self,
+        plugin_id: &PluginId,
+        id: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Result<ContentViewOutput, ServiceError> {
+        let host = self.plugins.host();
+        host.invoke_content_view(plugin_id, id, content_type, body)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Invokes a script plugin's declarative UI render callback (`mitmora.flowDetailTab` /
+    /// `mitmora.toolWindow`).
+    pub async fn invoke_plugin_ui(
+        &self,
+        plugin_id: &PluginId,
+        id: &str,
+        context: &serde_json::Value,
+    ) -> Result<UiNode, ServiceError> {
+        let host = self.plugins.host();
+        host.invoke_ui_render(plugin_id, id, context)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Spawns a background task forwarding [`BusEvent`]s to script plugins declaring
+    /// `mitmora.listener` extensions.
+    pub fn spawn_plugin_event_bridge(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let runtime = Arc::clone(self);
+        let mut rx = self.bus.subscribe();
+        tokio::spawn(async move {
+            while let Ok(event) = rx.recv().await {
+                let host = runtime.plugins.host();
+                host.dispatch_bus_event(&event).await;
+            }
+        })
+    }
+
+    /// Spawns a dev-mode hot reload watcher over all configured `--plugin <dir>` directories
+    /// (FR-PLUG-015).
+    pub fn spawn_dev_plugin_watcher(
+        self: &Arc<Self>,
+        interval: Duration,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let dirs = self.plugins.dev_dirs();
+        if dirs.is_empty() {
+            return None;
+        }
+        let runtime = Arc::clone(self);
+        Some(mitmora_plugins::spawn_dev_watcher(
+            dirs,
+            interval,
+            move || {
+                tracing::info!("dev plugin files changed; reloading plugins");
+                runtime.plugins.reload();
+            },
+        ))
+    }
+
+    /// Interception: the filter, and the flows held by it.
+    pub fn interception(&self) -> &Interception {
+        &self.interception
+    }
+
+    /// Replays a stored HTTP flow (FR-ACT-002): checks it and marks it as replaying now; the
+    /// returned future sends the request and yields the flow as it ended. Replays take turns,
+    /// in the order their futures start; the store follows each one through the hooks.
+    pub fn replay(
+        &self,
+        id: FlowId,
+    ) -> Result<impl Future<Output = HttpFlow> + Send + 'static, ReplayError> {
+        self.replayer.replay(id)
     }
 
     /// The flow store.
@@ -116,13 +528,42 @@ impl Runtime {
         &self.store
     }
 
-    /// The proxy options in effect.
+    /// The initial proxy options the engine was created with.
     pub fn options(&self) -> &Options {
         self.proxy.options()
     }
 
-    /// Starts the proxy server.
+    /// Starts all configured proxy servers and returns a handle to shut them down.
     pub async fn start(&self) -> Result<RunningProxy, Error> {
         Ok(self.proxy.start().await?)
+    }
+
+    /// Starts every configured mode through [`ModeService`], recording their live addresses so
+    /// the UI and MCP can inspect and toggle them individually.
+    pub async fn start_managed_modes(&self) -> Vec<ModeStatus> {
+        let specs: Vec<String> = self
+            .options_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mode
+            .clone();
+        for spec in specs {
+            let _ = ModeService::start_mode(self, &spec).await;
+        }
+        ModeService::modes(self)
+    }
+
+    /// Shuts down all mode servers started through [`ModeService`] or
+    /// [`Runtime::start_managed_modes`].
+    pub async fn stop_all_modes(&self) {
+        let _change = self.mode_changes.lock().await;
+        let servers = self
+            .modes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_all_running();
+        for server in servers {
+            server.shutdown().await;
+        }
     }
 }

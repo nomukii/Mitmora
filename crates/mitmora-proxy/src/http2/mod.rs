@@ -20,12 +20,15 @@ mod servers;
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+
 use mitmora_model::{ClientConn, Headers};
 use tokio::task::JoinSet;
 
 use self::exchange::{Connection, serve_stream};
 use self::servers::Servers;
 use crate::http1::{Destination, Upstream};
+use crate::route::Route;
 use crate::server::Context;
 use crate::stream::BoxStream;
 
@@ -38,12 +41,13 @@ const CONNECTION_WINDOW: u32 = 4 << 20;
 const MAX_CONCURRENT_STREAMS: u32 = 100;
 
 /// Serves the HTTP/2 client connection `stream` until it closes. Requests go to
-/// `destination`, starting with the `preconnected` server connection if there is one.
+/// `destination` along `route`, with `host_header` as their host in reverse mode, starting with
+/// the `preconnected` server connection if there is one.
 pub(crate) async fn serve(
     context: Arc<Context>,
     stream: BoxStream,
     client: ClientConn,
-    destination: Destination,
+    (destination, route, host_header): (Destination, Route, Option<Bytes>),
     preconnected: Option<Upstream>,
 ) {
     let handshake = h2::server::Builder::new()
@@ -62,8 +66,9 @@ pub(crate) async fn serve(
     let connection = Arc::new(Connection {
         context,
         client,
-        servers: Servers::new(destination.clone(), preconnected),
+        servers: Servers::new(destination.clone(), route, preconnected),
         destination,
+        host_header,
     });
     let mut streams = JoinSet::new();
     loop {

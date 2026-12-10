@@ -274,9 +274,9 @@ mod tests {
 
     #[test]
     fn parses_sni_alpn_versions_and_suites() {
-        let data = client_hello("example.com", &[b"h2", b"http/1.1"], 16 * 1024);
+        let data = client_hello("mitmora.com", &[b"h2", b"http/1.1"], 16 * 1024);
         let hello = parse_client_hello(&data).unwrap().unwrap();
-        assert_eq!(hello.server_name.as_deref(), Some("example.com"));
+        assert_eq!(hello.server_name.as_deref(), Some("mitmora.com"));
         assert_eq!(hello.alpn_protocols, [b"h2".to_vec(), b"http/1.1".to_vec()]);
         assert_eq!(hello.supported_versions, [0x0304, 0x0303]);
         assert_eq!(hello.cipher_suites, [0x1301, 0xc02f]);
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn client_hello_may_span_records_and_arrive_in_pieces() {
-        let data = client_hello("example.com", &[b"http/1.1"], 20);
+        let data = client_hello("mitmora.com", &[b"http/1.1"], 20);
         for end in 0..data.len() {
             assert_eq!(
                 parse_client_hello(&data[..end]),
@@ -301,14 +301,14 @@ mod tests {
         assert!(!starts_like_tls_record(b"GET / HTTP/1.1"));
         assert!(starts_like_tls_record(&[0x16, 0x03, 0x01]));
         assert!(parse_client_hello(b"GET / HTTP/1.1\r\n\r\n").is_err());
-        let mut data = client_hello("example.com", &[], 1024);
+        let mut data = client_hello("mitmora.com", &[], 1024);
         data[5] = 0x02; // ServerHello
         assert!(parse_client_hello(&data).is_err());
     }
 
     #[test]
     fn arbitrary_bytes_never_panic() {
-        let data = client_hello("example.com", &[b"h2"], 30);
+        let data = client_hello("mitmora.com", &[b"h2"], 30);
         for index in 0..data.len() {
             let mut mutated = data.clone();
             mutated[index] ^= 0xff;

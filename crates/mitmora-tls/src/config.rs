@@ -149,8 +149,8 @@ mod tests {
 
     fn intercepting_server(authority: &CertificateAuthority) -> Arc<ServerConfig> {
         let spec = LeafSpec {
-            common_name: Some("example.com".to_owned()),
-            alt_names: vec![AltName::from_host("example.com")],
+            common_name: Some("mitmora.com".to_owned()),
+            alt_names: vec![AltName::from_host("mitmora.com")],
             organization: None,
         };
         let leaf = authority.issue(&spec).unwrap();
@@ -162,7 +162,7 @@ mod tests {
         client: Arc<ClientConfig>,
         server: Arc<ServerConfig>,
     ) -> Result<Option<Vec<u8>>, rustls::Error> {
-        let name = ServerName::try_from("example.com").unwrap();
+        let name = ServerName::try_from("mitmora.com").unwrap();
         let mut client = ClientConnection::new(client, name)?;
         let mut server = ServerConnection::new(server)?;
         while client.is_handshaking() || server.is_handshaking() {

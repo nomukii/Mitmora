@@ -14,9 +14,14 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+bytes.workspace = true
+mitmora-filter.workspace = true
 mitmora-model.workspace = true
 mitmora-proto.workspace = true
 mitmora-proxy.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 
 [dev-dependencies]

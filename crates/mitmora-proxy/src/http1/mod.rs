@@ -18,6 +18,8 @@ mod connect;
 mod forward;
 mod intercept;
 mod request;
+mod reverse;
+mod socks5;
 mod transfer;
 mod tunnel;
 mod upstream;
@@ -41,10 +43,13 @@ use self::transfer::write_body;
 use self::wire::Conn;
 use crate::body::{BodyLimits, Received, receive};
 use crate::clock::now;
+use crate::mode::{Mode, ModeSpec};
+use crate::route::Route;
 use crate::server::Context;
 use crate::stream::BoxStream;
 
 pub(crate) use self::request::Failure;
+pub(crate) use self::reverse::set_host_header;
 pub(crate) use self::transfer::{Http1Body, Http1Sink, announced_length};
 pub(crate) use self::upstream::Upstream;
 
@@ -78,10 +83,38 @@ impl Destination {
         })
     }
 
-    /// Whether `server` is a connection to this destination.
-    fn is_served_by(&self, server: &ServerConn) -> bool {
-        server.address.as_ref() == Some(&self.address)
-            && server.tls.is_some() == self.server_name.is_some()
+    /// Where a request goes: to `established` (a tunnel's destination, which keeps its
+    /// server name) while the request still targets it, else to the request's own host and
+    /// port, which an addon may have changed (map remote). Like mitmproxy, the connection is
+    /// chosen per request.
+    pub(crate) fn for_request(
+        request: &Request,
+        established: Option<&Destination>,
+    ) -> Result<Self, Failure> {
+        match established {
+            Some(destination) if destination.is_target_of(request) => Ok(destination.clone()),
+            _ => Self::of(request),
+        }
+    }
+
+    fn is_target_of(&self, request: &Request) -> bool {
+        let (host, port) = &self.address;
+        host.eq_ignore_ascii_case(&request.host)
+            && *port == request.port
+            && self.server_name.is_some() == (&request.scheme[..] == b"https")
+    }
+
+    /// Whether requests to this destination can go over `upstream`: a connection to it, or
+    /// (for plain HTTP) to the upstream proxy that forwards them.
+    fn is_served_by(&self, upstream: &Upstream) -> bool {
+        let server = &upstream.info;
+        match upstream.forwarding {
+            Some(_) => self.server_name.is_none(),
+            None => {
+                server.address.as_ref() == Some(&self.address)
+                    && server.tls.is_some() == self.server_name.is_some()
+            }
+        }
     }
 }
 
@@ -123,6 +156,10 @@ fn reusable(request: &Request, response: &Response, size: BodySize) -> bool {
 /// State of one client connection.
 pub(crate) struct Session {
     context: Arc<Context>,
+    /// The mode of the server the client connected to.
+    mode: Arc<ModeSpec>,
+    /// How servers are reached in this mode.
+    route: Route,
     client: Conn<BoxStream>,
     client_info: ClientConn,
     upstream: Option<Upstream>,
@@ -131,9 +168,17 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(context: Arc<Context>, stream: BoxStream, client_info: ClientConn) -> Self {
+    pub(crate) fn new(
+        context: Arc<Context>,
+        mode: Arc<ModeSpec>,
+        stream: BoxStream,
+        client_info: ClientConn,
+    ) -> Self {
+        let route = Route::for_mode(mode.mode(), context.options.upstream_auth.as_deref());
         Self {
             context,
+            mode,
+            route,
             client: Conn::new(stream),
             client_info,
             upstream: None,
@@ -143,8 +188,22 @@ impl Session {
 
     /// Serves requests until either side closes the connection. Returns the client connection
     /// with its final TLS details.
-    pub(crate) async fn run(mut self) -> ClientConn {
-        while self.serve_one().await == Next::KeepAlive {}
+    pub(crate) async fn run(mut self, destination: Option<std::net::SocketAddr>) -> ClientConn {
+        let mut next = if let Some(addr) = destination {
+            self.serve_transparent(addr).await
+        } else {
+            match self.mode.mode() {
+                Mode::Socks5 => self.serve_socks5().await,
+                Mode::Reverse(target) => {
+                    let target = target.clone();
+                    self.serve_reverse(target).await
+                }
+                _ => Next::KeepAlive,
+            }
+        };
+        while next == Next::KeepAlive {
+            next = self.serve_one().await;
+        }
         // Best effort: the client may already be gone.
         let _ = self.client.stream.shutdown().await;
         self.client_info
@@ -162,7 +221,8 @@ impl Session {
             }
         };
         let started = now();
-        let request = match prepare_request(&head, &self.context.options, self.tunnel.as_ref()) {
+        let mut request = match prepare_request(&head, &self.context.options, self.tunnel.as_ref())
+        {
             Ok(request) => request,
             Err(failure) => {
                 tracing::debug!(client = %self.client_info.peername, error = %failure.message, "rejected request");
@@ -170,6 +230,9 @@ impl Session {
                 return Next::Close;
             }
         };
+        if let Some(host) = self.reverse_host_header() {
+            reverse::set_host_header(&mut request, host);
+        }
         let server = ServerConn::new(Some((request.host.clone(), request.port)));
         let mut flow = HttpFlow::new(self.client_info.clone(), server, request, started);
         flow.request.timestamp_start = Some(started);
@@ -188,6 +251,7 @@ impl Session {
     async fn exchange(&mut self, flow: &mut HttpFlow) -> Result<Next, Failure> {
         let addons = self.context.addons.clone();
         addons.request_headers(flow).await;
+        Failure::unless_killed(flow)?;
         self.answer_expect_continue(flow).await?;
         let delivery = self.receive_request(flow).await?;
         if delivery == Delivery::Tunnel && self.upgrades_to_websocket(flow) {
@@ -197,6 +261,7 @@ impl Session {
             flow.live = false;
         }
         addons.response(flow).await;
+        Failure::unless_killed(flow)?;
         let Some(response) = flow.response.as_ref() else {
             return Err(Failure::respond(502, "An addon removed the response."));
         };
@@ -244,6 +309,7 @@ impl Session {
         let mut source = Http1Body {
             conn: &mut self.client,
             decoder: &mut decoder,
+            streaming: false,
         };
         let received = receive(
             &mut source,
@@ -267,6 +333,7 @@ impl Session {
             }
         };
         self.context.addons.request(flow).await;
+        Failure::unless_killed(flow)?;
         match (flow.response.is_some(), streamed) {
             (false, false) => self.forward(flow).await,
             (false, true) => self.receive_response(flow).await.map_err(Failure::from),

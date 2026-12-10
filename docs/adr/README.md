@@ -12,7 +12,7 @@
 | [0005](0005-own-http1-framing-h2-direct.md) | 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2 | 已接受（httparse 部分被 0011 修订） |
 | [0006](0006-in-memory-flow-store.md) | 流量存储：内存快照 + 事件广播，由 runtime 注册的记录插件写入 | 已接受 |
 | 0007 | 桌面壳选型 | 不再单独编写，由 0009 决定 |
-| 0008 | 本机抓包重定向器的分发形式 | 待写（M8 前） |
+| [0008](0008-windows-capture-helper.md) | 本机抓包重定向器的分发形式 | 已接受 |
 | [0009](0009-native-egui-ui-and-mcp.md) | 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口 | 已接受 |
 | [0010](0010-plugin-system.md) | 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件 | 已接受 |
 | [0011](0011-http1-head-parser-without-httparse.md) | HTTP/1 头部解析自己实现，不使用 httparse | 已接受 |

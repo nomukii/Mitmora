@@ -8,7 +8,6 @@
 use bytes::Bytes;
 use mitmora_model::{Body, Headers, HttpFlow, Request, Response};
 
-use super::upstream::Upstream;
 use super::{Next, Session};
 use crate::clock::now;
 
@@ -18,7 +17,11 @@ impl Session {
         self.context.addons.http_connect(&mut flow).await;
         let address = (flow.request.host.clone(), flow.request.port);
         if flow.response.is_none() {
-            match Upstream::connect(&address).await {
+            match self
+                .route
+                .tunnel(&self.context.upstream_tls, &address)
+                .await
+            {
                 Ok(upstream) => {
                     flow.server_conn = upstream.info.clone();
                     self.upstream = Some(upstream);
@@ -43,7 +46,11 @@ impl Session {
         let upstream = match self.upstream.take() {
             Some(upstream) => upstream,
             // An addon accepted the tunnel itself.
-            None => match Upstream::connect(&address).await {
+            None => match self
+                .route
+                .tunnel(&self.context.upstream_tls, &address)
+                .await
+            {
                 Ok(upstream) => upstream,
                 Err(message) => {
                     tracing::debug!(%message, "cannot open tunnel");

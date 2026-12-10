@@ -9,9 +9,31 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# Marks the single-file portable artifact in `--version`; data always lives in the per-user
+# data directory (docs/PACKAGING.md §1).
+portable = []
+
 [[bin]]
 name = "mitmora-desktop"
 path = "src/main.rs"
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+mitmora-mcp.workspace = true
+mitmora-runtime.workspace = true
+mitmora-ui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tray-icon.workspace = true
+rfd.workspace = true
 
 [lints]
 workspace = true

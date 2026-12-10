@@ -146,7 +146,7 @@ mod tests {
 
     fn sample() -> Headers {
         [
-            ("Host", "example.com"),
+            ("Host", "mitmora.com"),
             ("X-Dup", "1"),
             ("accept", "*/*"),
             ("x-dup", "2"),
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn lookups_are_case_insensitive_and_keep_order() {
         let headers = sample();
-        assert_eq!(headers.get("HOST"), Some(&b"example.com"[..]));
+        assert_eq!(headers.get("HOST"), Some(&b"mitmora.com"[..]));
         assert_eq!(
             headers.get_all("x-dup").collect::<Vec<_>>(),
             [&b"1"[..], b"2"]
@@ -208,7 +208,7 @@ mod tests {
         sample().encode(&mut out);
         assert_eq!(
             out,
-            b"Host: example.com\r\nX-Dup: 1\r\naccept: */*\r\nx-dup: 2\r\n"
+            b"Host: mitmora.com\r\nX-Dup: 1\r\naccept: */*\r\nx-dup: 2\r\n"
         );
     }
 }

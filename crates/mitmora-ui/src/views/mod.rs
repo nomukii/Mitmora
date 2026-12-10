@@ -1,0 +1,21 @@
+//! `egui` view rendering modules (pure presentation over [`crate::model::AppViewModel`]).
+
+pub(crate) mod appearance;
+pub(crate) mod capture;
+pub(crate) mod detail;
+pub(crate) mod detail_tabs;
+pub(crate) mod flow_menu;
+pub(crate) mod flow_table;
+pub(crate) mod flows_page;
+pub(crate) mod hosts;
+pub(crate) mod mcp;
+pub(crate) mod onboarding;
+pub(crate) mod panels;
+pub(crate) mod plugin_list;
+pub(crate) mod plugin_ui;
+pub(crate) mod plugins;
+pub(crate) mod settings;
+pub(crate) mod system;
+pub(crate) mod toolbar;
+pub(crate) mod widgets;
+pub(crate) mod workspace;

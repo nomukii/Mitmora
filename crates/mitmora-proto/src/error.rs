@@ -14,6 +14,23 @@ pub enum Error {
         /// The limit that was exceeded.
         limit: usize,
     },
+    /// A SOCKS client spoke another protocol version (or not SOCKS at all).
+    #[error(
+        "{}Invalid SOCKS version. Expected 0x05, got 0x{version:x}",
+        if *looks_like_http { "Probably not a SOCKS request but a regular HTTP request. " } else { "" }
+    )]
+    SocksVersion {
+        /// The version byte received.
+        version: u8,
+        /// Whether the data starts like an HTTP request line.
+        looks_like_http: bool,
+    },
+    /// A SOCKS request other than `CONNECT` (shown as Python bytes, like mitmproxy).
+    #[error("Unsupported SOCKS5 request: {0}")]
+    SocksUnsupportedRequest(String),
+    /// A SOCKS request with an unknown address type.
+    #[error("Unknown address type: {0}")]
+    SocksAddressType(u8),
     /// The request line is malformed.
     #[error("bad HTTP request line: {0:?}")]
     BadRequestLine(String),

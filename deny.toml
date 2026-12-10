@@ -6,6 +6,11 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # The affected AVX-512 backend is only built on nightly in the Dalek 4.x dependency.
+    # BoringTun uses X25519, which the RustSec advisory also lists as unaffected.
+    { id = "RUSTSEC-2026-0620", reason = "Pinned stable Rust excludes the affected Dalek 4.x backend; WireGuard uses unaffected X25519 operations." },
+]
 
 [licenses]
 version = 2
@@ -17,13 +22,20 @@ allow = [
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # smoltcp uses the Zero-Clause BSD License.
+    "0BSD",
     "ISC",
     "Zlib",
     "Unicode-3.0",
     "MPL-2.0",
     "CDLA-Permissive-2.0",
+    # Transitive dependencies of eframe 0.33 (clipboard-win/error-code, epaint_default_fonts; ADR-0009).
+    "BSL-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 unused-allowed-license = "allow"
+exceptions = [{ crate = "tun@0.8.17", allow = ["WTFPL"] }]
 
 [bans]
 multiple-versions = "warn"
@@ -41,5 +53,5 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# mitmproxy_rs is the only git dependency allowed (ADR-0003).
+# The pinned capture dependency (ADR-0003).
 allow-git = ["https://github.com/mitmproxy/mitmproxy_rs"]

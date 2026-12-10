@@ -29,4 +29,7 @@ pub enum Error {
     /// rustls rejected the key or configuration.
     #[error("TLS setup failed: {0}")]
     Rustls(#[from] rustls::Error),
+    /// PKCS#12 encoding or decoding failed.
+    #[error("PKCS#12 error: {0}")]
+    Pkcs12(String),
 }

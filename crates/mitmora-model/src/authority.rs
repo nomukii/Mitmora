@@ -1,6 +1,6 @@
 //! Parsing of `host[:port]` authorities and URL helpers.
 //!
-//! Behaviour ported from mitmproxy `net/http/url.py` (`parse_authority`, `hostport`,
+//! Behaviour ported from mitmproxy `net/http/url.py` (`parse`, `parse_authority`, `hostport`,
 //! `default_port`) and `net/check.py` (`is_valid_host`) (v12.2.3, MIT). Internationalised
 //! (non-ASCII) host names are rejected; they arrive punycode-encoded in practice.
 
@@ -35,7 +35,7 @@ pub fn parse_authority(authority: &[u8]) -> Result<(String, Option<u16>), Invali
 }
 
 /// Mirrors `^(?P<host>[^:]+|\[.+\])(?::(?P<port>\d+))?$`.
-fn split_host_port(text: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn split_host_port(text: &str) -> Option<(&str, Option<&str>)> {
     let (host, rest) = if text.starts_with('[') {
         let end = text.rfind(']')?;
         let (host, rest) = text.split_at(end + 1);
@@ -103,6 +103,68 @@ pub fn host_port(scheme: &[u8], host: &str, port: u16) -> String {
     }
 }
 
+/// A URL that is not `scheme://[userinfo@]host[:port][path]`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("invalid URL: {0:?}")]
+pub struct InvalidUrl(pub String);
+
+/// The parts of an absolute URL that a request is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlParts {
+    /// The scheme, lowercased.
+    pub scheme: String,
+    /// The host, lowercased and without brackets.
+    pub host: String,
+    /// The port; the scheme's default (80 for unknown schemes) when the URL has none.
+    pub port: u16,
+    /// Path and query, starting with `/`.
+    pub path: String,
+}
+
+/// Splits an absolute URL into scheme, host, port and path (mitmproxy `url.parse`).
+///
+/// Unlike mitmproxy, the fragment is dropped (it is never sent to servers) and only bytes that
+/// cannot appear in a request target (non-ASCII, controls, space) are percent-encoded.
+pub fn parse_url(url: &str) -> Result<UrlParts, InvalidUrl> {
+    let invalid = || InvalidUrl(url.to_owned());
+    let (scheme, rest) = url.split_once("://").ok_or_else(invalid)?;
+    let scheme_valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    if !scheme_valid {
+        return Err(invalid());
+    }
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let (host, port) = parse_authority(authority.as_bytes()).map_err(|_| invalid())?;
+    let scheme = scheme.to_ascii_lowercase();
+    let port = port
+        .filter(|&port| port != 0)
+        .or_else(|| default_port(scheme.as_bytes()))
+        .unwrap_or(80);
+    let path = path.split('#').next().unwrap_or_default();
+    let mut target = String::with_capacity(path.len() + 1);
+    if !path.starts_with('/') {
+        target.push('/');
+    }
+    for byte in path.bytes() {
+        if byte.is_ascii_graphic() {
+            target.push(char::from(byte));
+        } else {
+            target.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(UrlParts {
+        scheme,
+        host: host.to_ascii_lowercase(),
+        port,
+        path: target,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,10 +175,10 @@ mod tests {
 
     #[test]
     fn parses_host_with_and_without_port() {
-        assert_eq!(parse("example.com"), Ok(("example.com".into(), None)));
+        assert_eq!(parse("mitmora.com"), Ok(("mitmora.com".into(), None)));
         assert_eq!(
-            parse("example.com:8080"),
-            Ok(("example.com".into(), Some(8080)))
+            parse("mitmora.com:8080"),
+            Ok(("mitmora.com".into(), Some(8080)))
         );
         assert_eq!(parse("127.0.0.1:80"), Ok(("127.0.0.1".into(), Some(80))));
     }
@@ -149,5 +211,38 @@ mod tests {
         assert_eq!(host_port(b"http", "a.com", 80), "a.com");
         assert_eq!(host_port(b"https", "a.com", 80), "a.com:80");
         assert_eq!(host_port(b"http", "::1", 8080), "[::1]:8080");
+    }
+
+    #[test]
+    fn parses_absolute_urls() {
+        let parts = parse_url("HTTPS://user:pw@Mitmora.COM:8443/a/b?q=1#frag").unwrap();
+        assert_eq!(
+            parts,
+            UrlParts {
+                scheme: "https".into(),
+                host: "mitmora.com".into(),
+                port: 8443,
+                path: "/a/b?q=1".into(),
+            }
+        );
+        let parts = parse_url("http://[::1]?x").unwrap();
+        assert_eq!((parts.host.as_str(), parts.port), ("::1", 80));
+        assert_eq!(parts.path, "/?x");
+        assert_eq!(parse_url("https://a.com").unwrap().port, 443);
+        assert_eq!(parse_url("http://a.com/ä b").unwrap().path, "/%C3%A4%20b");
+    }
+
+    #[test]
+    fn rejects_relative_and_malformed_urls() {
+        for bad in [
+            "/path",
+            "a.com/x",
+            "://a.com",
+            "1http://a.com",
+            "http://",
+            "http://a b/",
+        ] {
+            assert!(parse_url(bad).is_err(), "{bad:?} should be rejected");
+        }
     }
 }

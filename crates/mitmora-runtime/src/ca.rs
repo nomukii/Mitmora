@@ -3,7 +3,7 @@
 //! Behaviour ported from mitmproxy `certs.py` (`CertStore.from_store`, `create_store`, v12.2.3,
 //! MIT): `mitmproxy-ca.pem` holds the private key and certificate, `mitmproxy-ca-cert.pem` and
 //! `mitmproxy-ca-cert.cer` the certificate alone for installing on clients. The PKCS#12 files
-//! mitmproxy also writes are not produced yet.
+//! are produced for clients that import PKCS#12.
 //!
 //! Existing files are never overwritten, and an imported mitmproxy CA is copied, never moved.
 
@@ -17,8 +17,12 @@ use crate::Error;
 
 /// The private key and certificate.
 const KEY_FILE: &str = "mitmproxy-ca.pem";
+/// The private key and certificate in PKCS#12 format (empty password, mitmproxy-compatible).
+const KEY_P12_FILE: &str = "mitmproxy-ca.p12";
 /// The certificate alone, PEM-encoded under both names (`.cer` is what Android expects).
 const CERTIFICATE_FILES: [&str; 2] = ["mitmproxy-ca-cert.pem", "mitmproxy-ca-cert.cer"];
+/// The certificate alone in PKCS#12 format (Windows/macOS/Android import).
+const CERTIFICATE_P12_FILE: &str = "mitmproxy-ca-cert.p12";
 /// The name of a newly generated CA.
 const CA_NAME: &str = "Mitmora";
 
@@ -68,7 +72,23 @@ fn load_or_create(dir: &Path, import_from: Option<&Path>) -> Result<CertificateA
     for name in CERTIFICATE_FILES {
         let path = dir.join(name);
         if !path.exists() {
-            write_new(&path, &authority.certificate_pem(), false)?;
+            write_new_bytes(&path, authority.certificate_pem().as_bytes(), false)?;
+        }
+    }
+    // PKCS#12 bundles are a convenience for clients; failing to produce them must never stop
+    // the proxy from starting.
+    let key_p12 = dir.join(KEY_P12_FILE);
+    if !key_p12.exists() {
+        match authority.to_pkcs12("") {
+            Ok(bytes) => write_new_bytes(&key_p12, &bytes, true)?,
+            Err(err) => tracing::warn!(%err, "skipping {KEY_P12_FILE}"),
+        }
+    }
+    let cert_p12 = dir.join(CERTIFICATE_P12_FILE);
+    if !cert_p12.exists() {
+        match authority.certificate_pkcs12("") {
+            Ok(bytes) => write_new_bytes(&cert_p12, &bytes, false)?,
+            Err(err) => tracing::warn!(%err, "skipping {CERTIFICATE_P12_FILE}"),
         }
     }
     tracing::info!(
@@ -104,21 +124,36 @@ fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     }
 }
 
-/// Creates `path`, failing if it exists. Secret files are readable by the owner only (on Unix;
-/// on Windows the data directory is already per-user).
+/// Creates `path`, failing if it exists.
 fn write_new(path: &Path, contents: &str, secret: bool) -> Result<(), Error> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if secret {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    options
-        .open(path)
-        .and_then(|mut file| file.write_all(contents.as_bytes()))
-        .map_err(|source| file_error(path, source))
+    write_new_bytes(path, contents.as_bytes(), secret)
+}
+
+fn write_new_bytes(path: &Path, contents: &[u8], secret: bool) -> Result<(), Error> {
+    let result = if secret {
+        write_private(path, contents)
+    } else {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(contents))
+    };
+    result.map_err(|source| file_error(path, source))
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing CA data directory"))?;
+    // The temporary file is owner-only on Unix. On Windows, explicitly remove inherited ACLs
+    // before writing even one byte, including when --data-dir points outside the user profile.
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    #[cfg(windows)]
+    mitmora_platform::restrict_new_secret(temp.path())?;
+    temp.write_all(contents)?;
+    temp.persist_noclobber(path)?;
+    Ok(())
 }
 
 fn file_error(path: &Path, source: io::Error) -> Error {
@@ -154,7 +189,13 @@ mod tests {
         let loaded = source(&dir, None).load().unwrap();
 
         assert_eq!(created.certificate_der(), loaded.certificate_der());
-        for name in [KEY_FILE, CERTIFICATE_FILES[0], CERTIFICATE_FILES[1]] {
+        for name in [
+            KEY_FILE,
+            KEY_P12_FILE,
+            CERTIFICATE_FILES[0],
+            CERTIFICATE_FILES[1],
+            CERTIFICATE_P12_FILE,
+        ] {
             assert!(dir.join(name).is_file(), "{name}");
         }
         let certificate = fs::read_to_string(dir.join(CERTIFICATE_FILES[1])).unwrap();

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use mitmora_model::{Body, Headers, HttpFlow, ServerConn, TcpFlow, format_address};
+use mitmora_model::{Body, Flow, Headers, HttpFlow, ServerConn, TcpFlow, format_address};
 use mitmora_proto::encoding;
 use mitmora_proxy::Addon;
 
@@ -110,6 +110,30 @@ impl ConsoleDump {
             return;
         }
         self.echo(&self.format_flow(flow));
+    }
+
+    /// Prints an already recorded flow without running proxy hooks.
+    pub fn echo_saved(&self, flow: &Flow) {
+        if self.options.flow_detail == 0 {
+            return;
+        }
+        match flow {
+            Flow::Http(flow) => self.echo_flow(flow),
+            Flow::Tcp(transport) | Flow::Udp(transport) | Flow::Dns(transport) => {
+                self.echo(&[format!(
+                    "{} {} → {} · {} messages, {}",
+                    flow.protocol().to_uppercase(),
+                    format_address(&transport.client_conn.peername),
+                    transport.server_conn.address.as_ref().map_or_else(
+                        || "?".into(),
+                        |(host, port)| format!("{}:{port}", escape(host)),
+                    ),
+                    transport.messages.len(),
+                    pretty_size(transport.messages.content_len() as u64),
+                )]);
+            }
+            _ => (),
+        }
     }
 
     fn echo(&self, lines: &[String]) {
@@ -329,14 +353,14 @@ mod tests {
     pub(super) fn flow(response: Option<Response>) -> HttpFlow {
         let peer: SocketAddr = "127.0.0.1:59519".parse().unwrap();
         let request = mitmora_model::Request {
-            host: "example.com".into(),
+            host: "mitmora.com".into(),
             port: 80,
             method: "GET".into(),
             scheme: "http".into(),
             authority: "".into(),
             path: "/".into(),
             http_version: "HTTP/1.1".into(),
-            headers: [("Host", "example.com")].into_iter().collect(),
+            headers: [("Host", "mitmora.com")].into_iter().collect(),
             body: Default::default(),
             trailers: None,
             stream: false,
@@ -368,7 +392,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "127.0.0.1:59519: GET http://example.com/",
+                "127.0.0.1:59519: GET http://mitmora.com/",
                 "              << 304 Not Modified 0b"
             ]
         );
@@ -385,8 +409,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "127.0.0.1:59519: GET http://example.com/",
-                "    Host: example.com",
+                "127.0.0.1:59519: GET http://mitmora.com/",
+                "    Host: mitmora.com",
                 " << boom\u{fffd}[2J"
             ]
         );

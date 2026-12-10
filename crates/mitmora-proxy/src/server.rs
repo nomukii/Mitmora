@@ -4,7 +4,7 @@
 //! regular mode.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use mitmora_model::ClientConn;
 use mitmora_proto::http2::ALPN_H2;
@@ -20,6 +20,7 @@ use crate::error::Error;
 use crate::hooks::AddonChain;
 use crate::http1::{HTTP_1_1, Session};
 use crate::ignore::HostFilter;
+use crate::mode::ModeSpec;
 use crate::options::Options;
 use crate::tls::TlsSettings;
 
@@ -28,7 +29,7 @@ use crate::tls::TlsSettings;
 pub(crate) struct Context {
     pub(crate) options: Options,
     pub(crate) addons: AddonChain,
-    pub(crate) hosts: HostFilter,
+    pub(crate) hosts: RwLock<HostFilter>,
     pub(crate) certificates: Arc<CertStore>,
     /// TLS settings for connections to servers.
     pub(crate) upstream_tls: UpstreamConfigs,
@@ -51,7 +52,7 @@ impl UpstreamConfigs {
 /// The proxy engine: options plus addons. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Proxy {
-    context: Arc<Context>,
+    pub(crate) context: Arc<Context>,
 }
 
 impl Proxy {
@@ -68,7 +69,7 @@ impl Proxy {
             http2: upstream_tls.client_config(vec![ALPN_H2.to_vec(), HTTP_1_1.to_vec()]),
         };
         let context = Context {
-            hosts: HostFilter::new(&options)?,
+            hosts: RwLock::new(HostFilter::new(&options)?),
             options,
             addons,
             certificates: tls.certificates,
@@ -84,33 +85,79 @@ impl Proxy {
         &self.context.options
     }
 
-    /// Binds `listen_host:listen_port` and starts accepting connections in a background task.
+    /// Compiles and applies updated `ignore_hosts`, `allow_hosts` and `tcp_hosts` patterns
+    /// immediately for subsequent connections (e.g. one-click ignore on TLS failure, FR-TLS-006).
+    pub fn update_host_filters(&self, options: &Options) -> Result<(), Error> {
+        let compiled = HostFilter::new(options)?;
+        let mut guard = self
+            .context
+            .hosts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = compiled;
+        Ok(())
+    }
+
+    /// The handle for resuming and killing intercepted flows.
+    pub fn flow_control(&self) -> &crate::FlowControl {
+        self.context.addons.flow_control()
+    }
+
+    /// Starts a server for each mode of the `mode` option. Fails, stopping the servers
+    /// already started, if one cannot start.
     pub async fn start(&self) -> Result<RunningProxy, Error> {
-        let options = &self.context.options;
-        let address = format!("{}:{}", options.listen_host, options.listen_port);
+        let mut servers = Vec::new();
+        for spec in self.context.options.modes()? {
+            match self.start_mode(spec).await {
+                Ok(server) => servers.push(server),
+                Err(error) => {
+                    for server in servers {
+                        server.shutdown().await;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(RunningProxy { servers })
+    }
+
+    /// Starts a server for one mode, listening where the specification (or else the options)
+    /// says, and accepts connections in a background task until it is shut down.
+    pub async fn start_mode(&self, spec: ModeSpec) -> Result<RunningServer, Error> {
+        if matches!(
+            spec.mode(),
+            crate::Mode::WireGuard(_) | crate::Mode::Local(_)
+        ) || spec.mode().is_datagram_reverse()
+        {
+            return Err(Error::UnsupportedMode(spec.to_string()));
+        }
+        let Some((host, port)) = self.context.options.listen_address(&spec) else {
+            return Err(Error::UnsupportedMode(spec.to_string()));
+        };
+        // An empty host listens on all (IPv4) interfaces, like mitmproxy's default.
+        let host = if host.is_empty() { "0.0.0.0" } else { &host };
+        let address = mitmora_model::authority::host_port(b"", host, port);
         let resolve = |source| Error::Resolve {
             address: address.clone(),
             source,
         };
-        let socket_addr = lookup_host(address.as_str())
+        let socket_addr = lookup_host((host, port))
             .await
             .map_err(resolve)?
             .next()
             .ok_or_else(|| resolve(std::io::ErrorKind::NotFound.into()))?;
-        let listener = TcpListener::bind(socket_addr)
-            .await
-            .map_err(|source| Error::Bind {
-                address: socket_addr,
-                source,
-            })?;
-        let local_addr = listener.local_addr().map_err(|source| Error::Bind {
+        let bind = |source| Error::Bind {
             address: socket_addr,
             source,
-        })?;
+        };
+        let listener = TcpListener::bind(socket_addr).await.map_err(bind)?;
+        let local_addr = listener.local_addr().map_err(bind)?;
         let (shutdown, shutdown_rx) = watch::channel(false);
-        let task = tokio::spawn(accept_loop(self.clone(), listener, shutdown_rx));
-        tracing::info!(%local_addr, "HTTP(S) proxy listening");
-        Ok(RunningProxy {
+        let accepting = accept_loop(self.clone(), Arc::new(spec.clone()), listener, shutdown_rx);
+        let task = tokio::spawn(accepting);
+        tracing::info!(%local_addr, mode = %spec, "proxy server listening");
+        Ok(RunningServer {
+            spec,
             local_addr,
             shutdown,
             task,
@@ -119,38 +166,113 @@ impl Proxy {
 
     /// Serves one already-accepted client connection until it closes.
     ///
-    /// Used by the accept loop and by other connection sources (e.g. packet capture).
-    pub async fn serve_connection<S>(&self, stream: S, peername: SocketAddr, sockname: SocketAddr)
-    where
+    /// `spec` is the mode it is served in. Used by the accept loop and by other connection
+    /// sources (e.g. packet capture).
+    pub async fn serve_connection<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        peername: SocketAddr,
+        sockname: SocketAddr,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        self.serve_stream(
+            spec,
+            stream,
+            ClientConn::new(peername, sockname, now()),
+            None,
+        )
+        .await;
+    }
+
+    /// Serves a transparently captured TCP connection to its original destination.
+    pub async fn serve_captured<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        peername: SocketAddr,
+        destination: SocketAddr,
+        process: Option<mitmora_model::ProcessInfo>,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let mut client = ClientConn::new(peername, destination, now());
+        client.process = process;
+        self.serve_stream(spec, stream, client, Some(destination))
+            .await;
+    }
+
+    async fn serve_stream<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        client: ClientConn,
+        destination: Option<SocketAddr>,
+    ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let addons = &self.context.addons;
-        let client = ClientConn::new(peername, sockname, now());
         addons.client_connected(&client).await;
-        let mut client = Session::new(Arc::clone(&self.context), Box::new(stream), client)
-            .run()
+        let mut client = Session::new(Arc::clone(&self.context), spec, Box::new(stream), client)
+            .run(destination)
             .await;
         client.timestamp_end = Some(now());
         addons.client_disconnected(&client).await;
     }
 }
 
-/// A started proxy server. Dropping it without [`RunningProxy::shutdown`] leaves the server
-/// running until the runtime shuts down.
+/// The servers started for the `mode` option.
 #[derive(Debug)]
 pub struct RunningProxy {
+    servers: Vec<RunningServer>,
+}
+
+impl RunningProxy {
+    /// The address the first server is listening on (useful when its port was 0).
+    pub fn local_addr(&self) -> SocketAddr {
+        // `Options::validate` requires a mode and `start` fails unless every mode started.
+        self.servers.first().map_or(
+            SocketAddr::from(([0, 0, 0, 0], 0)),
+            RunningServer::local_addr,
+        )
+    }
+
+    /// The running servers, in the order of the `mode` option.
+    pub fn servers(&self) -> &[RunningServer] {
+        &self.servers
+    }
+
+    /// Shuts every server down (see [`RunningServer::shutdown`]).
+    pub async fn shutdown(self) {
+        for server in self.servers {
+            server.shutdown().await;
+        }
+    }
+}
+
+/// A server running one proxy mode. Dropping it without [`RunningServer::shutdown`] leaves it
+/// running until the tokio runtime shuts down.
+#[derive(Debug)]
+pub struct RunningServer {
+    spec: ModeSpec,
     local_addr: SocketAddr,
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
-impl RunningProxy {
-    /// The address the server is listening on (useful when `listen_port` was 0).
+impl RunningServer {
+    /// The mode the server runs.
+    pub fn spec(&self) -> &ModeSpec {
+        &self.spec
+    }
+
+    /// The address the server is listening on.
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
 
-    /// Stops accepting connections, closes all client connections and waits for that.
+    /// Stops accepting connections, closes the server's client connections and waits for that.
     pub async fn shutdown(self) {
         // The receiver lives in the accept task; if it is gone, the task already ended.
         let _ = self.shutdown.send(true);
@@ -160,7 +282,12 @@ impl RunningProxy {
     }
 }
 
-async fn accept_loop(proxy: Proxy, listener: TcpListener, mut shutdown: watch::Receiver<bool>) {
+async fn accept_loop(
+    proxy: Proxy,
+    spec: Arc<ModeSpec>,
+    listener: TcpListener,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -172,9 +299,9 @@ async fn accept_loop(proxy: Proxy, listener: TcpListener, mut shutdown: watch::R
                     if let Err(error) = stream.set_nodelay(true) {
                         tracing::debug!(%error, "cannot disable Nagle's algorithm");
                     }
-                    let proxy = proxy.clone();
+                    let (proxy, spec) = (proxy.clone(), Arc::clone(&spec));
                     connections.spawn(async move {
-                        proxy.serve_connection(stream, peername, sockname).await;
+                        proxy.serve_connection(spec, stream, peername, sockname).await;
                     });
                 }
                 Err(error) => {

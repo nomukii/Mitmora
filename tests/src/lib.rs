@@ -23,7 +23,12 @@ use tokio_rustls::TlsAcceptor;
 /// Starts a hyper HTTP/1 server that answers every request with
 /// `"<METHOD> <path> <body>"` and an `X-Upstream: hyper` header.
 pub async fn spawn_echo_upstream() -> std::io::Result<SocketAddr> {
-    spawn_upstream(None).await
+    spawn_upstream(None, None).await
+}
+
+/// Starts a local HTTP server with a fixed, shared response body for throughput tests.
+pub async fn spawn_download_upstream(payload: Bytes) -> std::io::Result<SocketAddr> {
+    spawn_upstream(None, Some(payload)).await
 }
 
 /// Like [`spawn_echo_upstream`], over TLS with a certificate for `localhost` issued by
@@ -37,21 +42,25 @@ pub async fn spawn_echo_upstream_tls(
         organization: None,
     };
     let config = server_config(authority.issue(&spec)?, Some(b"http/1.1".to_vec()))?;
-    Ok(spawn_upstream(Some(TlsAcceptor::from(config))).await?)
+    Ok(spawn_upstream(Some(TlsAcceptor::from(config)), None).await?)
 }
 
-async fn spawn_upstream(tls: Option<TlsAcceptor>) -> std::io::Result<SocketAddr> {
+async fn spawn_upstream(
+    tls: Option<TlsAcceptor>,
+    payload: Option<Bytes>,
+) -> std::io::Result<SocketAddr> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let tls = tls.clone();
+            let payload = payload.clone();
             tokio::spawn(async move {
                 match tls {
-                    None => serve_echo(stream).await,
+                    None => serve(stream, payload).await,
                     Some(tls) => {
                         if let Ok(stream) = tls.accept(stream).await {
-                            serve_echo(stream).await;
+                            serve(stream, payload).await;
                         }
                     }
                 }
@@ -61,10 +70,24 @@ async fn spawn_upstream(tls: Option<TlsAcceptor>) -> std::io::Result<SocketAddr>
     Ok(address)
 }
 
-async fn serve_echo(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static) {
+async fn serve(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    payload: Option<Bytes>,
+) {
     // Connection errors only mean the client went away.
     let _ = http1::Builder::new()
-        .serve_connection(TokioIo::new(stream), service_fn(echo))
+        .serve_connection(
+            TokioIo::new(stream),
+            service_fn(move |request| {
+                let payload = payload.clone();
+                async move {
+                    match payload {
+                        Some(payload) => Ok(Response::new(Full::new(payload))),
+                        None => echo(request).await,
+                    }
+                }
+            }),
+        )
         .await;
 }
 
@@ -101,7 +124,7 @@ pub async fn start_runtime_with(
 ) -> Result<(Runtime, RunningProxy), mitmora_runtime::Error> {
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..options
     };
     let runtime = Runtime::build(RuntimeConfig {

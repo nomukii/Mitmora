@@ -1,7 +1,10 @@
 //! Proxy options. Names and meanings follow mitmproxy `options.py` and
 //! `addons/proxyserver.py` (v12.2.3, MIT) so that `--set key=value` works the same way.
 
+use std::collections::HashSet;
+
 use crate::error::Error;
+use crate::mode::{Mode, ModeSpec, Transport};
 
 /// Options understood by the engine.
 ///
@@ -11,9 +14,11 @@ pub struct Options {
     /// Address to bind the proxy server to. Mitmora defaults to loopback (mitmproxy binds to all
     /// interfaces), so a fresh install is not an open proxy on the local network.
     pub listen_host: String,
-    /// Port to bind the proxy server to.
-    pub listen_port: u16,
-    /// Proxy modes to run. Only `regular` is supported so far.
+    /// Port to bind the proxy servers to; `None` uses each mode's default (8080 for `regular`,
+    /// 1080 for `socks5`, …). A port in the mode specification takes precedence.
+    pub listen_port: Option<u16>,
+    /// Proxy modes to run, as mode specifications (`regular`, `socks5@1080`, …); one server
+    /// each.
     pub mode: Vec<String>,
     /// Reject requests with headers that could enable request smuggling.
     pub validate_inbound_headers: bool,
@@ -38,6 +43,9 @@ pub struct Options {
     /// Record connections that are not HTTP as TCP flows; when disabled, they are passed through
     /// unrecorded.
     pub rawtcp: bool,
+    /// `username:password` for HTTP Basic authentication to the upstream proxy (upstream mode).
+    /// Sent as `Proxy-Authorization` on the wire only; recorded flows do not contain it.
+    pub upstream_auth: Option<String>,
     /// Do not verify upstream server certificates.
     pub ssl_insecure: bool,
     /// Connect to the server before answering the client's TLS handshake, so the generated
@@ -55,17 +63,18 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             listen_host: "127.0.0.1".to_owned(),
-            listen_port: 8080,
+            listen_port: None,
             mode: vec!["regular".to_owned()],
             validate_inbound_headers: true,
             body_size_limit: None,
-            stream_large_bodies: None,
+            stream_large_bodies: Some(16 * 1024 * 1024),
             store_streamed_bodies: false,
             ignore_hosts: Vec::new(),
             allow_hosts: Vec::new(),
             show_ignored_hosts: false,
             tcp_hosts: Vec::new(),
             rawtcp: true,
+            upstream_auth: None,
             ssl_insecure: false,
             upstream_cert: true,
             websocket: true,
@@ -108,10 +117,20 @@ impl Options {
         match name {
             "listen_host" => self.listen_host = value.to_owned(),
             "listen_port" => {
-                self.listen_port = value.parse().map_err(|_| invalid(name, "not a port"))?;
+                self.listen_port = match value {
+                    "" => None,
+                    port => Some(port.parse().map_err(|_| invalid(name, "not a port"))?),
+                };
             }
             "validate_inbound_headers" => self.validate_inbound_headers = boolean()?,
             "ssl_insecure" => self.ssl_insecure = boolean()?,
+            "upstream_auth" => {
+                // mitmproxy requires at least one character before a colon.
+                if value.find(':').is_none_or(|colon| colon == 0) {
+                    return Err(invalid(name, "expected username:password"));
+                }
+                self.upstream_auth = Some(value.to_owned());
+            }
             "upstream_cert" => self.upstream_cert = boolean()?,
             "store_streamed_bodies" => self.store_streamed_bodies = boolean()?,
             "websocket" => self.websocket = boolean()?,
@@ -127,14 +146,68 @@ impl Options {
 
     /// Checks that the options describe something the engine can run.
     pub fn validate(&self) -> Result<(), Error> {
-        if self.mode.is_empty() {
-            return Err(invalid("mode", "at least one mode is required"));
+        let modes = self.modes()?;
+        if let Some(spec) = modes.iter().find(|spec| !is_supported(spec.mode())) {
+            return Err(Error::UnsupportedMode(spec.to_string()));
         }
-        match self.mode.iter().find(|mode| mode.as_str() != "regular") {
-            Some(mode) => Err(Error::UnsupportedMode(mode.clone())),
-            None => Ok(()),
-        }
+        self.check_listen_addresses(&modes)
     }
+
+    /// The parsed `mode` option.
+    pub fn modes(&self) -> Result<Vec<ModeSpec>, Error> {
+        self.mode
+            .iter()
+            .map(|spec| {
+                ModeSpec::parse(spec).map_err(|source| Error::InvalidMode {
+                    spec: spec.clone(),
+                    source,
+                })
+            })
+            .collect()
+    }
+
+    /// Where the server for `spec` listens; `None` for modes without a listening socket.
+    pub fn listen_address(&self, spec: &ModeSpec) -> Option<(String, u16)> {
+        let port = spec.listen_port(self.listen_port)?;
+        Some((spec.listen_host(&self.listen_host).to_owned(), port))
+    }
+
+    /// Like mitmproxy, two servers cannot share an address and transport; port 0 (any free
+    /// port) never clashes.
+    fn check_listen_addresses(&self, modes: &[ModeSpec]) -> Result<(), Error> {
+        let mut taken = HashSet::new();
+        for spec in modes {
+            let Some((host, port)) = self.listen_address(spec).filter(|(_, port)| *port != 0)
+            else {
+                continue;
+            };
+            let transports: &[Transport] = match spec.mode().transport() {
+                Transport::Both => &[Transport::Tcp, Transport::Udp],
+                Transport::Tcp => &[Transport::Tcp],
+                Transport::Udp => &[Transport::Udp],
+            };
+            for transport in transports {
+                if !taken.insert((host.clone(), port, *transport)) {
+                    let host = if host.is_empty() { "0.0.0.0" } else { &host };
+                    return Err(Error::DuplicateListenAddress(format!("{host}:{port}")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the engine can run servers for `mode` yet.
+fn is_supported(mode: &Mode) -> bool {
+    matches!(
+        mode,
+        Mode::Regular
+            | Mode::Upstream(_)
+            | Mode::Socks5
+            | Mode::WireGuard(_)
+            | Mode::Local(_)
+            | Mode::Reverse(_)
+    )
 }
 
 /// An empty value means "no limit".
@@ -204,7 +277,7 @@ mod tests {
         options.set("ssl_insecure", &["true"]).unwrap();
         options.set("websocket", &["false"]).unwrap();
         assert!(!options.websocket);
-        assert_eq!(options.listen_port, 9090);
+        assert_eq!(options.listen_port, Some(9090));
         assert_eq!(options.body_size_limit, Some(1024 * 1024));
         assert_eq!(options.stream_large_bodies, Some(10 * 1024));
         assert!(!options.validate_inbound_headers);
@@ -227,6 +300,8 @@ mod tests {
         ));
         for (name, values) in [
             ("listen_port", &["70000"][..]),
+            ("upstream_auth", &["nocolon"]),
+            ("upstream_auth", &[":password"]),
             ("ssl_insecure", &["a", "b"]),
         ] {
             assert!(matches!(
@@ -236,13 +311,51 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_regular_mode_is_supported() {
-        assert!(Options::default().validate().is_ok());
-        let options = Options {
-            mode: vec!["socks5".to_owned()],
+    fn modes(modes: &[&str]) -> Options {
+        Options {
+            mode: modes.iter().map(|&mode| mode.to_owned()).collect(),
             ..Options::default()
+        }
+    }
+
+    #[test]
+    fn modes_must_parse_and_be_supported() {
+        assert!(Options::default().validate().is_ok());
+        let error = modes(&["regular", "nope"]).validate().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Invalid proxy mode specification: nope (unknown mode)"
+        );
+        let error = modes(&["dns"]).validate().unwrap_err();
+        assert!(matches!(error, Error::UnsupportedMode(mode) if mode == "dns"));
+    }
+
+    #[test]
+    fn servers_cannot_share_a_listen_address() {
+        assert!(
+            modes(&["regular@8081", "regular@8082", "regular@0", "regular@0"])
+                .validate()
+                .is_ok()
+        );
+        let error = modes(&["regular", "regular@127.0.0.1:8080"])
+            .validate()
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Cannot spawn multiple servers on the same address: 127.0.0.1:8080"
+        );
+        let options = Options {
+            listen_port: Some(9000),
+            ..modes(&["regular@1", "regular"])
         };
-        assert!(matches!(options.validate(), Err(Error::UnsupportedMode(_))));
+        let specs = options.modes().unwrap();
+        assert_eq!(
+            options.listen_address(&specs[0]),
+            Some(("127.0.0.1".into(), 1))
+        );
+        assert_eq!(
+            options.listen_address(&specs[1]),
+            Some(("127.0.0.1".into(), 9000))
+        );
     }
 }
