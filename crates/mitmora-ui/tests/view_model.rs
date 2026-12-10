@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod common;
 
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -190,7 +191,7 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
 }
 
 #[test]
-fn filters_and_sorts_100k_flows_within_500ms_budget() {
+fn performance_filters_and_sorts_100k_flows() {
     let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
 
@@ -229,6 +230,12 @@ fn filters_and_sorts_100k_flows_within_500ms_budget() {
     vm.set_search_text("svc-10".into());
     vm.toggle_sort(FlowColumnId::Size);
     let elapsed = start.elapsed();
+    writeln!(
+        std::io::stdout(),
+        "100k list filter, search and sort ms={:.3}",
+        elapsed.as_secs_f64() * 1_000.0
+    )
+    .unwrap();
 
     assert!(!vm.visible.is_empty());
     assert!(

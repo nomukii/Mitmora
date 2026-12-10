@@ -236,7 +236,13 @@ impl MitmoraApp {
         self.vm.poll_system_tasks();
         self.vm.poll_capture_tasks();
         self.vm.poll_file_tasks();
-        if self.vm.system.task_pending() || self.vm.capture.pending() || self.vm.files.busy() {
+        self.vm.poll_about_tasks();
+        if self.vm.system.task_pending()
+            || self.vm.capture.pending()
+            || self.vm.files.busy()
+            || self.vm.about.pending()
+            || self.vm.plugin_page.is_busy()
+        {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
         }
         if !self.vm.show_onboarding {
@@ -292,6 +298,13 @@ impl MitmoraApp {
                     .frame(Frame::new().fill(tokens.bg_canvas))
                     .show(ctx, |ui| {
                         views::settings::show_settings_content(ui, &mut self.vm, &tokens);
+                    });
+            }
+            ActivePage::Capture | ActivePage::Plugins | ActivePage::About => {
+                egui::CentralPanel::default()
+                    .frame(Frame::new().fill(tokens.bg_canvas))
+                    .show(ctx, |ui| {
+                        views::workspace::show_workspace_page(ui, &mut self.vm, &tokens)
                     });
             }
         }

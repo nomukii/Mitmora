@@ -22,36 +22,43 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
 
         let pages = [
             (ActivePage::Flows, icons::ARROWS_LEFT_RIGHT, "nav-flows"),
-            (ActivePage::Settings, icons::GEAR_SIX, "nav-settings"),
+            (ActivePage::Capture, icons::BROADCAST, "nav-capture"),
+            (ActivePage::Plugins, icons::PUZZLE_PIECE, "nav-plugins"),
         ];
         for (page, icon, key) in pages {
-            let label = vm.i18n.t(key);
-            let nav = NavButton {
-                icon,
-                label: &label,
-                active: vm.active_page == page,
-                rail_left,
-            };
-            if nav.show(ui, tokens).clicked() {
-                vm.set_active_page(page);
-            }
+            page_button(ui, vm, tokens, rail_left, page, icon, key);
             ui.add_space(4.0);
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.add_space(10.0);
-            let lang_tip = format!(
-                "{} ({})",
-                vm.i18n.t("toolbar-lang"),
-                vm.i18n.language_name()
+            page_button(
+                ui,
+                vm,
+                tokens,
+                rail_left,
+                ActivePage::Settings,
+                icons::GEAR_SIX,
+                "nav-settings",
             );
-            if NavButton::plain(icons::TRANSLATE, &lang_tip, rail_left)
-                .show(ui, tokens)
-                .clicked()
-            {
-                vm.dispatch_action(UiActionId::ToggleLocale);
-            }
             ui.add_space(4.0);
+            page_button(
+                ui,
+                vm,
+                tokens,
+                rail_left,
+                ActivePage::About,
+                icons::INFO,
+                "nav-about",
+            );
+            ui.add_space(3.0);
+            let (divider, _) = ui.allocate_exact_size(vec2(26.0, 1.0), Sense::hover());
+            ui.painter().hline(
+                divider.x_range(),
+                divider.center().y,
+                egui::Stroke::new(1.0_f32, tokens.border),
+            );
+            ui.add_space(3.0);
             let (theme_icon, tip) = match (vm.active_plugin_theme(), vm.theme_pref) {
                 (Some(theme), _) => (
                     icons::PALETTE,
@@ -69,8 +76,41 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
             {
                 vm.dispatch_action(UiActionId::CycleTheme);
             }
+            ui.add_space(4.0);
+            let lang_tip = format!(
+                "{} ({})",
+                vm.i18n.t("toolbar-lang"),
+                vm.i18n.language_name()
+            );
+            if NavButton::plain(icons::TRANSLATE, &lang_tip, rail_left)
+                .show(ui, tokens)
+                .clicked()
+            {
+                vm.dispatch_action(UiActionId::ToggleLocale);
+            }
         });
     });
+}
+
+fn page_button(
+    ui: &mut Ui,
+    vm: &mut AppViewModel,
+    tokens: &DesignTokens,
+    rail_left: f32,
+    page: ActivePage,
+    icon: &str,
+    key: &str,
+) {
+    let label = vm.i18n.t(key);
+    let nav = NavButton {
+        icon,
+        label: &label,
+        active: vm.active_page == page,
+        rail_left,
+    };
+    if nav.show(ui, tokens).clicked() {
+        vm.set_active_page(page);
+    }
 }
 
 /// One square icon button in the activity bar.

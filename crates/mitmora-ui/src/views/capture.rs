@@ -20,15 +20,6 @@ use crate::views::widgets::{
     title_block, two_col_row,
 };
 
-/// Localization keys whose text makes the capture cards match a settings search query.
-const SEARCH_KEYS: [&str; 5] = [
-    "settings-capture",
-    "settings-capture-desc",
-    "capture-wg-title",
-    "capture-local-title",
-    "capture-wg-bind",
-];
-
 /// Side length of the drawn QR code, quiet zone included.
 const QR_SIDE: f32 = 196.0;
 /// Quiet-zone width in modules required around a QR code for reliable scanning.
@@ -69,16 +60,7 @@ pub(crate) fn apply_action(ctx: &egui::Context, vm: &mut AppViewModel, action: C
     }
 }
 
-/// Whether the capture cards match the (lowercased, trimmed) settings search `query`.
-pub(crate) fn matches_search(vm: &AppViewModel, query: &str) -> bool {
-    query.is_empty()
-        || "wireguard local process capture qr vpn".contains(query)
-        || SEARCH_KEYS
-            .iter()
-            .any(|key| vm.i18n.t(key).to_lowercase().contains(query))
-}
-
-/// Renders the WireGuard and local capture cards into the settings column.
+/// Renders the WireGuard and local capture cards into the page column.
 pub(crate) fn show_capture_cards(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let wireguard = section_card(ui, tokens, |ui| wireguard_card(ui, vm, tokens));
     ui.add_space(tokens.spacing_md);

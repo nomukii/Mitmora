@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod common;
 
+use std::io::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -102,7 +103,7 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
 }
 
 #[test]
-fn kittest_virtual_scrolls_100k_flows_smoothly() {
+fn performance_scrolls_100k_flows() {
     let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
     app.vm.dispatch_action(UiActionId::ToggleLocale);
@@ -134,15 +135,41 @@ fn kittest_virtual_scrolls_100k_flows_smoothly() {
             app.render(ctx);
         });
 
-    // Warm up layout, then measure 5 rendered frames over 100k rows.
+    // Place the pointer over the virtual list and measure CPU work on successive scroll frames.
+    harness.event(egui::Event::PointerMoved(egui::pos2(690.0, 400.0)));
     harness.run_steps(2);
-    let start = Instant::now();
-    harness.run_steps(5);
-    let elapsed = start.elapsed();
+    let samples = if std::env::var_os("MITMORA_BENCH_REPORT").is_some() {
+        120
+    } else {
+        5
+    };
+    let mut frames = Vec::with_capacity(samples);
+    for _ in 0..samples {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -60.0),
+            modifiers: egui::Modifiers::NONE,
+        });
+        let start = Instant::now();
+        harness.run_steps(1);
+        frames.push(start.elapsed());
+    }
     assert!(
-        elapsed.as_millis() < 1000,
-        "rendering 5 frames with 100k virtual rows took {elapsed:?}"
+        frames
+            .iter()
+            .take(5)
+            .sum::<std::time::Duration>()
+            .as_millis()
+            < 1000,
+        "scrolling over 100k virtual rows took {frames:?}"
     );
+    frames.sort_unstable();
+    let p95 = frames[(samples * 95).div_ceil(100) - 1].as_secs_f64() * 1_000.0;
+    writeln!(
+        std::io::stdout(),
+        "Virtual list CPU frame ms p95={p95:.3} (n={samples})"
+    )
+    .unwrap();
 }
 
 /// Layout geometry regression tests: pages must stack top-down, stay inside the window and
@@ -157,6 +184,7 @@ mod layout_geometry {
     mod flows_page;
     mod plugin_pages;
     mod system;
+    mod workspace;
 
     /// Standard and narrow window sizes every page must lay out cleanly in.
     const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (960.0, 640.0)];
@@ -391,32 +419,70 @@ mod layout_geometry {
 
     /// Width of the left activity bar (see `app.rs`).
     const ACTIVITY_BAR_WIDTH: f32 = 56.0;
-    /// Height of the bottom status bar (see `app.rs`).
-    const STATUS_BAR_HEIGHT: f32 = 26.0;
 
     #[test]
-    fn activity_bar_has_no_top_level_mcp_entry() {
+    fn activity_bar_lists_pages_top_and_bottom_without_mcp() {
         for size in SIZES {
             let app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
-            let flows = app.vm.i18n.t("nav-flows");
-            let settings = app.vm.i18n.t("nav-settings");
+            let t = |key: &str| app.vm.i18n.t(key);
+            let top = [t("nav-flows"), t("nav-capture"), t("nav-plugins")];
+            let (about, settings) = (t("nav-about"), t("nav-settings"));
             let items = render_items(app, size);
 
+            // The activity bar spans the full window height, left of the status bar.
             let rail: Vec<&Item> = items
                 .iter()
-                .filter(|i| {
-                    i.rect.right() <= ACTIVITY_BAR_WIDTH + 0.5
-                        && i.rect.bottom() <= size.1 - STATUS_BAR_HEIGHT
-                })
+                .filter(|i| i.rect.right() <= ACTIVITY_BAR_WIDTH + 0.5)
                 .collect();
-            assert!(rail.iter().any(|i| i.text == flows));
-            assert!(rail.iter().any(|i| i.text == settings));
+            let on_rail = |text: &str| {
+                rail.iter()
+                    .find(|i| i.text == text)
+                    .unwrap_or_else(|| panic!("{size:?}: {text:?} missing from {rail:#?}"))
+                    .rect
+            };
+            let top: Vec<egui::Rect> = top.iter().map(|text| on_rail(text)).collect();
+            for pair in top.windows(2) {
+                assert!(
+                    pair[0].bottom() <= pair[1].top(),
+                    "{size:?}: top pages in order"
+                );
+            }
+            let (about, settings) = (on_rail(&about), on_rail(&settings));
+            assert!(
+                about.bottom() <= settings.top(),
+                "About sits right above Settings"
+            );
+            assert!(
+                top[2].bottom() < about.top(),
+                "bottom group stays below the pages"
+            );
+            let lowest = rail.iter().map(|i| i.rect.bottom()).fold(0.0, f32::max);
+            assert!(
+                (settings.bottom() - lowest).abs() < 12.0,
+                "Settings is the lowest entry"
+            );
             for item in &rail {
                 assert!(
                     !item.text.contains("MCP"),
                     "activity bar must not offer MCP: {item:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn settings_navigation_no_longer_repeats_capture_or_plugins() {
+        let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+        app.vm.set_active_page(ActivePage::Settings);
+        let t = |key: &str| app.vm.i18n.t(key);
+        let gone = [t("settings-capture"), t("settings-plugins")];
+        let items = render_items(app, (1280.0, 800.0));
+        for text in &gone {
+            // The activity bar's own entries share these names.
+            let in_page = find_all(&items, text)
+                .into_iter()
+                .any(|item| item.rect.left() >= ACTIVITY_BAR_WIDTH);
+            assert!(!in_page, "{text:?} still in Settings");
         }
     }
 
@@ -494,7 +560,7 @@ mod layout_geometry {
                 t("settings-cat-all"),
                 t("settings-group-proxy"),
                 t("settings-group-tls"),
-                t("settings-plugins"),
+                t("mcp-title"),
             ];
             let page_title = t("settings-cat-all");
             let cards = [t("cert-onboarding"), t("settings-modes")];

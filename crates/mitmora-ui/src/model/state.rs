@@ -170,8 +170,14 @@ pub enum ActivePage {
     /// Captured flows list and inspector.
     #[default]
     Flows,
-    /// Grouped settings page (including the embedded MCP server) and plugins.
+    /// Configure WireGuard or local process capture.
+    Capture,
+    /// Plugin management and repositories.
+    Plugins,
+    /// Grouped settings page including the embedded MCP server.
     Settings,
+    /// Application version and updates.
+    About,
 }
 
 /// Left sidebar category inside the Settings page.
@@ -192,14 +198,10 @@ pub enum SettingsCategory {
     Interception,
     /// Host ignore/allow/tcp patterns.
     Hosts,
-    /// WireGuard and local process capture modes.
-    Capture,
     /// Theme and interface language (including plugin themes and language packs).
     Appearance,
     /// Embedded MCP server status and configuration.
     Mcp,
-    /// Plugin installation, management and repositories.
-    Plugins,
 }
 
 /// Pure view-model driving the native Mitmora UI.
@@ -215,8 +217,10 @@ pub struct AppViewModel {
     pub plugin_theme: Option<String>,
     /// Themes contributed by resource plugins (FR-PLUG-011).
     pub plugin_themes: Vec<PluginTheme>,
-    /// Settings → Plugins page state.
+    /// Plugins page state.
     pub plugin_page: PluginPage,
+    /// About page state (version and update check).
+    pub about: super::about::AboutPage,
     /// Active top-level workspace page.
     pub active_page: ActivePage,
     /// Selected category on the Settings page.
@@ -347,6 +351,7 @@ impl AppViewModel {
             plugin_theme: None,
             plugin_themes: Vec::new(),
             plugin_page: PluginPage::with_repositories(repositories),
+            about: super::about::AboutPage::default(),
             active_page: ActivePage::Flows,
             settings_category: SettingsCategory::All,
             extensions,
@@ -971,12 +976,19 @@ impl AppViewModel {
     pub fn set_active_page(&mut self, page: ActivePage) {
         self.active_page = page;
         self.show_settings = page == ActivePage::Settings;
-        if page == ActivePage::Settings {
-            self.options = self.runtime.list_options();
-            self.modes = self.runtime.modes();
-            self.refresh_plugins();
-            self.mcp_status = self.mcp.status();
-            self.refresh_system_state();
+        match page {
+            ActivePage::Settings => {
+                self.options = self.runtime.list_options();
+                self.modes = self.runtime.modes();
+                self.mcp_status = self.mcp.status();
+                self.refresh_system_state();
+            }
+            ActivePage::Capture => {
+                self.modes = self.runtime.modes();
+                self.refresh_system_state();
+            }
+            ActivePage::Plugins => self.refresh_plugins(),
+            ActivePage::Flows | ActivePage::About => {}
         }
     }
 

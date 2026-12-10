@@ -1,6 +1,23 @@
 app-title = Mitmora
 
 nav-flows = 抓包流量
+nav-capture = 抓包方式
+nav-plugins = 插件
+nav-about = 关于
+about-version = 版本 { $version }
+about-updates = 软件更新
+about-update-note = 仅在点击时连接 GitHub。
+update-check = 检查更新
+update-checking = 正在检查…
+update-current = 已是最新版本
+update-no-release = 暂无正式版本
+update-available = 有新版本 { $version }
+update-open-release = 打开发布页
+update-error-network = 无法连接 GitHub，请检查网络。
+update-error-rate = GitHub 暂时限制了请求，请稍后重试。
+update-error-response = 无法读取发布信息，请稍后重试。
+update-retry = 重试
+plugin-repo-official = 官方
 nav-settings = 设置
 
 toolbar-capturing = 捕获中
@@ -373,8 +390,8 @@ onboarding-proxy-addr = 代理地址
 onboarding-skip = 跳过
 onboarding-finish = 开始使用
 
-## Settings → Capture modes (FR-MODE-007..009)
-settings-capture = 抓包模式
+## Capture modes page (FR-MODE-007..009)
+settings-capture = 抓包方式
 settings-capture-desc = 手机经 WireGuard 接入，或只抓本机指定进程
 capture-start = 启动
 capture-stop = 停止

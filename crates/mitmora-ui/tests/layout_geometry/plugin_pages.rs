@@ -36,8 +36,7 @@ fn id(text: &str) -> PluginId {
 
 fn plugins_app() -> MitmoraApp {
     let mut app = MitmoraApp::new(runtime_with_examples(), Arc::new(NoopMcpController));
-    app.vm.settings_category = SettingsCategory::Plugins;
-    app.vm.set_active_page(ActivePage::Settings);
+    app.vm.set_active_page(ActivePage::Plugins);
     app.vm
         .runtime()
         .set_plugin_repositories(vec![REPOSITORY.to_owned()]);
@@ -54,7 +53,7 @@ fn plugins_app() -> MitmoraApp {
 }
 
 #[test]
-fn plugins_category_stacks_install_list_and_repository_cards() {
+fn plugins_page_stacks_install_list_and_repository_cards() {
     for size in SIZES {
         let app = plugins_app();
         let t = |key: &str| app.vm.i18n.t(key);
@@ -77,9 +76,15 @@ fn plugins_category_stacks_install_list_and_repository_cards() {
         assert_no_test_content(&items);
         assert_inside_window(&items, size);
         assert_stacked_column(&items, &cards);
-        let nav_right = find(&items, &nav_proxy).rect.right();
+        assert!(
+            find_all(&items, &nav_proxy).is_empty(),
+            "no settings navigation"
+        );
         for card in &cards {
-            assert!(find(&items, card).rect.left() >= nav_right, "{card:?}");
+            assert!(
+                find(&items, card).rect.left() >= ACTIVITY_BAR_WIDTH,
+                "{card:?}"
+            );
         }
         // Install actions stay on one line, the reload button right of them.
         assert!(find(&items, &reload).rect.left() >= find(&items, &install_dir).rect.right());

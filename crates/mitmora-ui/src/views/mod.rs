@@ -18,3 +18,4 @@ pub(crate) mod settings;
 pub(crate) mod system;
 pub(crate) mod toolbar;
 pub(crate) mod widgets;
+pub(crate) mod workspace;

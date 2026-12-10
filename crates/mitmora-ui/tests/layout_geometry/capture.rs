@@ -1,4 +1,4 @@
-//! Layout geometry of Settings → Capture modes (WireGuard and local process capture).
+//! Layout geometry of the Capture modes page (WireGuard and local process capture).
 
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -12,13 +12,12 @@ use crate::common::system_fixture;
 fn capture_app() -> (MitmoraApp, crate::common::SystemFixture) {
     let fx = system_fixture(SystemProxySnapshot::default(), false);
     let mut app = MitmoraApp::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
-    app.vm.settings_category = SettingsCategory::Capture;
-    app.vm.set_active_page(ActivePage::Settings);
+    app.vm.set_active_page(ActivePage::Capture);
     (app, fx)
 }
 
 #[test]
-fn capture_category_cards_stack_top_down_right_of_nav() {
+fn capture_page_cards_stack_top_down_without_settings_nav() {
     for size in SIZES {
         let (app, _fx) = capture_app();
         let t = |key: &str| app.vm.i18n.t(key);
@@ -37,9 +36,12 @@ fn capture_category_cards_stack_top_down_right_of_nav() {
         assert_no_test_content(&items);
         assert_inside_window(&items, size);
         assert_stacked_column(&items, &labels);
-        let nav_right = find(&items, &nav).rect.right();
+        assert!(find_all(&items, &nav).is_empty(), "no settings navigation");
         for label in &labels {
-            assert!(find(&items, label).rect.left() >= nav_right, "{label:?}");
+            assert!(
+                find(&items, label).rect.left() >= ACTIVITY_BAR_WIDTH,
+                "{label:?}"
+            );
         }
         // The fixture has a LAN address, so the default bind needs no VPN warning.
         assert!(find_all(&items, &warning).is_empty());

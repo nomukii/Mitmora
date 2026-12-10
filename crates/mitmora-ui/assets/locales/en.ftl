@@ -1,6 +1,23 @@
 app-title = Mitmora
 
 nav-flows = Traffic
+nav-capture = Capture
+nav-plugins = Plugins
+nav-about = About
+about-version = Version { $version }
+about-updates = Software updates
+about-update-note = Connects to GitHub when you check for updates.
+update-check = Check for updates
+update-checking = Checking…
+update-current = You're up to date
+update-no-release = No stable release yet
+update-available = Version { $version } is available
+update-open-release = Open release page
+update-error-network = Cannot reach GitHub. Check your connection.
+update-error-rate = GitHub has temporarily limited requests. Try again later.
+update-error-response = Cannot read release information. Try again later.
+update-retry = Retry
+plugin-repo-official = Official
 nav-settings = Settings
 
 toolbar-capturing = Capturing
@@ -373,7 +390,7 @@ onboarding-proxy-addr = Proxy address
 onboarding-skip = Skip
 onboarding-finish = Get started
 
-## Settings → Capture modes (FR-MODE-007..009)
+## Capture modes page (FR-MODE-007..009)
 settings-capture = Capture modes
 settings-capture-desc = Connect phones over WireGuard, or capture selected local apps
 capture-start = Start

@@ -7,7 +7,7 @@
 //! to English and finally to the message key itself, so a partial language pack never shows
 //! blank text.
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use mitmora_runtime::BuiltinPlugin;
 use unic_langid::LanguageIdentifier;
 
@@ -240,10 +240,31 @@ impl I18n {
 
     /// Like [`I18n::t`], passing numeric Fluent arguments (e.g. `{ $count }`).
     pub fn t_with(&self, key: &str, args: &[(&str, i64)]) -> String {
-        let args = (!args.is_empty()).then(|| {
+        self.translate(
+            key,
+            args.iter()
+                .map(|&(name, value)| (name, FluentValue::from(value))),
+        )
+    }
+
+    /// Like [`I18n::t`], passing text Fluent arguments (e.g. `{ $version }`).
+    pub fn t_text(&self, key: &str, args: &[(&str, &str)]) -> String {
+        self.translate(
+            key,
+            args.iter()
+                .map(|&(name, value)| (name, FluentValue::from(value))),
+        )
+    }
+
+    fn translate<'a>(
+        &self,
+        key: &str,
+        args: impl ExactSizeIterator<Item = (&'a str, FluentValue<'a>)>,
+    ) -> String {
+        let args = (args.len() > 0).then(|| {
             let mut fluent = FluentArgs::new();
-            for &(name, value) in args {
-                fluent.set(name.to_owned(), value);
+            for (name, value) in args {
+                fluent.set(name, value);
             }
             fluent
         });

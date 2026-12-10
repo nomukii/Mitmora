@@ -136,6 +136,8 @@ pub struct PluginPage {
     pub confirm_uninstall: Option<PluginId>,
     /// Custom repository index URLs (FR-PLUG-014).
     pub repositories: Vec<String>,
+    /// Built-in official index, always checked and never stored with the custom list.
+    pub official_repository: Option<String>,
     /// Text of the "add repository" field.
     pub repository_input: String,
     /// Why the entered repository URL was rejected (i18n key).
@@ -154,6 +156,11 @@ impl PluginPage {
             repositories,
             ..Self::default()
         }
+    }
+
+    /// Whether any repository (official or custom) can be checked for updates.
+    pub fn has_repositories(&self) -> bool {
+        self.official_repository.is_some() || !self.repositories.is_empty()
     }
 
     /// The background task in progress, if any.
@@ -288,6 +295,10 @@ impl AppViewModel {
     pub fn refresh_plugins(&mut self) {
         self.plugins = self.runtime().plugins();
         self.plugin_page.repositories = self.runtime().plugin_repositories();
+        self.plugin_page.official_repository = self
+            .runtime()
+            .official_plugin_repository()
+            .map(str::to_owned);
         let known: HashSet<PluginId> = self.plugins.iter().map(|p| p.id.clone()).collect();
         self.plugin_page.expanded.retain(|id| known.contains(id));
         self.plugin_page.logs.retain(|id, _| known.contains(id));
@@ -377,7 +388,13 @@ impl AppViewModel {
     /// Adds the URL in the repository field to the custom repository list.
     pub fn add_plugin_repository(&mut self) {
         let page = &mut self.plugin_page;
-        match validate_repository_url(&page.repository_input, &page.repositories) {
+        let known: Vec<String> = page
+            .official_repository
+            .iter()
+            .chain(&page.repositories)
+            .cloned()
+            .collect();
+        match validate_repository_url(&page.repository_input, &known) {
             Ok(url) => {
                 let mut urls = page.repositories.clone();
                 urls.push(url);

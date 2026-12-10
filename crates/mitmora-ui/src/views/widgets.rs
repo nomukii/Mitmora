@@ -88,8 +88,10 @@ pub(crate) fn page_header(ui: &mut Ui, title: &str, subtitle: &str, tokens: &Des
             .strong()
             .color(tokens.text_primary),
     );
-    ui.add_space(4.0);
-    ui.label(RichText::new(subtitle).size(13.0).color(tokens.text_muted));
+    if !subtitle.is_empty() {
+        ui.add_space(4.0);
+        ui.label(RichText::new(subtitle).size(13.0).color(tokens.text_muted));
+    }
     ui.add_space(tokens.spacing_lg);
 }
 

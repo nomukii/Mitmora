@@ -13,8 +13,8 @@ use crate::model::{AppViewModel, InstallPathKind, PendingInstall, PluginTask, fo
 use crate::theme::DesignTokens;
 use crate::views::plugin_list::{permission_lines, show_installed_card};
 use crate::views::widgets::{
-    banner, card_header, primary_button, row_divider, section_card, split_row, subtle_button,
-    title_block, two_col_row,
+    banner, card_header, pill_badge, primary_button, row_divider, section_card, split_row,
+    subtle_button, title_block, two_col_row,
 };
 
 /// Renders every plugin card, top to bottom.
@@ -327,6 +327,14 @@ fn show_repository_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToken
             Some(&vm.i18n.t("plugin-repo-desc")),
             tokens,
         );
+        if let Some(url) = &vm.plugin_page.official_repository {
+            ui.horizontal(|ui| {
+                let badge = vm.i18n.t("plugin-repo-official");
+                pill_badge(ui, &badge, tokens.accent, tokens.soft_tint(tokens.accent));
+                ui.add(egui::Label::new(RichText::new(url).monospace().size(12.5)).truncate());
+            });
+            ui.add_space(6.0);
+        }
         let remove = vm.i18n.t("plugin-repo-remove");
         for (idx, url) in vm.plugin_page.repositories.iter().enumerate() {
             let clicked = two_col_row(
@@ -342,7 +350,7 @@ fn show_repository_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToken
             }
             ui.add_space(4.0);
         }
-        if vm.plugin_page.repositories.is_empty() {
+        if !vm.plugin_page.has_repositories() {
             ui.label(RichText::new(vm.i18n.t("plugin-repo-empty")).color(tokens.text_muted));
             ui.add_space(tokens.spacing_sm);
         }
@@ -350,7 +358,7 @@ fn show_repository_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToken
             action = Some(RepositoryAction::Add);
         }
         row_divider(ui, tokens);
-        let can_check = !busy && !vm.plugin_page.repositories.is_empty();
+        let can_check = !busy && vm.plugin_page.has_repositories();
         let check = two_col_row(
             ui,
             130.0,

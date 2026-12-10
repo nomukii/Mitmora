@@ -1,5 +1,6 @@
 //! Window-independent view-model types for `mitmora-ui`.
 
+pub mod about;
 pub mod appearance;
 pub mod capture;
 pub mod files;
@@ -10,6 +11,7 @@ pub mod selection;
 pub mod state;
 pub mod system;
 
+pub use about::{APP_VERSION, AboutPage, UpdateState};
 pub use appearance::{PluginTheme, ThemeChoice};
 pub use capture::{CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, QrMatrix, WireGuardBind};
 pub use files::{FileDialogRequest, FileTasks, HarScope, PickedFiles};
