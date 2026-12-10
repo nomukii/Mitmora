@@ -10,7 +10,9 @@ use mitmora_formats::har::{BodyReader, HarWriter, from_har};
 use mitmora_model::{Body, Flow, FlowId, Headers};
 use mitmora_store::FlowStore;
 
+use crate::recorder::publish_store_events;
 use crate::service::{HarImportSummary, ServiceError};
+use mitmora_plugins::MessageBus;
 
 /// Largest decoded body written to a HAR file. A body that decodes to more (or does not
 /// decode) is written as stored.
@@ -87,8 +89,12 @@ fn partial_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Adds the flows of the HAR file at `path` to `store`.
-pub(crate) fn import(store: &FlowStore, path: &Path) -> Result<HarImportSummary, ServiceError> {
+/// Adds the flows of the HAR file at `path` to `store`, announcing each one on `bus`.
+pub(crate) fn import(
+    store: &FlowStore,
+    bus: &MessageBus,
+    path: &Path,
+) -> Result<HarImportSummary, ServiceError> {
     let read_failed = |error: std::io::Error| {
         ServiceError::new("har_read_failed", format!("{}: {error}", path.display()))
     };
@@ -107,7 +113,7 @@ pub(crate) fn import(store: &FlowStore, path: &Path) -> Result<HarImportSummary,
         from_har(&data).map_err(|error| ServiceError::new("har_invalid", error.to_string()))?;
     let imported = import.flows.len();
     for flow in import.flows {
-        store.upsert(Flow::Http(flow));
+        publish_store_events(bus, store.upsert_with_events(Flow::Http(flow)));
     }
     Ok(HarImportSummary {
         imported,

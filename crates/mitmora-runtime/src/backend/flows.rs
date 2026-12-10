@@ -366,7 +366,7 @@ impl FlowService for Runtime {
     }
 
     fn import_har(&self, path: &std::path::Path) -> Result<HarImportSummary, ServiceError> {
-        super::har::import(&self.store, path)
+        super::har::import(&self.store, &self.bus, path)
     }
 
     fn diff_flows(&self, left: FlowId, right: FlowId) -> Result<FlowDiff, ServiceError> {

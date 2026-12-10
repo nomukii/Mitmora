@@ -178,8 +178,13 @@ async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
     assert_eq!(entries[0]["response"]["content"]["text"], r#"{"ok":true}"#);
     assert_eq!(entries[1]["request"]["url"], "https://cdn.example.com/v1/b");
 
+    let mut events = runtime.subscribe();
     let summary = runtime.import_har(&path).unwrap();
     assert_eq!((summary.imported, summary.skipped), (2, 0));
+    let added = std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| matches!(event, BusEvent::FlowAdded(_)))
+        .count();
+    assert_eq!(added, 2, "imported flows are announced to the UI and MCP");
     assert_eq!(runtime.count(None).unwrap(), 4);
     assert_eq!(
         runtime.count(Some("~d cdn.example.com & ~c 404")).unwrap(),
