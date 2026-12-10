@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, reason = "integration tests fail by panicking")]
 
 use mitmora_model::Flow;
-use mitmora_runtime::{Error, Options, RuleOptions, Runtime, RuntimeConfig};
+use std::sync::Arc;
+
+use mitmora_runtime::{BuiltinPlugin, Error, Options, RuleOptions, Runtime, RuntimeConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -98,4 +100,40 @@ fn invalid_rules_stop_the_runtime_from_building() {
         Runtime::build(config(rules)),
         Err(Error::Rules(_))
     ));
+}
+
+/// A rule pack shipped as a bundled plugin.
+struct Pack;
+
+impl BuiltinPlugin for Pack {
+    fn descriptor(&self) -> &str {
+        r#"{
+            "id": "mitmora.test-pack",
+            "name": "Test pack",
+            "version": "1.0.0",
+            "compatibility": { "apiVersion": "^1" },
+            "extensions": { "mitmora.rule": [
+                { "id": "tag", "type": "modifyHeaders", "match": "~q", "name": "X-Pack", "value": "on" },
+                { "id": "teapot", "type": "block", "match": "~u /tea", "status": 418 },
+                { "id": "file", "type": "mapLocal", "url": "x", "file": "x.json" }
+            ]}
+        }"#
+    }
+}
+
+#[tokio::test]
+async fn rules_of_plugins_apply_after_option_rules() {
+    let port = echo_server().await;
+    let runtime = Runtime::build(RuntimeConfig {
+        plugins: vec![Arc::new(Pack)],
+        ..config(RuleOptions::default())
+    })
+    .unwrap();
+    let proxy = runtime.start().await.unwrap();
+
+    let echoed = get(proxy.local_addr(), &format!("http://127.0.0.1:{port}/")).await;
+    assert!(echoed.contains("\r\nX-Pack: on\r\n"), "{echoed}");
+    let tea = get(proxy.local_addr(), &format!("http://127.0.0.1:{port}/tea")).await;
+    assert!(tea.starts_with("HTTP/1.1 418 "), "{tea}");
+    proxy.shutdown().await;
 }

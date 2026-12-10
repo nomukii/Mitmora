@@ -188,8 +188,9 @@ fn failures_are_explained_and_spread_to_dependents() {
         .disable(id("mitmora.off"))
         .build();
 
-    let PluginStatus::Failed(LoadFailure::InvalidFilter { hook, .. }) =
-        status(&host, "mitmora.broken")
+    let PluginStatus::Failed(LoadFailure::InvalidFilter {
+        extension: hook, ..
+    }) = status(&host, "mitmora.broken")
     else {
         panic!("expected an invalid filter");
     };
@@ -276,4 +277,55 @@ fn unreadable_descriptors_are_rejected_with_their_source() {
     let host = PluginHost::builder().bundled(broken).build();
     assert!(host.plugins().is_empty());
     assert_eq!(host.rejected()[0].source, "bundled plugin 0");
+}
+
+#[test]
+fn rules_of_loaded_plugins_are_listed_with_compiled_filters() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let rules = |list: &str| format!(r#", "extensions": {{"mitmora.rule": [{list}]}}"#);
+    let host = PluginHost::builder()
+        .bundled(plugin(
+            "mitmora.pack",
+            &rules(
+                r#"{"id": "ads", "type": "block", "match": "~d ads", "status": 404},
+                   {"id": "all", "type": "modifyHeaders", "name": "X-A", "value": "1"}"#,
+            ),
+            &calls,
+        ))
+        .bundled(plugin(
+            "mitmora.bad-pack",
+            &rules(r#"{"id": "bad", "type": "block", "match": "~d (", "status": 404}"#),
+            &calls,
+        ))
+        .build();
+
+    let loaded: Vec<(&str, &str, bool)> = host
+        .rules()
+        .iter()
+        .map(|loaded| {
+            (
+                loaded.plugin.as_str(),
+                loaded.rule.id.as_str(),
+                loaded.filter.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        [
+            ("mitmora.pack", "ads", true),
+            ("mitmora.pack", "all", false)
+        ]
+    );
+    assert!(
+        host.rules()[0]
+            .filter
+            .as_ref()
+            .unwrap()
+            .matches(&flow("ads.test"))
+    );
+    assert!(matches!(
+        status(&host, "mitmora.bad-pack"),
+        PluginStatus::Failed(LoadFailure::InvalidFilter { .. })
+    ));
 }

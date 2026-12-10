@@ -26,15 +26,25 @@ pub(crate) struct ModifyBody {
 impl ModifyBody {
     pub(crate) fn parse(option: &str) -> Result<Self, String> {
         let spec = parse_spec(option)?;
-        let pattern = RegexBuilder::new(&bytes_pattern(&unescape(spec.subject)))
+        let pattern = bytes_pattern(&unescape(spec.subject));
+        Self::new(spec.filter, &pattern, Replacement::parse(spec.replacement)?)
+    }
+
+    pub(crate) fn new(
+        filter: Option<Filter>,
+        pattern: &str,
+        replacement: Replacement,
+    ) -> Result<Self, String> {
+        let regex = RegexBuilder::new(pattern)
             .unicode(false)
             .dot_matches_new_line(true)
             .build()
-            .map_err(|error| format!("Invalid regular expression {:?} ({error})", spec.subject))?;
+            .map_err(|error| format!("Invalid regular expression {pattern:?} ({error})"))?;
+        replacement.check()?;
         Ok(Self {
-            filter: spec.filter,
-            pattern,
-            replacement: Replacement::parse(spec.replacement)?,
+            filter,
+            pattern: regex,
+            replacement,
         })
     }
 }

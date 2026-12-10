@@ -15,6 +15,9 @@
 //! error; response rules skip failed flows.
 //!
 //! Paths in rules (`map_local`, `@file` replacements) are used as given: `~` is not expanded.
+//!
+//! Rules can also be given as values ([`Rule`], [`Rules::add_rule`]), as rule packs provide
+//! them; they run after the option rules of the same kind.
 
 mod block_list;
 mod map_local;
@@ -25,6 +28,7 @@ mod spec;
 mod sticky_cookie;
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -37,6 +41,7 @@ use self::map_local::MapLocal;
 use self::map_remote::MapRemote;
 use self::modify_body::ModifyBody;
 use self::modify_headers::{ModifyHeaders, Side};
+pub use self::spec::Replacement;
 use self::sticky_cookie::StickyCookie;
 
 /// The `Server` header of responses the rules make up.
@@ -61,6 +66,65 @@ pub enum Error {
         value: String,
         /// What is wrong with it.
         reason: String,
+    },
+    /// A rule given as a value is not valid.
+    #[error("invalid rule {name}: {reason}")]
+    InvalidRule {
+        /// The rule's name, such as `com.example.mocks/user`.
+        name: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+}
+
+/// A rule given as a value rather than an option string. Its texts are used as written:
+/// there are no backslash escapes.
+#[derive(Debug, Clone)]
+pub struct Rule {
+    /// Names the rule in errors, such as `com.example.mocks/user`.
+    pub name: String,
+    /// Selects the flows; `None` selects every flow.
+    pub filter: Option<Filter>,
+    /// What the rule does.
+    pub kind: RuleKind,
+}
+
+/// What a [`Rule`] does; the same as the option of the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RuleKind {
+    /// Answer requests whose URL matches `url` from a file, or a directory it is looked up in.
+    MapLocal {
+        /// Regular expression searched in the URL.
+        url: String,
+        /// The file or directory.
+        path: PathBuf,
+    },
+    /// Replace `url` (a regular expression) in the URL with a Python-style template.
+    MapRemote {
+        /// Regular expression replaced in the URL.
+        url: String,
+        /// The replacement template (`\1`, `\g<name>`).
+        replacement: String,
+    },
+    /// Replace the header with `value`; `None` removes it.
+    ModifyHeaders {
+        /// The header name.
+        name: String,
+        /// The new value.
+        value: Option<Replacement>,
+    },
+    /// Replace every match of `pattern` (`.` matches newlines) in bodies.
+    ModifyBody {
+        /// The regular expression.
+        pattern: String,
+        /// Inserted as written.
+        replacement: Replacement,
+    },
+    /// Answer with an empty response of `status`; 444 closes the connection.
+    Block {
+        /// The status code.
+        status: u16,
     },
 }
 
@@ -157,6 +221,45 @@ impl Rules {
     /// Parses the rules; fails on the first invalid one. `map_local` paths and `@file`
     /// replacements must exist.
     pub fn new(options: &RuleOptions) -> Result<Self, Error> {
+        Self::from_options(options)
+    }
+
+    /// Adds a rule after the rules of its kind; an invalid rule changes nothing.
+    pub fn add_rule(&mut self, rule: Rule) -> Result<(), Error> {
+        self.add(rule.filter, rule.kind)
+            .map_err(|reason| Error::InvalidRule {
+                name: rule.name,
+                reason,
+            })
+    }
+
+    fn add(&mut self, filter: Option<Filter>, kind: RuleKind) -> Result<(), String> {
+        match kind {
+            RuleKind::MapLocal { url, path } => {
+                self.map_local.push(MapLocal::new(filter, &url, &path)?);
+            }
+            RuleKind::MapRemote { url, replacement } => {
+                self.map_remote
+                    .push(MapRemote::new(filter, &url, &replacement)?);
+            }
+            RuleKind::ModifyHeaders { name, value } => {
+                let value = value.unwrap_or(Replacement::Literal(bytes::Bytes::new()));
+                self.modify_headers
+                    .push(ModifyHeaders::new(filter, name, value)?);
+            }
+            RuleKind::ModifyBody {
+                pattern,
+                replacement,
+            } => {
+                self.modify_body
+                    .push(ModifyBody::new(filter, &pattern, replacement)?);
+            }
+            RuleKind::Block { status } => self.block_list.push(Block::new(filter, status)?),
+        }
+        Ok(())
+    }
+
+    fn from_options(options: &RuleOptions) -> Result<Self, Error> {
         let sticky_cookie = match &options.stickycookie {
             Some(filter) => Some(StickyCookie::new(
                 spec::parse_filter(filter)

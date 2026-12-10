@@ -1217,6 +1217,7 @@ dependencies = [
  "async-trait",
  "mitmora-addons",
  "mitmora-model",
+ "mitmora-plugin-api",
  "mitmora-plugins",
  "mitmora-proxy",
  "mitmora-store",

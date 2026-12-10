@@ -27,17 +27,17 @@ pub(crate) struct MapLocal {
 impl MapLocal {
     pub(crate) fn parse(option: &str) -> Result<Self, String> {
         let spec = parse_spec(option)?;
-        let url = Regex::new(spec.subject)
-            .map_err(|error| format!("Invalid regular expression {:?} ({error})", spec.subject))?;
-        let path = std::path::absolute(spec.replacement)
+        Self::new(spec.filter, spec.subject, Path::new(spec.replacement))
+    }
+
+    pub(crate) fn new(filter: Option<Filter>, url: &str, path: &Path) -> Result<Self, String> {
+        let url = Regex::new(url)
+            .map_err(|error| format!("Invalid regular expression {url:?} ({error})"))?;
+        let path = std::path::absolute(path)
             .ok()
             .filter(|path| path.exists())
-            .ok_or_else(|| format!("Invalid file path: {}", spec.replacement))?;
-        Ok(Self {
-            filter: spec.filter,
-            url,
-            path,
-        })
+            .ok_or_else(|| format!("Invalid file path: {}", path.display()))?;
+        Ok(Self { filter, url, path })
     }
 
     /// The files that may answer `url`, in order of preference; `None` if the rule does not

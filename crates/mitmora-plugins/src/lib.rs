@@ -22,5 +22,5 @@ mod resolve;
 
 pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
 pub use dispatch::FlowHookAddon;
-pub use host::{Plugin, PluginHost, PluginHostBuilder, Rejected};
+pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
 pub use resolve::{LoadFailure, PluginStatus};

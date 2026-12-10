@@ -10,25 +10,29 @@ use crate::action::{CORE_ACTION_GROUPS, Text};
 use crate::descriptor::{Origin, PluginKind, Raw};
 use crate::error::{Error, Issue};
 use crate::extension::{FlowHook, RawExtension, core_point};
-use crate::id::ExtensionPointName;
+use crate::id::{ExtensionPointName, LocalId};
+use crate::rule::{RuleAction, RuleDecl};
 
 const MAX_NAME: usize = 100;
 
-/// Checks `raw` and returns its typed flow hooks.
-pub(crate) fn descriptor(
-    raw: &Raw,
-    origin: Origin,
-    kind: PluginKind,
-) -> Result<Vec<FlowHook>, Error> {
+/// The extensions of core points that have a typed form.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Typed {
+    pub(crate) flow_hooks: Vec<FlowHook>,
+    pub(crate) rules: Vec<RuleDecl>,
+}
+
+/// Checks `raw` and returns its typed extensions.
+pub(crate) fn descriptor(raw: &Raw, origin: Origin, kind: PluginKind) -> Result<Typed, Error> {
     let mut check = Checker::default();
     check.identity(raw, origin);
     check.dependencies(raw);
     check.extension_points(raw);
-    let flow_hooks = check.extensions(raw, kind);
+    let typed = check.extensions(raw, kind);
     check.actions(raw);
     check.code(raw, kind);
     match check.issues.is_empty() {
-        true => Ok(flow_hooks),
+        true => Ok(typed),
         false => Err(Error::Invalid(check.issues)),
     }
 }
@@ -89,19 +93,21 @@ impl Checker {
     }
 
     /// Checks every extension and parses the typed ones.
-    fn extensions(&mut self, raw: &Raw, kind: PluginKind) -> Vec<FlowHook> {
-        let mut flow_hooks = Vec::new();
+    fn extensions(&mut self, raw: &Raw, kind: PluginKind) -> Typed {
+        let mut typed = Typed::default();
         for (point, extensions) in &raw.extensions {
             let path = format!("extensions.\"{point}\"");
             if !self.point_is_usable(raw, kind, point, &path) {
                 continue;
             }
             self.unique_extension_ids(extensions, &path);
-            if point.as_str() == FlowHook::POINT {
-                flow_hooks = self.flow_hooks(extensions, &path);
+            match point.as_str() {
+                FlowHook::POINT => typed.flow_hooks = self.flow_hooks(extensions, &path),
+                RuleDecl::POINT => typed.rules = self.rules(extensions, &path),
+                _ => {}
             }
         }
-        flow_hooks
+        typed
     }
 
     /// Whether the plugin may extend `point`; reports why not.
@@ -195,6 +201,76 @@ impl Checker {
             hooks.push(hook);
         }
         hooks
+    }
+
+    fn rules(&mut self, extensions: &[RawExtension], path: &str) -> Vec<RuleDecl> {
+        let mut rules = Vec::new();
+        for (index, extension) in extensions.iter().enumerate() {
+            let path = format!("{path}[{index}]");
+            if let Some(rule) = self.rule(extension, &path) {
+                rules.push(rule);
+            }
+        }
+        rules
+    }
+
+    fn rule(&mut self, extension: &RawExtension, path: &str) -> Option<RuleDecl> {
+        let mut fields = extension.clone();
+        let id = fields.remove("id").map(LocalId::deserialize);
+        let filter = fields.remove("match").map(Option::<String>::deserialize);
+        let action = RuleAction::deserialize(Value::Object(fields));
+        let id = match id {
+            Some(Ok(id)) => Some(id),
+            Some(Err(error)) => {
+                self.issue(format!("{path}.id"), error.to_string());
+                None
+            }
+            None => {
+                self.issue(path, "missing field `id`");
+                None
+            }
+        };
+        let filter = match filter.transpose() {
+            Ok(filter) => filter.flatten(),
+            Err(error) => {
+                self.issue(format!("{path}.match"), error.to_string());
+                None
+            }
+        };
+        let action = action
+            .inspect_err(|error| self.issue(path, error.to_string()))
+            .ok()?;
+        self.rule_action(&action, path);
+        Some(RuleDecl {
+            id: id?,
+            filter,
+            action,
+        })
+    }
+
+    fn rule_action(&mut self, action: &RuleAction, path: &str) {
+        match action {
+            RuleAction::ModifyHeaders { name, value, file } => {
+                if name.trim().is_empty() {
+                    self.issue(format!("{path}.name"), "give a header name");
+                }
+                if value.is_some() && file.is_some() {
+                    self.issue(path, "give either `value` or `file`, not both");
+                }
+            }
+            RuleAction::ModifyBody {
+                replacement, file, ..
+            } if replacement.is_some() && file.is_some() => {
+                self.issue(path, "give either `replacement` or `file`, not both");
+            }
+            RuleAction::Block { status } if !(100..=999).contains(status) => {
+                self.issue(
+                    format!("{path}.status"),
+                    "give a status code from 100 to 999",
+                );
+            }
+            _ => {}
+        }
     }
 
     fn actions(&mut self, raw: &Raw) {

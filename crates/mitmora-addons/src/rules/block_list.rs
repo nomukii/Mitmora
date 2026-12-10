@@ -16,7 +16,8 @@ const NO_RESPONSE: u16 = 444;
 /// One `/flow-filter/status-code` rule.
 #[derive(Debug)]
 pub(crate) struct Block {
-    filter: Filter,
+    /// `None` blocks every request (only rule packs can say so).
+    filter: Option<Filter>,
     status: u16,
 }
 
@@ -28,13 +29,15 @@ impl Block {
         let status = status
             .trim()
             .parse()
-            .ok()
-            .filter(|status| (100..=999).contains(status))
-            .ok_or_else(|| format!("Invalid HTTP status code: {status}"))?;
-        Ok(Self {
-            filter: parse_filter(filter)?,
-            status,
-        })
+            .map_err(|_| format!("Invalid HTTP status code: {status}"))?;
+        Self::new(Some(parse_filter(filter)?), status)
+    }
+
+    pub(crate) fn new(filter: Option<Filter>, status: u16) -> Result<Self, String> {
+        if !(100..=999).contains(&status) {
+            return Err(format!("Invalid HTTP status code: {status}"));
+        }
+        Ok(Self { filter, status })
     }
 }
 
@@ -43,7 +46,7 @@ impl Block {
 pub(crate) fn apply(rules: &[Block], flow: &mut HttpFlow) {
     let mut matching = rules
         .iter()
-        .filter(|rule| matches(Some(&rule.filter), flow))
+        .filter(|rule| matches(rule.filter.as_ref(), flow))
         .map(|rule| rule.status);
     let Some(last) = matching.next() else {
         return;

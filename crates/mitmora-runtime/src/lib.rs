@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{DumpOptions, RuleOptions, Rules};
+pub use mitmora_plugins::{BuiltinPlugin, FlowHookHandler};
 use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, StoreEvent, StoreLimits};
@@ -77,18 +78,33 @@ impl std::fmt::Debug for ConsoleConfig {
 }
 
 /// Everything needed to build a [`Runtime`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct RuntimeConfig {
     /// Proxy options.
     pub options: Options,
     /// Rewrite rules (map local, map remote, …).
     pub rules: RuleOptions,
+    /// Bundled plugins the application adds to Mitmora's own.
+    pub plugins: Vec<Arc<dyn BuiltinPlugin>>,
     /// Where the certificate authority for TLS interception comes from.
     pub ca: CaSource,
     /// Flow store capacity.
     pub store_limits: StoreLimits,
     /// Console output; `None` disables it.
     pub console: Option<ConsoleConfig>,
+}
+
+impl std::fmt::Debug for RuntimeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeConfig")
+            .field("options", &self.options)
+            .field("rules", &self.rules)
+            .field("plugins", &self.plugins.len())
+            .field("ca", &self.ca)
+            .field("store_limits", &self.store_limits)
+            .field("console", &self.console)
+            .finish()
+    }
 }
 
 /// The assembled application backend.
@@ -109,7 +125,8 @@ impl Runtime {
         };
         let store = Arc::new(FlowStore::new(config.store_limits));
         // Plugins change flows before the console and the store see them.
-        let mut addons: Vec<Arc<dyn Addon>> = vec![plugins::host(rules).flow_hooks()];
+        let mut addons: Vec<Arc<dyn Addon>> =
+            vec![plugins::host(rules, config.plugins).flow_hooks()];
         if let Some(console) = config.console {
             addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
                 console.options,

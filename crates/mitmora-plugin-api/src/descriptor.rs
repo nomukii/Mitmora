@@ -31,6 +31,7 @@ use crate::error::Error;
 use crate::extension::{ExtensionPointDecl, FlowHook, RawExtension};
 use crate::id::{ExtensionPointName, PluginId, ResourcePath};
 use crate::permissions::Permissions;
+use crate::rule::RuleDecl;
 use crate::validate;
 
 /// The plugin API version this build implements. Descriptors state the range they support.
@@ -137,6 +138,7 @@ pub struct Descriptor {
     raw: Raw,
     kind: PluginKind,
     flow_hooks: Vec<FlowHook>,
+    rules: Vec<RuleDecl>,
 }
 
 impl Descriptor {
@@ -151,11 +153,12 @@ impl Descriptor {
             (Origin::External, Some(_)) => PluginKind::Script,
             (Origin::External, None) => PluginKind::Resource,
         };
-        let flow_hooks = validate::descriptor(&raw, origin, kind)?;
+        let typed = validate::descriptor(&raw, origin, kind)?;
         Ok(Self {
             raw,
             kind,
-            flow_hooks,
+            flow_hooks: typed.flow_hooks,
+            rules: typed.rules,
         })
     }
 
@@ -225,6 +228,11 @@ impl Descriptor {
     /// Its `mitmora.flowHook` extensions.
     pub fn flow_hooks(&self) -> &[FlowHook] {
         &self.flow_hooks
+    }
+
+    /// The `mitmora.rule` extensions, typed.
+    pub fn rules(&self) -> &[RuleDecl] {
+        &self.rules
     }
 
     /// Its extensions as written, by point, including the typed ones.

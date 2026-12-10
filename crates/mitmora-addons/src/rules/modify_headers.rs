@@ -21,13 +21,23 @@ impl ModifyHeaders {
     pub(crate) fn parse(option: &str) -> Result<Self, String> {
         let spec = parse_spec(option)?;
         let name = String::from_utf8(unescape(spec.subject))
-            .ok()
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| format!("Invalid header name {:?}", spec.subject))?;
+            .map_err(|_| format!("Invalid header name {:?}", spec.subject))?;
+        Self::new(spec.filter, name, Replacement::parse(spec.replacement)?)
+    }
+
+    pub(crate) fn new(
+        filter: Option<Filter>,
+        name: String,
+        value: Replacement,
+    ) -> Result<Self, String> {
+        if name.trim().is_empty() {
+            return Err(format!("Invalid header name {name:?}"));
+        }
+        value.check()?;
         Ok(Self {
-            filter: spec.filter,
+            filter,
             name,
-            value: Replacement::parse(spec.replacement)?,
+            value,
         })
     }
 }

@@ -44,25 +44,31 @@ pub(crate) fn parse_filter(text: &str) -> Result<Filter, String> {
 }
 
 /// The value a rule inserts: literal bytes, or the contents of a file read on each use (so
-/// the file can be edited while the proxy runs), written `@path`.
-#[derive(Debug, Clone)]
-pub(crate) enum Replacement {
+/// the file can be edited while the proxy runs). Options write a file as `@path`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replacement {
+    /// These bytes.
     Literal(Bytes),
+    /// The contents of this file, which must exist when the rule is created.
     File(PathBuf),
 }
 
 impl Replacement {
-    /// Parses `@path` or an escaped string; a file must exist now.
+    /// Parses `@path` or an escaped string.
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
         match text.strip_prefix('@') {
-            Some(path) => {
-                let path = PathBuf::from(path);
-                if !path.is_file() {
-                    return Err(format!("Invalid file path: {}", path.display()));
-                }
-                Ok(Self::File(path))
-            }
+            Some(path) => Ok(Self::File(PathBuf::from(path))),
             None => Ok(Self::Literal(unescape(text).into())),
+        }
+    }
+
+    /// Fails if the file does not exist.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        match self {
+            Self::File(path) if !path.is_file() => {
+                Err(format!("Invalid file path: {}", path.display()))
+            }
+            _ => Ok(()),
         }
     }
 

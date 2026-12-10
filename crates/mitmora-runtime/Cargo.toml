@@ -16,6 +16,7 @@ workspace = true
 async-trait.workspace = true
 mitmora-addons.workspace = true
 mitmora-model.workspace = true
+mitmora-plugin-api.workspace = true
 mitmora-plugins.workspace = true
 mitmora-proxy.workspace = true
 mitmora-store.workspace = true

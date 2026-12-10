@@ -37,11 +37,11 @@ pub enum LoadFailure {
         /// The API version of this build.
         provided: Version,
     },
-    /// The `match` of a flow hook is not a valid filter.
-    #[error("the `match` of flow hook `{hook}` is invalid: {error}")]
+    /// The `match` of a flow hook or rule is not a valid filter.
+    #[error("the `match` of `{extension}` is invalid: {error}")]
     InvalidFilter {
         /// The extension id.
-        hook: String,
+        extension: String,
         /// The syntax error.
         error: ParseError,
     },

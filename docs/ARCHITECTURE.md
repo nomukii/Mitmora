@@ -195,7 +195,9 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   （`<插件 id>.<camelCase>`，插件自定义扩展点必须以自己的 id 开头）、`LocalId`、`ResourcePath`
   （只能是插件内的相对路径，拒绝绝对路径、盘符、反斜杠和 `.`/`..`，防止插件包解压时越界）。
 - `CORE_EXTENSION_POINTS` 列出 API v1 的核心扩展点，并标明哪些需要代码。已定型的扩展有类型
-  （`FlowHook`：`id`、`hooks`、`match`）；其余扩展先保留 JSON，等实现它们的里程碑定下格式。
+  （`FlowHook`：`id`、`hooks`、`match`；`RuleDecl`（`mitmora.rule`，规则包，FR-PLUG-012）：`id`、可选 `match`、
+  `type` 为 `mapLocal`/`mapRemote`/`modifyHeaders`/`modifyBody`/`block` 及各自字段，含义同 mitmproxy 对应选项，
+  但值是普通 JSON 字符串（没有反斜杠转义），文件是插件内路径）；其余扩展先保留 JSON，等实现它们的里程碑定下格式。
   `match` 过滤表达式的语法由宿主（`mitmora-plugins`）用 `mitmora-filter` 校验。
 - `Permissions`：`flows`（none/read/write）、`storage`、`fetch`（主机名或 `*.example.com`）、`clipboard`、
   `notifications`，默认全部拒绝，只有脚本插件可以申请。
@@ -307,6 +309,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   `PluginHost::builder().bundled(..).disable(..).build()` 解析描述文件、编译 `match` 过滤器、按依赖拓扑排序；
   加载不了的插件记录原因（`LoadFailure`：id 重复、API 不兼容、`match` 无效、缺少依赖、版本不符、依赖被禁用或失败、
   依赖成环——环上每个插件都报告整条环），并传递给依赖它的插件；可选依赖只影响顺序，缺失时指向它扩展点的扩展不生效并给出警告。
+  `PluginHost::rules()` 按加载顺序给出已加载插件的规则（`LoadedRule`，过滤器已编译）。
 - 流量分发：`FlowHookAddon` 在构建时按阶段分好桶，每个阶段只遍历声明了该阶段的钩子，先用 `match` 过滤再调用；
   过滤器解码包体用 `mitmora-proto::encoding`（上限 16 MiB）。`tlsClienthello` 钩子的 `match` 把连接当作 TCP 流量看
   （`~src`、`~dst`、`~all` 有意义）。
@@ -323,8 +326,10 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
   proxy、capture，把写入 store 的记录插件注册到插件链末尾。
-- 内置插件（`plugins` 模块）：`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`）。
-  插件宿主的流量钩子排在插件链最前面，控制台输出和 store 看到的是改写后的流量。
+- 内置插件（`plugins` 模块）：`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`），应用选项里的规则，
+  再按加载顺序追加各已加载插件的 `mitmora.rule`（不能用的规则记警告后跳过；引用插件文件的规则要等 M6 有插件目录）。
+  apps 通过 `RuntimeConfig.plugins` 注册自己的内置插件。插件宿主的流量钩子排在插件链最前面，
+  控制台输出和 store 看到的是改写后的流量。
 - 对外服务 trait（界面、MCP、CLI 都只用这些）：
   `FlowService`（列表/详情/修改/标记/删除/清空/重放/复制/还原/导入/导出/拦截放行）、
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，

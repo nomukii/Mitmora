@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mitmora_filter::Filter;
 use mitmora_plugin_api::{
     API_VERSION, Descriptor, Error as DescriptorError, ExtensionPointName, Origin, PluginId,
-    RawExtension, Version,
+    RawExtension, RuleDecl, Version,
 };
 
 use crate::builtin::BuiltinPlugin;
@@ -21,6 +21,18 @@ pub struct Rejected {
     pub source: String,
     /// What is wrong with its descriptor.
     pub error: DescriptorError,
+}
+
+/// A `mitmora.rule` of a loaded plugin, with its filter compiled.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct LoadedRule {
+    /// The plugin providing the rule.
+    pub plugin: PluginId,
+    /// The rule as declared.
+    pub rule: RuleDecl,
+    /// Its `match`; `None` selects every flow.
+    pub filter: Option<Filter>,
 }
 
 /// A plugin known to the host, loaded or not.
@@ -134,18 +146,38 @@ impl PluginHostBuilder {
     }
 }
 
-/// The compiled `match` filters of a plugin's flow hooks, in order.
-fn compile_filters(descriptor: &Descriptor) -> Result<Vec<Filter>, LoadFailure> {
-    descriptor
+/// The compiled `match` filters of a plugin.
+#[derive(Debug, Default)]
+struct Compiled {
+    /// One per flow hook, in order.
+    hooks: Vec<Filter>,
+    /// One per rule, in order.
+    rules: Vec<Option<Filter>>,
+}
+
+fn compile_filters(descriptor: &Descriptor) -> Result<Compiled, LoadFailure> {
+    let compile = |id: &str, filter: &str| {
+        Filter::parse(filter).map_err(|error| LoadFailure::InvalidFilter {
+            extension: id.to_owned(),
+            error,
+        })
+    };
+    let hooks = descriptor
         .flow_hooks()
         .iter()
-        .map(|hook| {
-            Filter::parse(&hook.filter).map_err(|error| LoadFailure::InvalidFilter {
-                hook: hook.id.to_string(),
-                error,
-            })
+        .map(|hook| compile(hook.id.as_str(), &hook.filter))
+        .collect::<Result<_, _>>()?;
+    let rules = descriptor
+        .rules()
+        .iter()
+        .map(|rule| {
+            let filter = rule.filter.as_deref();
+            filter
+                .map(|filter| compile(rule.id.as_str(), filter))
+                .transpose()
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok(Compiled { hooks, rules })
 }
 
 /// The loaded plugins and what they provide.
@@ -156,6 +188,7 @@ pub struct PluginHost {
     /// Extension points of loaded plugins, plus the core ones.
     active_points: HashSet<ExtensionPointName>,
     flow_hooks: Arc<FlowHookAddon>,
+    rules: Vec<LoadedRule>,
     rejected: Vec<Rejected>,
 }
 
@@ -177,7 +210,7 @@ impl PluginHost {
     fn assemble(
         mut plugins: Vec<Plugin>,
         order: Vec<usize>,
-        mut filters: Vec<Vec<Filter>>,
+        mut filters: Vec<Compiled>,
         rejected: Vec<Rejected>,
     ) -> Self {
         let active_points: HashSet<ExtensionPointName> = order
@@ -186,11 +219,20 @@ impl PluginHost {
             .map(|point| point.name.clone())
             .collect();
         let mut hooks = Vec::new();
+        let mut rules = Vec::new();
         for &index in &order {
             let plugin = &mut plugins[index];
             plugin.warnings = inactive_extensions(&plugin.descriptor, &active_points);
             let compiled = std::mem::take(&mut filters[index]);
-            for (hook, filter) in plugin.descriptor.flow_hooks().iter().zip(compiled) {
+            let id = plugin.descriptor.id();
+            rules.extend(plugin.descriptor.rules().iter().zip(compiled.rules).map(
+                |(rule, filter)| LoadedRule {
+                    plugin: id.clone(),
+                    rule: rule.clone(),
+                    filter,
+                },
+            ));
+            for (hook, filter) in plugin.descriptor.flow_hooks().iter().zip(compiled.hooks) {
                 let Some(handler) = plugin.implementation.flow_hook(hook.id.as_str()) else {
                     let warning = format!("flow hook `{}` has no implementation", hook.id);
                     tracing::warn!(plugin = %plugin.descriptor.id(), "{warning}");
@@ -211,6 +253,7 @@ impl PluginHost {
             order,
             active_points,
             flow_hooks: Arc::new(FlowHookAddon::new(hooks)),
+            rules,
             rejected,
         }
     }
@@ -253,6 +296,11 @@ impl PluginHost {
                     .flatten()
                     .map(move |extension| (id, extension))
             })
+    }
+
+    /// The rules of the loaded plugins, in load order.
+    pub fn rules(&self) -> &[LoadedRule] {
+        &self.rules
     }
 
     /// The addon that runs the flow hooks of the loaded plugins; register it with the engine.

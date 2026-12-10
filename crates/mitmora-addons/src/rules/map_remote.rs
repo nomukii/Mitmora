@@ -23,12 +23,16 @@ pub(crate) struct MapRemote {
 impl MapRemote {
     pub(crate) fn parse(option: &str) -> Result<Self, String> {
         let spec = parse_spec(option)?;
-        let url = Regex::new(spec.subject)
-            .map_err(|error| format!("Invalid regular expression {:?} ({error})", spec.subject))?;
-        let replacement = python_template(spec.replacement, &url)
-            .map_err(|error| format!("Invalid replacement {:?} ({error})", spec.replacement))?;
+        Self::new(spec.filter, spec.subject, spec.replacement)
+    }
+
+    pub(crate) fn new(filter: Option<Filter>, url: &str, template: &str) -> Result<Self, String> {
+        let url = Regex::new(url)
+            .map_err(|error| format!("Invalid regular expression {url:?} ({error})"))?;
+        let replacement = python_template(template, &url)
+            .map_err(|error| format!("Invalid replacement {template:?} ({error})"))?;
         Ok(Self {
-            filter: spec.filter,
+            filter,
             url,
             replacement,
         })

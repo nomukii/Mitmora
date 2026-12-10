@@ -9,8 +9,9 @@
 use std::path::PathBuf;
 
 use bytes::Bytes;
-use mitmora_addons::rules::Error;
+use mitmora_addons::rules::{Error, Replacement, Rule, RuleKind};
 use mitmora_addons::{RuleOptions, Rules};
+use mitmora_filter::Filter;
 use mitmora_model::{Body, ClientConn, Headers, HttpFlow, Request, Response, ServerConn};
 use mitmora_proxy::Addon;
 
@@ -327,4 +328,41 @@ async fn sticky_cookies_follow_matching_requests() {
         cookie("http://www.example.com/").await.as_deref(),
         Some("client=1")
     );
+}
+
+#[tokio::test]
+async fn rules_given_as_values_run_after_option_rules_without_escapes() {
+    let mut options = RuleOptions::default();
+    options.set("modify_headers", &["/X-Order/option"]).unwrap();
+    let rule = |name: &str, filter: Option<&str>, kind| Rule {
+        name: name.to_owned(),
+        filter: filter.map(|filter| Filter::parse(filter).unwrap()),
+        kind,
+    };
+    let mut rules = Rules::new(&options).unwrap();
+    for added in [
+        rule(
+            "pack/order",
+            None,
+            RuleKind::ModifyHeaders {
+                name: "X-Order".into(),
+                value: Some(Replacement::Literal(Bytes::from_static(b"pack\\n"))),
+            },
+        ),
+        rule("pack/all", None, RuleKind::Block { status: 418 }),
+    ] {
+        rules.add_rule(added).unwrap();
+    }
+    let mut flow = flow("http://example.com/");
+    request(&rules, &mut flow).await;
+    let values: Vec<&[u8]> = flow.request.headers.get_all("x-order").collect();
+    assert_eq!(values, [&b"option"[..], b"pack\\n"]);
+    assert_eq!(
+        flow.response.unwrap().status_code,
+        418,
+        "no filter blocks everything"
+    );
+
+    let invalid = rules.add_rule(rule("pack/bad", None, RuleKind::Block { status: 7 }));
+    assert!(matches!(invalid, Err(Error::InvalidRule { name, .. }) if name == "pack/bad"));
 }
