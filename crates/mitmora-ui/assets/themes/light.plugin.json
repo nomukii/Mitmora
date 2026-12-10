@@ -1,0 +1,12 @@
+{
+  "id": "mitmora.theme.light",
+  "name": "Mitmora Light Theme",
+  "version": "1.0.0",
+  "description": "Built-in modern light theme tokens.",
+  "compatibility": { "apiVersion": "^1.0.0" },
+  "extensions": {
+    "mitmora.theme": [
+      { "id": "light", "name": "Light", "resource": "themes/light.json" }
+    ]
+  }
+}

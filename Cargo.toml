@@ -32,6 +32,7 @@ mitmora-plugin-api = { path = "crates/mitmora-plugin-api" }
 mitmora-plugins = { path = "crates/mitmora-plugins" }
 mitmora-runtime = { path = "crates/mitmora-runtime" }
 mitmora-mcp = { path = "crates/mitmora-mcp" }
+mitmora-ui = { path = "crates/mitmora-ui" }
 
 # Third-party crates.
 anyhow = "1"
@@ -39,7 +40,12 @@ async-trait = "0.1.92"
 brotli = "9"
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
+eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+egui = "0.33.3"
+egui-phosphor = "0.11.0"
+egui_extras = "0.33.3"
 flate2 = "1.1"
+fluent-bundle = "0.16.0"
 h2 = "0.4.13"
 http = "1.4"
 http-body-util = "0.1.5"
@@ -62,12 +68,14 @@ tokio = { version = "1.54", features = ["io-util", "macros", "net", "rt", "rt-mu
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unic-langid = "0.9.6"
 uuid = { version = "1.29", features = ["v4"] }
 webpki-roots = "1.0"
 x509-parser = "0.18"
 zstd = "0.14"
 
 # Test-only crates.
+egui_kittest = "0.33.3"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 insta = "1.49"
 proptest = "1.12"

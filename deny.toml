@@ -22,6 +22,10 @@ allow = [
     "Unicode-3.0",
     "MPL-2.0",
     "CDLA-Permissive-2.0",
+    # Transitive dependencies of eframe 0.33 (clipboard-win/error-code, epaint_default_fonts; ADR-0009).
+    "BSL-1.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 unused-allowed-license = "allow"
 

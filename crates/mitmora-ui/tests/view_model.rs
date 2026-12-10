@@ -1,0 +1,225 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
+
+use bytes::Bytes;
+use mitmora_model::{
+    Body, ClientConn, Flow, FlowId, Headers, HttpFlow, Request, Response, ServerConn,
+};
+use mitmora_runtime::{
+    BusEvent, EventService, ExportFormat, FlowService, OptionService, Runtime, RuntimeConfig,
+};
+use mitmora_ui::{
+    AppViewModel, FlowColumnId, FlowRow, Locale, NoopMcpController, QuickFilter, ThemePreference,
+    UiActionId, builtin_plugins,
+};
+
+fn make_http_flow(
+    host: &str,
+    path: &str,
+    status: u16,
+    content_type: &'static str,
+    body: &'static str,
+) -> Flow {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 42000));
+    let mut headers = Headers::new();
+    headers.append("Host", host.to_owned());
+    headers.append("Cookie", "sid=abc; theme=dark");
+    let request = Request {
+        host: host.to_owned(),
+        port: 443,
+        method: Bytes::from_static(b"GET"),
+        scheme: Bytes::from_static(b"https"),
+        authority: Bytes::new(),
+        path: Bytes::copy_from_slice(path.as_bytes()),
+        http_version: Bytes::from_static(b"HTTP/1.1"),
+        headers,
+        body: Body::Empty,
+        trailers: None,
+        stream: false,
+        timestamp_start: Some(10.0),
+        timestamp_end: Some(10.01),
+    };
+    let mut flow = HttpFlow::new(
+        ClientConn::new(addr, addr, 10.0),
+        ServerConn::new(Some((host.to_owned(), 443))),
+        request,
+        10.0,
+    );
+    flow.live = false;
+    let mut resp_headers = Headers::new();
+    resp_headers.append("Content-Type", content_type);
+    resp_headers.append("Set-Cookie", "token=xyz; Path=/");
+    let mut resp = Response::new(status, resp_headers, body);
+    resp.timestamp_start = Some(10.05);
+    resp.timestamp_end = Some(10.12);
+    flow.response = Some(resp);
+    Flow::Http(flow)
+}
+
+#[test]
+fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            plugins: builtin_plugins(),
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+
+    let f1 = make_http_flow(
+        "api.example.com",
+        "/v1/users?page=2&limit=10",
+        200,
+        "application/json",
+        r#"{"ok":true}"#,
+    );
+    let f2 = make_http_flow(
+        "cdn.example.com",
+        "/app.js",
+        500,
+        "application/javascript",
+        "console.log(1);",
+    );
+    let id1 = f1.id();
+    let id2 = f2.id();
+    runtime.store().upsert(f1.clone());
+    runtime.publish(BusEvent::FlowAdded(Arc::new(f1)));
+    runtime.store().upsert(f2.clone());
+    runtime.publish(BusEvent::FlowAdded(Arc::new(f2)));
+
+    assert!(vm.poll_events());
+    assert_eq!(vm.rows.len(), 2);
+    assert_eq!(vm.visible.len(), 2);
+
+    // Quick filters (FR-VIEW-006).
+    vm.set_quick_filter(QuickFilter::Xhr);
+    assert_eq!(vm.visible.len(), 1);
+    assert_eq!(vm.rows[vm.visible[0]].id, id1);
+
+    vm.set_quick_filter(QuickFilter::Errors);
+    assert_eq!(vm.visible.len(), 1);
+    assert_eq!(vm.rows[vm.visible[0]].id, id2);
+    vm.set_quick_filter(QuickFilter::All);
+
+    // Filter expression + error column reporting (FR-VIEW-005).
+    vm.set_filter_text("~c 200".into());
+    assert!(vm.filter_error.is_none());
+    assert_eq!(vm.visible.len(), 1);
+
+    vm.set_filter_text("~badop".into());
+    assert!(vm.filter_error.is_some());
+    vm.set_filter_text(String::new());
+
+    // Selection, ContentView rendering, mark/comment, diff and cURL export.
+    vm.select_flow(Some(id1));
+    assert!(vm.detail_cache.resp_rendered.is_some());
+    vm.draft.mark = ":star:".into();
+    vm.draft.comment = "checked".into();
+    vm.save_mark_and_comment();
+
+    // Shared service layer sees the update immediately (FR-MCP-006).
+    let stored = runtime.get(id1).unwrap();
+    let Flow::Http(http) = stored.as_ref() else {
+        unreachable!()
+    };
+    assert_eq!(http.marked, ":star:");
+    assert_eq!(http.comment, "checked");
+
+    // Cookies & Query parsing (FR-VIEW-003).
+    assert_eq!(
+        AppViewModel::parse_query_params("/v1/users?page=2&limit=10"),
+        vec![("page".into(), "2".into()), ("limit".into(), "10".into())]
+    );
+    assert_eq!(
+        AppViewModel::parse_cookies(&http.request.headers, false).len(),
+        2
+    );
+
+    // Diff between id1 and id2 (FR-VIEW-009).
+    vm.dispatch_action(UiActionId::PinForDiff);
+    vm.select_flow(Some(id2));
+    assert!(vm.diff_result.is_some());
+
+    // Copy as cURL (FR-VIEW-010).
+    vm.dispatch_action(UiActionId::CopyAs(ExportFormat::Curl));
+    assert!(
+        vm.last_exported
+            .as_deref()
+            .unwrap()
+            .contains("https://cdn.example.com/app.js")
+    );
+
+    // One-click ignore on TLS failure (FR-TLS-006).
+    vm.ignore_tls_failure("pinned.example.com", 443);
+    let ignore_opt = runtime.get_option("ignore_hosts").unwrap();
+    assert!(ignore_opt.value.display_text().contains("pinned"));
+
+    // Locale and theme switching (FR-UI-002/003).
+    assert_eq!(vm.i18n.locale(), Locale::ZhCn);
+    vm.dispatch_action(UiActionId::ToggleLocale);
+    assert_eq!(vm.i18n.locale(), Locale::En);
+    vm.dispatch_action(UiActionId::CycleTheme);
+    assert_eq!(vm.theme_pref, ThemePreference::Light);
+
+    // MCP toggle via injected controller.
+    assert!(!vm.mcp_status.running);
+    vm.toggle_mcp();
+    assert!(vm.mcp_status.running);
+    vm.toggle_mcp();
+    assert!(!vm.mcp_status.running);
+
+    // Sorting and clear.
+    vm.toggle_sort(FlowColumnId::Status);
+    vm.dispatch_action(UiActionId::ClearFlows);
+    assert!(vm.rows.is_empty());
+}
+
+#[test]
+fn filters_and_sorts_100k_flows_within_500ms_budget() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
+
+    let count = 100_000usize;
+    let rows: Vec<FlowRow> = (0..count)
+        .map(|i| {
+            let is_err = i % 20 == 0;
+            let host = format!("svc-{}.example.com", i % 50);
+            let path = format!("/api/v1/item/{i}");
+            let search_haystack = format!("{host}{path}");
+            FlowRow {
+                index: i + 1,
+                id: FlowId::new(),
+                mark: String::new(),
+                method: if i % 3 == 0 { "POST" } else { "GET" }.into(),
+                host,
+                path,
+                status: Some(if is_err { 502 } else { 200 }),
+                content_type: if i % 5 == 0 { "js" } else { "json" }.into(),
+                size: (i % 8192) as u64,
+                duration_ms: Some((i % 300) as u64),
+                timestamp_created: 1_700_000_000.0 + i as f64 * 0.001,
+                intercepted: false,
+                has_error: is_err,
+                is_websocket: false,
+                search_haystack,
+            }
+        })
+        .collect();
+
+    vm.load_rows_for_benchmark(rows);
+    assert_eq!(vm.visible.len(), count);
+
+    let start = Instant::now();
+    vm.set_quick_filter(QuickFilter::Errors);
+    vm.set_search_text("svc-10".into());
+    vm.toggle_sort(FlowColumnId::Size);
+    let elapsed = start.elapsed();
+
+    assert!(!vm.visible.is_empty());
+    assert!(
+        elapsed.as_millis() < 500,
+        "100k flow filter+search+sort took {elapsed:?}, exceeding 500ms NFR-PERF-004 budget"
+    );
+}
