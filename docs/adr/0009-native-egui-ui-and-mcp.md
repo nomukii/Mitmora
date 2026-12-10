@@ -40,7 +40,7 @@ WebView。项目是全新编写的，没有既有 Web 界面需要兼容，维�
    `egui_kittest`（含快照）测试。不再有 Playwright/Vitest。
 9. **M5 技术验证结论（2026-12-10）**：
    - **版本基线**：固定 `egui`/`eframe`/`egui_extras`/`egui_kittest` `0.33.3` 与 `egui-phosphor` `0.11.0`，
-     MSRV 为 Rust 1.88，与 workspace（`mitmproxy_rs` MSRV 1.88）完全一致（`0.38` 要求 Rust 1.95）。
+     MSRV 为 Rust 1.88，符合 M5 当时的工作区版本基线（`0.38` 要求 Rust 1.95）。
    - **渲染后端选用 `glow`**：在 Windows x64 `release`（`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`）下
      实测最小应用（含 `egui-phosphor`）体积：`glow` 为 **4.96 MB**（增量编译 9.6 s），`wgpu` 为 **8.14 MB**
      （+3.18 MB，含 `naga`/`wgpu-core`/`wgpu-hal`，增量编译 44.4 s）。`glow` 体积小、编译快、依赖树干净且为

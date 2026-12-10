@@ -96,6 +96,8 @@ tests/    跨 crate 的集成测试与测试夹具（fixtures）
 
 - 新功能和 bug 修复都要有测试；bug 修复先写能复现的失败测试。新代码覆盖率目标 80%+
   （`cargo llvm-cov`）。
+- 收到用户、子代理的反馈或自行发现问题后，先复现触发条件，再检查复用同一组件、布局或逻辑的入口。
+  修复已确认的同因问题。交互回归测试要触发故障状态，例如打开下拉框后验证可见、可滚动、可选择。
 - 测试命名描述行为：`connect_request_with_ignored_host_passes_tls_through`。
 - 协议和解析：单元测试 + 快照测试（`insta`）；解析器（HTTP/1、过滤语法、tnetstring）
   有 `cargo-fuzz` 目标。

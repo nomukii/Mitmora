@@ -22,7 +22,7 @@
 | 项目 | 版本 | 用途 |
 | --- | --- | --- |
 | mitmproxy | 12.2.x（MIT；参考源码检出 v12.2.3） | 行为参考：分层代理、TLS 决策、HTTP 状态机、选项、过滤语法、文件格式 |
-| mitmproxy_rs | 0.12.x 系列（MIT，workspace `publish = false`，edition 2024，MSRV 1.88；参考源码检出 v0.12.9） | 直接复用：WireGuard、Windows 本机重定向、smoltcp 用户态网络栈、进程信息 |
+| mitmproxy_rs | v0.12.16（MIT，workspace `publish = false`，edition 2024，MSRV 1.95） | 直接复用：WireGuard、Windows 本机重定向、smoltcp 用户态网络栈、进程信息 |
 | mitmproxy-MCP | 最新版 | MCP 工具集与安全限制参考 |
 
 mitmproxy_rs 的核心 crate 名为 `mitmproxy`，在 crates.io 上只有占位版本 0.0.1，**不能**从
@@ -220,7 +220,7 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `server`：`Proxy::start()` 为 `mode` 选项里每个模式起一个监听服务（`RunningProxy` 持有全部
   `RunningServer`，任一失败则停掉已启动的）；`Proxy::start_mode(spec)` 单独启动一个，
   `RunningServer::shutdown` 单独停止（FR-MODE-002）。尚未实现的模式在 `Options::validate` 时报
-  `UnsupportedMode`。外部包源（`mitmora-capture`）提供的连接走 `serve_connection(spec, …)`。
+  `UnsupportedMode`。外部包源通过运行时管理，透明 TCP 连接走 `serve_captured`，按原始目标接入协议识别、TLS 和流量记录。
 - 上游代理模式（`route`，对应 mitmproxy `_upstream_proxy.py`、`upstream_auth.py`）：每个会话按模式得到
   `Route`（`Direct` 或 `Via(上游代理)`），所有建连点（CONNECT、转发、HTTP/2、TLS 拦截、SOCKS5）都经它。
   TLS 目标和隧道通过上游代理的 `CONNECT` 到达；明文 HTTP 请求以绝对形式发给上游代理，共用一条连接。
@@ -230,8 +230,8 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - 反向代理模式（`http1::reverse`，对应 mitmproxy `ReverseProxy`、`_setup_reverse_proxy`）：先连目标，
   按目标 scheme 决定：`http`/`https` 跑 HTTP，`tcp`/`tls` 跑原始 TCP（总是记录）；`https`/`tls` 服务端
   一律 TLS（SNI 用目标主机），客户端是否 TLS 看首字节。请求的 `Host`（HTTP/2 为 `:authority`）改成目标地址
-  （mitmproxy 未开 `keep_host_header` 时的行为）。UDP 类目标（`dns`、`http3`、`quic`、`udp`、`dtls`）
-  与 `upstream_auth` 在反代下加 `Authorization` 暂不支持。
+  （mitmproxy 未开 `keep_host_header` 时的行为）。`dns`、`http3`、`quic`、`udp`、`dtls` 通过运行时做
+  原始 UDP 转发并记录数据报。`upstream_auth` 在反代下加 `Authorization` 暂不支持。
 - SOCKS5 模式（`http1::socks5`）：握手后先连上目标（eager）再应答，之后与 `CONNECT` 隧道走同一套处理
   （TLS 拦截、HTTP 流量、原始 TCP、`ignore_hosts`）；握手本身不产生流量记录。
 - `conn`：每个客户端连接一个 tokio 任务，按“层”处理：
@@ -291,15 +291,11 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 ### L2 `mitmora-capture`
 
 - 唯一依赖 mitmproxy_rs 的 crate（git 依赖，固定 tag/commit）。
-- 把 mitmproxy_rs 的包源（WireGuard、Windows 本机重定向器、后续 TUN）产生的 TCP/UDP 连接
-  转成自己的 `CapturedConnection { stream, peer, original_dst, process }`（`stream` 实现 tokio 的
-  `AsyncRead + AsyncWrite`），通过 channel 交出。capture 与 proxy 同层、互不依赖：由
-  `mitmora-runtime` 把 `CapturedConnection` 转成 `mitmora-proxy` 的 `IncomingConnection`
-  交给对应模式（转换只是字段搬运）。
+- 将 WireGuard、Windows 重定向和反代 UDP 包源接成 `CapturedConnection { stream, peer, destination, process }`。
+  TCP 使用 `AsyncRead + AsyncWrite`，UDP 保留数据报边界。运行时把 TCP 交给代理，把 UDP 与 DNS 写入同一流量存储。
 - WireGuard 配置文件读写（兼容 `wireguard.conf`）、客户端配置生成（Endpoint 用绑定地址）。
-- 本机抓包：管理提权的重定向器进程（以 `Mitmora.exe redirector` 子命令或独立二进制运行），
-  与其通过命名管道 IPC 通信（沿用 mitmproxy_rs 的 `ipc` 协议）；WinDivert 驱动文件随 exe 内嵌，
-  运行时释放到数据目录。
+- 本机抓包按 ADR-0008 解包独立的 Windows 重定向器及 WinDivert 驱动，只为该辅助程序请求提权。
+  代理沿用 mitmproxy_rs 的命名管道协议。
 
 ### L2 `mitmora-platform`
 
@@ -381,6 +377,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   搜索、包体解码、导入导出）交给后台任务，界面线程只读结果，事件到达时请求重绘。
 - 大列表只布局可见行（`egui_extras` 表格 / `ScrollArea::show_rows`），目标 10 万条流量不卡。
 - 中文字体运行时加载系统字体，字体路径由调用方（desktop 组装时从 `mitmora-platform` 取）传入。
+- Windows 托盘的恢复、退出命令通过运行时暴露的平台接口唤醒隐藏窗口，再由 egui 处理窗口恢复或正常退出。退出时唤醒窗口不抢占焦点。
 - 界面按扩展点组织（ADR-0010）：菜单、工具栏、右键菜单由动作组生成；工具窗口、详情标签、列表列、状态栏、
   设置页都来自扩展（内置功能也一样）；文案来自 Fluent 语言包插件，配色和尺寸来自主题插件的设计令牌。
 
@@ -515,7 +512,7 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0005 自己实现 HTTP/1 分帧并保留原始头部，HTTP/2 直接用 h2
 - ADR-0006 流量存储：内存索引 + 大包体落盘（M1）
 - ADR-0007 桌面壳选型（已由 ADR-0009 决定，不再单独编写）
-- ADR-0008 本机抓包重定向器的分发形式（M8 前）
+- ADR-0008 Windows 本机抓包重定向器的分发形式
 - ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
 - ADR-0010 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件
 - ADR-0013 HTTP/2 的协议选择与 HTTP/2 → HTTP/1 桥接

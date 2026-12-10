@@ -9,7 +9,7 @@
 - [x] workspace 根 `Cargo.toml`：成员、`[workspace.package]`（edition 2024、license MIT、repository）、
       `[workspace.dependencies]`、`[workspace.lints]`（`unsafe_code = "deny"` + 各 crate `#![forbid(unsafe_code)]`，
       见 ADR-0001；clippy `unwrap_used`/`expect_used`/`panic`/`dbg_macro`/`todo`/`print_*`/`allow_attributes` 等）
-- [x] `rust-toolchain.toml`（1.100.1，≥ mitmproxy_rs 的 MSRV 1.88）、`rustfmt.toml`（`max_width = 100`）、`clippy.toml`
+- [x] `rust-toolchain.toml`（1.100.1，满足 mitmproxy_rs 的 MSRV）、`rustfmt.toml`（`max_width = 100`）、`clippy.toml`
 - [x] 按 ARCHITECTURE.md 建空 crate（只有 `lib.rs` 和模块文档）、`apps/` 两个空二进制
 - [x] `xtask`：`ci`、`check-layers`（读取 `cargo metadata`，按层级表校验依赖方向、外部依赖隔离、`forbid(unsafe_code)`）
 - [x] `deny.toml`：许可证白名单、禁止 OpenSSL/native-tls、只允许 mitmproxy_rs 这一个 git 源
@@ -118,11 +118,11 @@
 
 ## M8 WireGuard 与本机抓包（复用 mitmproxy_rs）
 
-- [ ] 技术验证：固定 mitmproxy_rs commit，验证在本 workspace 的工具链下编译；ADR-0003 补充版本信息
-- [ ] `mitmora-capture` WireGuard：密钥文件兼容、绑定地址、客户端配置与二维码 —— FR-MODE-007/008
-- [ ] UDP/DNS 流量记录 —— FR-PROTO-007
-- [ ] ADR-0008 重定向器分发形式；本机抓包（进程选择、提权、WinDivert 内嵌释放）—— FR-MODE-009
-- [ ] 手动验证清单（手机扫码、开着全局 VPN 时绑定局域网地址可用）写入 `docs/manual-tests.md`
+- [x] 技术验证：固定 mitmproxy_rs commit，在 Windows x64 用本工作区工具链编译；ADR-0003 记录版本与补丁
+- [x] `mitmora-capture` WireGuard：密钥文件兼容、绑定地址、客户端配置与二维码 —— FR-MODE-007/008
+- [x] UDP/DNS 流量记录 —— FR-PROTO-007
+- [x] ADR-0008 重定向器分发形式；本机抓包（进程选择、提权、WinDivert 内嵌释放）—— FR-MODE-009
+- [x] 手动验证清单已写入 [manual-tests.md](manual-tests.md)。手机扫码、全局 VPN 与真实 WinDivert 驱动验证在该清单中单独记录。
 
 ## M9 文件格式
 
