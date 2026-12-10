@@ -15,6 +15,8 @@ authors = ["Mitmora contributors"]
 publish = false
 
 [workspace.dependencies]
+# Embeds the Windows icon resource into the desktop executable (build script only).
+embed-resource = "3.0.6"
 # Internal crates are added here (as `{ path = "crates/..." }`) when first used by another
 # crate; `cargo xtask check-layers` enforces the dependency direction.
 

@@ -25,7 +25,7 @@ pub use extensions::{
     ActionEntry, DetailTabId, FlowColumnId, PluginUiExtension, UiActionId, UiExtensionRegistry,
 };
 pub use i18n::{EnLocalePlugin, I18n, LanguageInfo, Locale, ZhCnLocalePlugin};
-pub use icon::app_icon;
+pub use icon::{app_icon, app_icon_sized};
 pub use model::{
     APP_VERSION, AboutPage, ActivePage, AppViewModel, CaptureKind, CaptureState, ClickModifiers,
     DEFAULT_WIREGUARD_PORT, DetailCache, EditDraft, FileDialogRequest, FlowRow, FlowSelection,

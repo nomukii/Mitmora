@@ -1,12 +1,18 @@
 //! Procedural Mitmora application icon (replaces the default eframe icon).
 
-use egui::{Color32, CornerRadius, IconData, Pos2, Rect, Stroke, Ui, vec2};
+use egui::{Color32, CornerRadius, IconData, Pos2, Stroke, Ui, vec2};
 
 /// Generates a crisp 64x64 RGBA window/taskbar icon for Mitmora.
 pub fn app_icon() -> IconData {
-    let size = 64usize;
+    app_icon_sized(64)
+}
+
+/// Renders the application icon at `size` x `size` pixels (also used for the `.ico` file
+/// embedded in the desktop executable).
+pub fn app_icon_sized(size: u32) -> IconData {
+    let size = size as usize;
     let mut rgba = vec![0u8; size * size * 4];
-    let radius = 14.0_f32;
+    let radius = size as f32 * 14.0 / 64.0;
     let half = size as f32 * 0.5;
 
     for y in 0..size {
@@ -28,7 +34,7 @@ pub fn app_icon() -> IconData {
             let mut b = lerp(229.0, 233.0, t);
 
             // Stylized white "M" prism waveform in the centre.
-            let glyph = m_glyph_coverage(fx / size as f32, fy / size as f32);
+            let glyph = m_glyph_coverage(fx / size as f32, fy / size as f32, size as f32);
             if glyph > 0.0 {
                 r = lerp(r, 255.0, glyph);
                 g = lerp(g, 255.0, glyph);
@@ -73,14 +79,14 @@ pub(crate) fn paint_brand_mark(ui: &mut Ui, size: f32, accent: Color32) {
         points.to_vec(),
         Stroke::new((size * 0.105).max(2.0), Color32::WHITE),
     );
-    let _ = Rect::NOTHING;
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn m_glyph_coverage(nx: f32, ny: f32) -> f32 {
+/// Coverage of the "M" glyph at normalized `(nx, ny)`, anti-aliased over about one pixel.
+fn m_glyph_coverage(nx: f32, ny: f32, size: f32) -> f32 {
     let segs = [
         ((0.25, 0.72), (0.25, 0.28)),
         ((0.25, 0.28), (0.50, 0.56)),
@@ -88,7 +94,7 @@ fn m_glyph_coverage(nx: f32, ny: f32) -> f32 {
         ((0.75, 0.28), (0.75, 0.72)),
     ];
     let thickness = 0.055_f32;
-    let aa = 0.020_f32;
+    let aa = 1.25 / size;
     let mut best = 0.0_f32;
     for (a, b) in segs {
         let d = dist_segment((nx, ny), a, b);

@@ -19,6 +19,9 @@ portable = []
 name = "mitmora-desktop"
 path = "src/main.rs"
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [dependencies]
 anyhow.workspace = true
 mitmora-mcp.workspace = true
