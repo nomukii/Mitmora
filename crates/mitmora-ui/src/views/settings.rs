@@ -167,12 +167,12 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
 
                 let query = vm.settings_search.trim().to_lowercase();
                 let mut shown = 0usize;
-                if query.is_empty()
+                let overview = query.is_empty()
                     && matches!(
                         cat,
                         SettingsCategory::All | SettingsCategory::Tls | SettingsCategory::Proxy
-                    )
-                {
+                    );
+                if overview {
                     show_overview_card(ui, vm, tokens);
                     ui.add_space(tokens.spacing_md);
                     shown += 1;
@@ -180,7 +180,7 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                 if matches!(cat, SettingsCategory::All | SettingsCategory::System)
                     && system::matches_search(vm, &query)
                 {
-                    system::show_system_cards(ui, vm, tokens);
+                    system::show_system_cards(ui, vm, tokens, !overview);
                     shown += 1;
                 }
                 if matches!(cat, SettingsCategory::All | SettingsCategory::Capture)
@@ -256,15 +256,19 @@ fn matching_options(vm: &AppViewModel, group: OptionGroup, query: &str) -> Vec<O
         .collect()
 }
 
-/// Certificate onboarding address plus a compact overview of the running proxy modes.
+/// Certificate trust with one-click install, the onboarding address and a compact overview of
+/// the running proxy modes.
 fn show_overview_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
-    section_card(ui, tokens, |ui| {
+    let action = section_card(ui, tokens, |ui| {
         card_header(
             ui,
             &vm.i18n.t("cert-onboarding"),
             Some(&vm.i18n.t("cert-onboarding-desc")),
             tokens,
         );
+        ui.add_space(4.0);
+        let action = system::cert_trust_row(ui, vm, tokens);
+        row_divider(ui, tokens);
         let cert_url = vm.runtime().onboarding_url();
         let copy_label = format!("{} {}", icons::COPY, vm.i18n.t("copy-btn"));
         if copy_field_row(
@@ -307,7 +311,11 @@ fn show_overview_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens)
                 |ui| pill_badge(ui, &state, color, tokens.soft_tint(color)),
             );
         }
+        action
     });
+    if let Some(action) = action {
+        system::apply_action(&ui.ctx().clone(), vm, action);
+    }
 }
 
 /// Renders one option group card; returns a toggled boolean option, if any.

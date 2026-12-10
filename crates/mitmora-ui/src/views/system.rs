@@ -6,7 +6,7 @@
 
 use egui::{Color32, RichText, Ui};
 use egui_phosphor::regular as icons;
-use mitmora_runtime::{CertTrustStatus, DataMode};
+use mitmora_runtime::CertTrustStatus;
 
 use crate::model::AppViewModel;
 use crate::theme::DesignTokens;
@@ -24,7 +24,7 @@ const SEARCH_KEYS: [&str; 9] = [
     "system-cert-title",
     "system-env-title",
     "system-lan-title",
-    "system-data-mode",
+    "system-data-dir",
     "system-guide-title",
 ];
 
@@ -167,8 +167,14 @@ pub(crate) fn copy_row(
         .then(|| SystemAction::Copy(value.to_owned()))
 }
 
-/// Renders the system integration cards into the settings column.
-pub(crate) fn show_system_cards(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+/// Renders the system integration cards into the settings column. `with_cert` is false when the
+/// page already shows the certificate card at the top, so it is not drawn twice.
+pub(crate) fn show_system_cards(
+    ui: &mut Ui,
+    vm: &mut AppViewModel,
+    tokens: &DesignTokens,
+    with_cert: bool,
+) {
     let mut action = None;
     if let Some(notice) = &vm.system.notice {
         let (fill, fg) = if notice.error {
@@ -181,7 +187,11 @@ pub(crate) fn show_system_cards(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
         });
         ui.add_space(tokens.spacing_md);
     }
-    let cards: [CardFn; 3] = [proxy_card, cert_card, environment_card];
+    let cards: &[CardFn] = if with_cert {
+        &[proxy_card, cert_card, environment_card]
+    } else {
+        &[proxy_card, environment_card]
+    };
     for card in cards {
         if let Some(next) = section_card(ui, tokens, |ui| card(ui, vm, tokens)) {
             action = Some(next);
@@ -258,22 +268,21 @@ fn proxy_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<S
     action
 }
 
-fn cert_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<SystemAction> {
+/// The "local trust status" row with its one-click install/uninstall button, shared by every
+/// place that tells the user about the certificate.
+pub(crate) fn cert_trust_row(
+    ui: &mut Ui,
+    vm: &AppViewModel,
+    tokens: &DesignTokens,
+) -> Option<SystemAction> {
     let t = |key: &str| vm.i18n.t(key);
-    let mut action = None;
-    card_header(
-        ui,
-        &t("system-cert-title"),
-        Some(&t("system-cert-desc")),
-        tokens,
-    );
-    ui.add_space(4.0);
     let desc = match vm.system.cert_trust {
         CertTrustStatus::Trusted => t("system-cert-trusted-desc"),
         CertTrustStatus::NotTrusted => t("system-cert-not-installed-desc"),
         CertTrustStatus::Unsupported => t("system-cert-unsupported-note"),
     };
     let state = cert_badge(vm, tokens);
+    let mut action = None;
     two_col_row(
         ui,
         250.0,
@@ -283,6 +292,19 @@ fn cert_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<Sy
             badge(ui, &state, tokens);
         },
     );
+    action
+}
+
+fn cert_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<SystemAction> {
+    let t = |key: &str| vm.i18n.t(key);
+    card_header(
+        ui,
+        &t("system-cert-title"),
+        Some(&t("system-cert-desc")),
+        tokens,
+    );
+    ui.add_space(4.0);
+    let mut action = cert_trust_row(ui, vm, tokens);
     row_divider(ui, tokens);
     if let Some(dir) = &vm.system.ca_dir {
         let dir = dir.display().to_string();
@@ -318,17 +340,10 @@ fn environment_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Op
         ui.add_space(tokens.spacing_sm);
     }
     row_divider(ui, tokens);
-    let (mode_key, mode_desc) = match vm.system.data_mode {
-        DataMode::Portable => ("system-data-portable", "system-data-portable-desc"),
-        DataMode::Installed => ("system-data-installed", "system-data-installed-desc"),
-    };
-    let mode = (t(mode_key), tokens.accent);
-    two_col_row(
-        ui,
-        160.0,
-        |ui| title_block(ui, &t("system-data-mode"), None, &t(mode_desc), tokens),
-        |ui| badge(ui, &mode, tokens),
-    );
+    if let Some(dir) = &vm.system.data_dir {
+        let dir = dir.display().to_string();
+        action = action.or(copy_row(ui, vm, &t("system-data-dir"), &dir, tokens));
+    }
     row_divider(ui, tokens);
     let elevation = if vm.system.elevated {
         (t("system-elevated"), tokens.warning_fg)

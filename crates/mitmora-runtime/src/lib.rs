@@ -32,12 +32,12 @@ pub use mitmora_capture::CaptureProcess;
 #[cfg(windows)]
 pub use mitmora_platform::show_native_window;
 pub use mitmora_platform::{
-    CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataMode, DataPaths, Elevation,
-    FontDiscovery, ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard,
+    CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataPaths, Elevation, FontDiscovery,
+    LegacyImport, ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard,
     SingleInstanceOutcome, SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot,
     UnsupportedCertTrust, UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust,
-    default_elevation, default_installed_root, default_system_proxy, detect_existing_upstream,
-    mitmproxy_dir, show_fatal_error,
+    default_elevation, default_root, default_system_proxy, detect_existing_upstream, import_legacy,
+    legacy_portable_root, mitmproxy_dir, show_fatal_error,
 };
 pub use mitmora_plugins::{
     BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,
@@ -161,8 +161,8 @@ pub struct RuntimeConfig {
     pub net_info: Arc<dyn NetInfo>,
     /// Process elevation provider.
     pub elevation: Arc<dyn Elevation>,
-    /// Active data directory storage mode (`Installed` or `Portable`).
-    pub data_mode: DataMode,
+    /// Data directory shown to the user (CA, `wireguard.conf`, plugins); `None` when ephemeral.
+    pub data_dir: Option<PathBuf>,
     /// Optional marker file tracking whether first-run onboarding has been completed.
     pub onboarding_marker: Option<PathBuf>,
     /// Console output; `None` disables it.
@@ -189,7 +189,7 @@ impl Default for RuntimeConfig {
             cert_trust: Box::new(UnsupportedCertTrust),
             net_info: Arc::new(SystemNetInfo),
             elevation: Arc::new(UnsupportedElevation),
-            data_mode: DataMode::Installed,
+            data_dir: None,
             onboarding_marker: None,
             console: None,
         }
@@ -236,7 +236,7 @@ pub struct Runtime {
     cert_trust: Box<dyn CertTrust>,
     net_info: Arc<dyn NetInfo>,
     elevation: Arc<dyn Elevation>,
-    data_mode: DataMode,
+    data_dir: Option<PathBuf>,
     onboarding_marker: Option<PathBuf>,
     onboarding_done: Mutex<bool>,
 }
@@ -341,7 +341,7 @@ impl Runtime {
             cert_trust: config.cert_trust,
             net_info: config.net_info,
             elevation: config.elevation,
-            data_mode: config.data_mode,
+            data_dir: config.data_dir,
             onboarding_marker: config.onboarding_marker,
             onboarding_done: Mutex::new(onboarding_done),
         })

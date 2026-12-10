@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use mitmora_runtime::{
-    CertTrustStatus, DataMode, ModeService, ModeStatus, Runtime, ServiceError, SystemProxyStatus,
+    CertTrustStatus, ModeService, ModeStatus, Runtime, ServiceError, SystemProxyStatus,
     SystemService,
 };
 use tokio::sync::oneshot;
@@ -39,8 +39,8 @@ pub struct SystemState {
     pub ca_dir: Option<PathBuf>,
     /// Discovered LAN IPv4 addresses (primary route first).
     pub lan_addresses: Vec<Ipv4Addr>,
-    /// Portable or installed data directory mode.
-    pub data_mode: DataMode,
+    /// Directory holding Mitmora's data, if persisted.
+    pub data_dir: Option<PathBuf>,
     /// Whether the process runs elevated.
     pub elevated: bool,
     /// Certificate download page served through the proxy (e.g. `http://mitmora.local/`).
@@ -60,7 +60,7 @@ impl SystemState {
             cert_trust: runtime.cert_trust_status(),
             ca_dir: runtime.ca_dir(),
             lan_addresses: runtime.lan_ipv4_addresses(),
-            data_mode: runtime.data_mode(),
+            data_dir: runtime.data_dir(),
             elevated: runtime.is_elevated(),
             onboarding_url: runtime.onboarding_url(),
             notice: None,
@@ -95,7 +95,7 @@ impl AppViewModel {
         system.cert_trust = fresh.cert_trust;
         system.ca_dir = fresh.ca_dir;
         system.lan_addresses = fresh.lan_addresses;
-        system.data_mode = fresh.data_mode;
+        system.data_dir = fresh.data_dir;
         system.elevated = fresh.elevated;
         system.onboarding_url = fresh.onboarding_url;
     }

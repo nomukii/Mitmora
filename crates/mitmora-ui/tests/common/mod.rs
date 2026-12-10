@@ -123,6 +123,7 @@ pub(crate) fn system_fixture(prior: SystemProxySnapshot, first_run: bool) -> Sys
         cert_trust: Box::new(FakeTrust::default()),
         net_info: Arc::new(FakeNet(vec![Ipv4Addr::new(192, 168, 1, 20)])),
         onboarding_marker: first_run.then(|| scratch.path().join("onboarding-done")),
+        data_dir: Some(scratch.path().to_path_buf()),
         ..RuntimeConfig::default()
     })
     .unwrap();

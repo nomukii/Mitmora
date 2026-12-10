@@ -9,6 +9,7 @@ use mitmora_runtime::{ExportFormat, SystemService};
 use crate::extensions::{FlowColumnId, UiActionId};
 use crate::model::{AppViewModel, SortDirection, format_clock, format_duration, format_size};
 use crate::theme::DesignTokens;
+use crate::views::system;
 use crate::views::widgets::{
     centered_column, copy_field_row, pill_badge, row_divider, section_card,
 };
@@ -358,7 +359,7 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
             );
         });
         ui.add_space(20.0);
-        section_card(ui, tokens, |ui| {
+        let cert_action = section_card(ui, tokens, |ui| {
             if copy_field_row(
                 ui,
                 &vm.i18n.t("empty-proxy-addr"),
@@ -380,7 +381,12 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 ui.ctx().copy_text(cert_url.clone());
                 vm.status_toast = Some(vm.i18n.t("mcp-copied"));
             }
+            row_divider(ui, tokens);
+            system::cert_trust_row(ui, vm, tokens)
         });
+        if let Some(action) = cert_action {
+            system::apply_action(&ui.ctx().clone(), vm, action);
+        }
         ui.add_space(10.0);
         ui.vertical_centered(|ui| {
             ui.label(

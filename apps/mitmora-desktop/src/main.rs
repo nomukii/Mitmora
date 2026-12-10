@@ -2,7 +2,7 @@
 //!
 //! Builds the runtime with bundled UI/MCP plugins and OS platform services (system proxy with
 //! crash recovery, certificate trust store, LAN discovery, single-instance lock, system tray and
-//! portable/installed data layout), then opens the native `eframe` window (ADR-0009, FR-SYS-*).
+//! the per-user data directory), then opens the native `eframe` window (ADR-0009, FR-SYS-*).
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use mitmora_mcp::{McpConfig, McpPlugin, RunningMcpServer};
 use mitmora_runtime::{
-    CaSource, DataMode, DataPaths, ManagedSystemProxy, Runtime, RuntimeConfig, SingleInstanceGuard,
-    SingleInstanceOutcome, SystemService, default_cert_trust, default_elevation,
-    default_system_proxy, mitmproxy_dir,
+    CaSource, DataPaths, LegacyImport, ManagedSystemProxy, Runtime, RuntimeConfig,
+    SingleInstanceGuard, SingleInstanceOutcome, SystemService, default_cert_trust,
+    default_elevation, default_system_proxy, import_legacy, legacy_portable_root, mitmproxy_dir,
 };
 use mitmora_ui::{DesktopHost, HostCommand, McpController, McpStatus};
 
@@ -211,12 +211,32 @@ fn init_logging() {
 }
 
 fn restore_proxy_if_dirty() -> anyhow::Result<()> {
-    let Some(paths) = DataPaths::resolve_current(cfg!(feature = "portable"), None) else {
+    let Some(paths) = DataPaths::resolve(None) else {
         return Ok(());
     };
     let manager = ManagedSystemProxy::new(default_system_proxy(), paths.proxy_restore_file);
     let _ = manager.recover_if_dirty()?;
     Ok(())
+}
+
+/// Copies the `mitmora-data` folder that earlier portable builds kept next to the executable into
+/// the per-user data directory, once, so the CA the user already trusts keeps working.
+fn import_legacy_portable_data(root: &std::path::Path) {
+    let Some(legacy) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| legacy_portable_root(&exe))
+    else {
+        return;
+    };
+    match import_legacy(&legacy, root) {
+        Ok(LegacyImport::Copied(files)) => {
+            tracing::info!(files, from = %legacy.display(), to = %root.display(), "imported legacy portable data");
+        }
+        Ok(LegacyImport::Nothing) => {}
+        Err(error) => {
+            tracing::warn!(%error, from = %legacy.display(), "cannot import legacy portable data");
+        }
+    }
 }
 
 fn main() -> std::process::ExitCode {
@@ -282,29 +302,24 @@ fn run() -> anyhow::Result<()> {
     let mut plugins = mitmora_ui::builtin_plugins();
     plugins.push(Arc::new(McpPlugin));
 
-    let data_paths = DataPaths::resolve_current(cfg!(feature = "portable"), None);
-    let (ca, plugins_dir, plugin_data_dir, system_proxy, onboarding_marker, data_mode) =
-        match data_paths {
-            Some(paths) => (
-                CaSource::Directory {
-                    dir: paths.root.clone(),
-                    import_from: mitmproxy_dir(),
-                },
-                Some(paths.plugins_dir),
-                Some(paths.plugin_data_dir),
-                Some((default_system_proxy(), paths.proxy_restore_file)),
-                Some(paths.onboarding_marker),
-                paths.mode,
-            ),
-            None => (
-                CaSource::Ephemeral,
-                None,
-                None,
-                None,
-                None,
-                DataMode::Installed,
-            ),
-        };
+    let data_paths = DataPaths::resolve(None);
+    if let Some(paths) = &data_paths {
+        import_legacy_portable_data(&paths.root);
+    }
+    let data_dir = data_paths.as_ref().map(|paths| paths.root.clone());
+    let (ca, plugins_dir, plugin_data_dir, system_proxy, onboarding_marker) = match data_paths {
+        Some(paths) => (
+            CaSource::Directory {
+                dir: paths.root.clone(),
+                import_from: mitmproxy_dir(),
+            },
+            Some(paths.plugins_dir),
+            Some(paths.plugin_data_dir),
+            Some((default_system_proxy(), paths.proxy_restore_file)),
+            Some(paths.onboarding_marker),
+        ),
+        None => (CaSource::Ephemeral, None, None, None, None),
+    };
 
     let runtime = Arc::new(Runtime::build(RuntimeConfig {
         plugins,
@@ -314,7 +329,7 @@ fn run() -> anyhow::Result<()> {
         system_proxy,
         cert_trust: default_cert_trust(),
         elevation: Arc::from(default_elevation()),
-        data_mode,
+        data_dir,
         onboarding_marker,
         ..RuntimeConfig::default()
     })?);

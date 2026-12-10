@@ -30,7 +30,7 @@ fn settings_system_category_cards_stack_top_down_right_of_nav() {
             t("system-cert-download"),
             t("system-env-title"),
             t("system-lan-title"),
-            t("system-data-mode"),
+            t("system-data-dir"),
             t("system-elevation"),
             t("system-guide-title"),
         ];
@@ -149,5 +149,53 @@ fn flows_toolbar_row_with_system_proxy_pill_fits_narrow_window() {
         // The upstream banner sits below the toolbar row.
         assert!(find(&items, &chain).rect.top() >= rects[0].rect.bottom());
         fx.runtime.disable_system_proxy().unwrap();
+    }
+}
+
+/// Every place that tells the user about the certificate offers the one-click install, not only
+/// Settings → System: the HTTPS certificate card (TLS and All categories) and the empty flow list.
+#[test]
+fn every_certificate_hint_offers_one_click_install() {
+    let pages: [(&str, Option<SettingsCategory>); 4] = [
+        ("tls", Some(SettingsCategory::Tls)),
+        ("all", Some(SettingsCategory::All)),
+        ("system", Some(SettingsCategory::System)),
+        ("empty flows", None),
+    ];
+    for (name, category) in pages {
+        let fx = system_fixture(prior_upstream(), false);
+        let mut app = MitmoraApp::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+        if let Some(category) = category {
+            app.vm.settings_category = category;
+            app.vm.set_active_page(ActivePage::Settings);
+        }
+        let install = format!(
+            "{} {}",
+            icons::SHIELD_CHECK,
+            app.vm.i18n.t("system-cert-install")
+        );
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_state(|ctx, app: &mut MitmoraApp| app.render(ctx), app);
+        harness.run_steps(4);
+        let items = collect_items(&harness);
+        assert_eq!(
+            find_all(&items, &install).len(),
+            1,
+            "{name}: one install button"
+        );
+
+        harness.get_by_label(&install).click();
+        harness.run_steps(3);
+        assert_eq!(
+            fx.runtime.cert_trust_status(),
+            mitmora_runtime::CertTrustStatus::Trusted,
+            "{name}: clicking installs the certificate"
+        );
+        let items = collect_items(&harness);
+        assert!(
+            find_all(&items, &install).is_empty(),
+            "{name}: button turns into uninstall"
+        );
     }
 }

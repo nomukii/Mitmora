@@ -39,7 +39,7 @@ MCP 服务器选项（桌面版可在「设置 → MCP 服务器」一键开关�
 - 打包 / 预览权限 / 安装 / 卸载 / 列出：`mitmora plugin pack <目录> <输出.mitmora-plugin>`、`inspect`、`install`、`uninstall`、`list`、`exec`
 - TypeScript 类型定义与示例插件位于 `plugins/sdk/` 与 `plugins/examples/`（接口改写脚本、日语语言包、Sunset Dark 主题）。
 
-HTTPS：首次启动在数据目录（安装版默认 `%APPDATA%\Mitmora`，便携版位于 exe 同目录 `mitmora-data\`，CLI 可用 `--data-dir` 指定）生成与 mitmproxy
+HTTPS：首次启动在数据目录（安装版和便携版都是 `%APPDATA%\Mitmora`，CLI 可用 `--data-dir` 指定；早期便携版 exe 同目录 `mitmora-data\` 里的数据会在首次启动时复制过来）生成与 mitmproxy
 格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer` 及 `.p12`）；如果 `~/.mitmproxy` 里已有
 mitmproxy 的 CA，会复制过来继续用（原文件不动）。桌面版可在「设置 → 系统集成」一键安装/卸载当前用户根证书、开关系统代理（自动记录原设置并在异常退出时恢复，检测到已有上游代理时支持一键串联）及重新打开首次使用引导；命令行可用 `mitmora cert status|path|export|install|uninstall` 与 `mitmora selftest`。
 Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`，需加 `--ssl-no-revoke`。

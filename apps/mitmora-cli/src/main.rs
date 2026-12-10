@@ -314,7 +314,7 @@ async fn handle_selftest(args: SelftestArgs) -> anyhow::Result<()> {
                 dir: dir.clone(),
                 import_from: None,
             },
-            DataPaths::resolve(false, None, Some(dir)),
+            DataPaths::resolve(Some(dir)),
         ),
         None => (CaSource::Ephemeral, None),
     };

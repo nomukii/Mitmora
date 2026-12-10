@@ -161,7 +161,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-SYS-005 | 列出局域网地址（排除回环、链路本地；带默认路由的排前） | P0 | M7 |
 | FR-SYS-006 | ~~WebView2 缺失时自动退回系统浏览器打开界面~~（已废弃：原生界面不依赖 WebView2，ADR-0009） | — | — |
 | FR-SYS-007 | 开机自启 | P2 | — |
-| FR-SYS-008 | 便携模式：数据存放在 exe 同目录 `mitmora-data\`；安装版存放在 `%APPDATA%\Mitmora` | P0 | M7 |
+| FR-SYS-008 | 数据目录：便携版与安装版都存放在 `%APPDATA%\Mitmora`；早期便携版 exe 同目录 `mitmora-data\` 的数据首次启动时复制过来（不覆盖已有文件、不删除原目录） | P0 | M7 |
 
 ### 5.9 MCP 服务器（FR-MCP）
 

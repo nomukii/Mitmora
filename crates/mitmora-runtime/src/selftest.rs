@@ -99,10 +99,8 @@ pub async fn run_selftest(ca: CaSource, data_paths: Option<&DataPaths>) -> Selft
         .into_iter()
         .map(|ip| ip.to_string())
         .collect();
-    let mode_str = data_paths.map_or_else(
-        || "ephemeral".to_owned(),
-        |p| format!("{:?} ({})", p.mode, p.root.display()),
-    );
+    let mode_str =
+        data_paths.map_or_else(|| "ephemeral".to_owned(), |p| p.root.display().to_string());
     checks.push(SelftestCheck {
         name: "environment",
         ok: true,

@@ -26,7 +26,7 @@ pub use mitmora_contentview::{
 };
 pub use mitmora_filter::{ErrorKind as FilterErrorKind, ParseError as FilterParseError};
 pub use mitmora_formats::ExportFormat;
-pub use mitmora_platform::{CertTrustStatus, DataMode};
+pub use mitmora_platform::CertTrustStatus;
 pub use mitmora_plugin_api::{
     Action, ActionGroup, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, Descriptor, ExtensionPointName,
     FlowAccess, HostPattern, KeymapDecl, KeymapFile, LocalId, LocaleDecl, Permissions, PluginId,

@@ -46,7 +46,8 @@ External plugins (resource packs and sandboxed QuickJS script plugins, managed u
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
 `mitmproxy-ca-cert.pem/.cer`, and PKCS#12 `.p12` bundles) in its data directory (`%APPDATA%\Mitmora`
-in installed mode, `<exe_dir>\mitmora-data\` in portable mode, or `--data-dir` for CLI). An existing
+for both the installer and the portable exe, or `--data-dir` for CLI; data from older portable builds in
+`<exe_dir>\mitmora-data\` is copied over once). An existing
 mitmproxy CA in `~/.mitmproxy` is copied and reused (the original is left in place). In the desktop
 app, Settings → System provides one-click current-user CA install/uninstall, system proxy toggle
 with crash recovery and upstream chaining detection, tray integration, and the first-run setup

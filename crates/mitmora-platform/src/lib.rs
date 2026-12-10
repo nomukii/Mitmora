@@ -1,7 +1,7 @@
 //! Operating system integration for Mitmora (layer L2).
 //!
 //! System proxy settings (with crash-safe recovery record), certificate trust store, LAN address
-//! discovery, elevation, single-instance handling, portable/installed data directories and system
+//! discovery, elevation, single-instance handling, the per-user data directory and system
 //! font discovery, all exposed as traits with OS and `Unsupported` implementations. Depends on no
 //! other Mitmora crate.
 //!
@@ -24,7 +24,9 @@ pub mod system_proxy;
 mod window;
 
 pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
-pub use data_dir::{DataMode, DataPaths, default_installed_root, mitmproxy_dir};
+pub use data_dir::{
+    DataPaths, LegacyImport, default_root, import_legacy, legacy_portable_root, mitmproxy_dir,
+};
 pub use dialog::show_fatal_error;
 pub use elevation::{Elevation, UnsupportedElevation, default_elevation};
 pub use error::PlatformError;

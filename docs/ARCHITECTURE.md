@@ -364,7 +364,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   `ModeService`（启停模式、状态、WireGuard 二维码配置）、`OptionService`（读/写/元数据，
   带“禁止修改”名单供 MCP 用）、`SystemService`（系统代理、证书、局域网地址）、`EventService`（事件订阅）、`PluginService`（插件列表、启停、安装卸载、
   扩展查询，并重新导出 `BuiltinPlugin` trait 供 L5/L6 实现内置插件）。
-- 数据目录解析（便携版 / 安装版，见 PACKAGING.md）、配置文件加载保存（TOML）、日志初始化不在这里
+- 数据目录解析（见 PACKAGING.md §1）、配置文件加载保存（TOML）、日志初始化不在这里
   （日志初始化属于 apps）。
 
 ### L5 `mitmora-ui`
@@ -480,8 +480,8 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 ## 8. 横切关注点
 
 - **配置**：`config.toml` 存数据目录；只保存与默认值不同的选项；规则（map_local 等）分文件存储。
-- **数据目录**：便携版 `<exe 目录>\mitmora-data\`，安装版 `%APPDATA%\Mitmora\`；
-  CLI 可用 `--data-dir` 覆盖。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
+- **数据目录**：便携版和安装版都是 `%APPDATA%\Mitmora\`（非 Windows 为 `~/.mitmora`）；
+  CLI 可用 `--data-dir` 覆盖。早期便携版 exe 同目录的 `mitmora-data\` 首次启动时复制过来一次（见 PACKAGING.md §1）。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
   `sessions/`、`bin/`（释放的驱动）、`proxy-restore.json`。
 - **错误展示**：服务层错误带稳定的错误码（`snake_case` 字符串）和可本地化的消息参数，界面按错误码翻译。
 - **国际化**：后端不产出界面文案，只产出错误码和参数；界面（`mitmora-ui`）负责翻译。CLI 输出用英文。

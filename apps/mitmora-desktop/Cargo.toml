@@ -11,7 +11,8 @@ publish.workspace = true
 
 [features]
 default = []
-# Compile-time portable build storing data in `<exe_dir>/mitmora-data` (docs/PACKAGING.md §1).
+# Marks the single-file portable artifact in `--version`; data always lives in the per-user
+# data directory (docs/PACKAGING.md §1).
 portable = []
 
 [[bin]]

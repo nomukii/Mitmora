@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
-use mitmora_platform::{CertTrustStatus, DataMode};
+use mitmora_platform::CertTrustStatus;
 use mitmora_plugin_api::{
     ExtensionPointName, Permissions, PluginId, PluginKind, PluginUpdate, RawExtension,
 };
@@ -116,8 +116,8 @@ pub trait SystemService: Send + Sync {
     /// Whether the current process runs with elevated/administrator privileges.
     fn is_elevated(&self) -> bool;
 
-    /// Whether Mitmora is running in portable or installed data-directory mode.
-    fn data_mode(&self) -> DataMode;
+    /// Directory holding Mitmora's data (CA, `wireguard.conf`, plugins); `None` when ephemeral.
+    fn data_dir(&self) -> Option<PathBuf>;
 
     /// Whether first-run onboarding should be presented to the user (FR-UI-005).
     fn needs_onboarding(&self) -> bool;

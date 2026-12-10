@@ -8,14 +8,18 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `Mitmora_<ver>_x64-portable.exe` | 便携版单文件：双击即用，数据放在 exe 同目录 `mitmora-data\` |
+| `Mitmora_<ver>_x64-portable.exe` | 便携版单文件：免安装，双击即用；数据和安装版一样放在 `%APPDATA%\Mitmora` |
 | `Mitmora_<ver>_x64-setup.exe` | NSIS 安装包：默认“仅当前用户”安装，免管理员；可选所有用户 |
 | `Mitmora_<ver>_x64_zh-CN.msi` / `_en-US.msi` | MSI 安装包：给需要组策略/批量部署的用户 |
 | `mitmora-cli_<ver>_x86_64-pc-windows-msvc.zip` | 无界面命令行版 `mitmora.exe` |
 | `SHA256SUMS.txt` | 以上所有文件的 SHA256 |
 
-便携版和安装版是同一份代码，区别只在编译期 feature `portable`（决定数据目录位置），
-不靠运行时猜测，行为可预期、可测试。
+便携版和安装版是同一份代码，数据目录也相同：都放在当前用户的 `%APPDATA%\Mitmora`
+（和 Charles、Fiddler Everywhere 等桌面应用一致），换位置、换版本或删除 exe 都不会丢 CA 和
+WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标明产物类型。
+早期便携版把数据放在 exe 同目录的 `mitmora-data\`：新版首次启动时把它**复制**到
+`%APPDATA%\Mitmora`（已存在的文件不覆盖，原文件夹保留不动），并写入 `legacy-import-done`
+标记，之后不再重复导入。
 
 ## 2. 单文件的实现要点
 

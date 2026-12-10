@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use async_trait::async_trait;
-use mitmora_platform::{CertTrustStatus, DEFAULT_PROXY_BYPASS, DataMode};
+use mitmora_platform::{CertTrustStatus, DEFAULT_PROXY_BYPASS};
 use mitmora_plugin_api::{ExtensionPointName, PluginId, PluginUpdate, RawExtension};
 use mitmora_plugins::{
     BusEvent, InstallPreview, LoadedKeymap, LoadedLocale, LoadedTheme, PluginLogEntry,
@@ -660,8 +660,8 @@ impl SystemService for Runtime {
         self.elevation.is_elevated()
     }
 
-    fn data_mode(&self) -> DataMode {
-        self.data_mode
+    fn data_dir(&self) -> Option<PathBuf> {
+        self.data_dir.clone()
     }
 
     fn needs_onboarding(&self) -> bool {
