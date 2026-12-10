@@ -24,7 +24,7 @@ mod websocket;
 
 pub use body::Body;
 pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
-pub use flow::{Flow, FlowError, FlowId, HttpFlow};
+pub use flow::{Flow, FlowError, FlowId, HttpFlow, Replay};
 pub use headers::Headers;
 pub use message::{HTTP_2, Request, Response};
 pub use message_log::{MessageLog, Omitted};

@@ -23,6 +23,7 @@ mitmora-proxy.workspace = true
 mitmora-store.workspace = true
 mitmora-tls.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [dev-dependencies]

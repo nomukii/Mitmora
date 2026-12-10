@@ -57,3 +57,12 @@ async fn matching_flows_are_intercepted_while_active() {
         .await;
     assert!(!killed.intercepted, "killed flows cannot be intercepted");
 }
+
+#[tokio::test]
+async fn replayed_flows_are_not_intercepted() {
+    let intercept = Intercept::new(Some(Filter::parse("~all").unwrap()));
+    let mut replayed = flow("example.com");
+    replayed.start_replay(1.0);
+    intercept.request(&mut replayed).await;
+    assert!(!replayed.intercepted);
+}

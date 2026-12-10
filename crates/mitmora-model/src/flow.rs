@@ -59,6 +59,15 @@ impl FlowError {
     }
 }
 
+/// What a replayed flow replays (mitmproxy `Flow.is_replay`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Replay {
+    /// The request was sent again by the proxy (client replay).
+    Request,
+    /// The response was answered from a saved flow (server replay).
+    Response,
+}
+
 /// An HTTP request/response exchange.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HttpFlow {
@@ -86,6 +95,8 @@ pub struct HttpFlow {
     pub live: bool,
     /// Whether the proxy holds the flow until it is resumed or killed (interception).
     pub intercepted: bool,
+    /// Set while and after the flow is replayed.
+    pub is_replay: Option<Replay>,
     /// When the flow was created (seconds since the Unix epoch).
     pub timestamp_created: f64,
 }
@@ -110,8 +121,22 @@ impl HttpFlow {
             comment: String::new(),
             live: true,
             intercepted: false,
+            is_replay: None,
             timestamp_created,
         }
+    }
+
+    /// Resets the flow for another run of its request (client replay): the response, error and
+    /// WebSocket data of the last run are dropped and the request is sent anew at `timestamp`.
+    pub fn start_replay(&mut self, timestamp: f64) {
+        self.is_replay = Some(Replay::Request);
+        self.response = None;
+        self.error = None;
+        self.websocket = None;
+        self.live = true;
+        self.intercepted = false;
+        self.request.timestamp_start = Some(timestamp);
+        self.request.timestamp_end = Some(timestamp);
     }
 
     /// Asks the proxy to hold the flow after the current `request` or `response` hook, until
@@ -236,5 +261,17 @@ mod tests {
         });
         assert!(!flow.kill(2.0));
         assert!(!flow.is_killed());
+    }
+
+    #[test]
+    fn replays_start_from_the_request_alone() {
+        let mut flow = flow();
+        flow.response = Some(Response::new(200, Headers::new(), "old"));
+        assert!(flow.kill(1.0));
+        flow.start_replay(2.0);
+        assert_eq!(flow.is_replay, Some(Replay::Request));
+        assert!(flow.response.is_none() && flow.error.is_none());
+        assert!(flow.live && flow.killable());
+        assert_eq!(flow.request.timestamp_start, Some(2.0));
     }
 }

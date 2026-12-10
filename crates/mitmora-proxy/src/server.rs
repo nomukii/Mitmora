@@ -51,7 +51,7 @@ impl UpstreamConfigs {
 /// The proxy engine: options plus addons. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Proxy {
-    context: Arc<Context>,
+    pub(crate) context: Arc<Context>,
 }
 
 impl Proxy {

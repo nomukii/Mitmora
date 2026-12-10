@@ -15,7 +15,9 @@ mod ca;
 mod intercept;
 mod plugins;
 mod recorder;
+mod replay;
 
+use std::future::Future;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,8 +27,11 @@ pub use mitmora_addons::{DumpOptions, RuleOptions, Rules};
 pub use mitmora_plugins::{BuiltinPlugin, FlowHookHandler};
 
 pub use crate::intercept::Interception;
+pub use crate::replay::ReplayError;
+use crate::replay::Replayer;
 use mitmora_addons::Intercept;
 use mitmora_filter::Filter;
+use mitmora_model::{FlowId, HttpFlow};
 use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, StoreEvent, StoreLimits};
@@ -124,6 +129,7 @@ pub struct Runtime {
     proxy: Proxy,
     store: Arc<FlowStore>,
     interception: Interception,
+    replayer: Replayer,
 }
 
 impl Runtime {
@@ -151,16 +157,28 @@ impl Runtime {
         let proxy = Proxy::new(config.options, AddonChain::new(addons), tls)?;
         let control = proxy.flow_control().clone();
         let interception = Interception::new(intercept, control, Arc::clone(&store));
+        let replayer = Replayer::new(proxy.clone(), Arc::clone(&store));
         Ok(Self {
             proxy,
             store,
             interception,
+            replayer,
         })
     }
 
     /// Interception: the filter, and the flows held by it.
     pub fn interception(&self) -> &Interception {
         &self.interception
+    }
+
+    /// Replays a stored HTTP flow (FR-ACT-002): checks it and marks it as replaying now; the
+    /// returned future sends the request and yields the flow as it ended. Replays take turns,
+    /// in the order their futures start; the store follows each one through the hooks.
+    pub fn replay(
+        &self,
+        id: FlowId,
+    ) -> Result<impl Future<Output = HttpFlow> + Send + 'static, ReplayError> {
+        self.replayer.replay(id)
     }
 
     /// The flow store.

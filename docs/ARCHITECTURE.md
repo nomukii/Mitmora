@@ -240,7 +240,11 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   （TCP 中继在调用钩子时持锁，需先调整）。
 - 引擎对外只暴露：`Proxy::new(options, addons, tls: TlsSettings) -> Proxy`（`TlsSettings` 带
   `CertStore` 和上游根证书，由 runtime 准备，引擎自己不读文件和系统证书库）、`start_mode`、`stop_mode`、
-  `flow_control()`、`replay(request)`；不知道存储、界面、平台的存在。
+  `flow_control()`、`replay(flow)`；不知道存储、界面、平台的存在。
+- 客户端重放（`replay` 模块，对应 mitmproxy `addons/clientplayback.py` 的 `ReplayHandler`）：
+  `Proxy::replay(flow)` 把流量作为同一条流量的新一轮（`is_replay = Request`）走
+  `request_headers`/`request`/`response_headers`/`response`（失败走 `error`），按请求里的地址连服务器，
+  一律以 HTTP/1.1 发送、响应完整缓冲（受 `body_size_limit` 限制）。插件在 `request` 里给出响应时不连服务器。
 
 对应 mitmproxy：`proxy/`（`layer.py`、`layers/*`、`server.py`、`mode_servers.py`、`mode_specs.py`、
 `context.py`、`tunnel.py`）、`addons/proxyserver.py`、`addons/next_layer.py`、`options.py`、
@@ -330,6 +334,9 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   proxy、capture，把写入 store 的记录插件注册到插件链末尾。
 - `Interception`（`Runtime::interception()`）：拦截过滤器与开关（`intercept`/`intercept_active`），
   放行/丢弃被挂起的流量；放行时先把流量的新状态写进 store，界面立即看到。
+- `Runtime::replay(id)`：按 mitmproxy 的条件检查（非 HTTP、进行中、被拦截、WebSocket、请求体不完整都拒绝，
+  `ReplayError`），立即把流量以“重放中”写进 store，返回一个由调用方运行的 future。多个重放轮流执行
+  （公平锁，按开始顺序，等同 mitmproxy 的并发 1），不在运行时里起常驻队列任务。拦截插件不拦截重放的流量。
 - 内置插件（`plugins` 模块）：`mitmora.intercept`（拦截）；`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`），应用选项里的规则，
   再按加载顺序追加各已加载插件的 `mitmora.rule`（不能用的规则记警告后跳过；引用插件文件的规则要等 M6 有插件目录）。
   apps 通过 `RuntimeConfig.plugins` 注册自己的内置插件。插件宿主的流量钩子排在插件链最前面，

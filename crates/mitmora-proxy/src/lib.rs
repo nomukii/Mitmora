@@ -23,6 +23,7 @@ mod http1;
 mod http2;
 mod ignore;
 mod options;
+mod replay;
 mod server;
 mod stream;
 mod tcp;

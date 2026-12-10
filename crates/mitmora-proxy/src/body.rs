@@ -73,6 +73,14 @@ impl BodyLimits {
             keep_streamed: (!options.store_streamed_bodies).then_some(STREAMED_PREFIX),
         }
     }
+
+    /// Like [`BodyLimits::new`] but never streaming, for bodies nobody waits for (replay).
+    pub(crate) fn buffered(options: &Options) -> Self {
+        Self {
+            stream_above: None,
+            ..Self::new(options)
+        }
+    }
 }
 
 /// A body read from a peer.

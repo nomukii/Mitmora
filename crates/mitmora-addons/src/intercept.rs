@@ -51,8 +51,9 @@ impl Intercept {
         self.active.load(Ordering::Relaxed)
     }
 
+    /// Like mitmproxy, replayed flows are never intercepted.
     fn process(&self, flow: &mut HttpFlow) {
-        if !self.is_active() {
+        if !self.is_active() || flow.is_replay.is_some() {
             return;
         }
         let filter = self.filter.read().unwrap_or_else(PoisonError::into_inner);
