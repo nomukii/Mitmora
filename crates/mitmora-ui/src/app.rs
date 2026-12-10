@@ -4,11 +4,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::{FontData, FontDefinitions, FontFamily, Key, KeyboardShortcut, Modifiers};
+use egui::{
+    CornerRadius, FontData, FontDefinitions, FontFamily, Frame, Key, KeyboardShortcut, Margin,
+    Modifiers, Stroke,
+};
 use mitmora_runtime::{EventService, Runtime, SystemService};
 
 use crate::extensions::UiActionId;
-use crate::model::{AppViewModel, McpController};
+use crate::icon::app_icon;
+use crate::model::{ActivePage, AppViewModel, McpController};
 use crate::theme::{DesignTokens, ThemePreference, apply_theme};
 use crate::views;
 
@@ -41,7 +45,10 @@ impl MitmoraApp {
         }
     }
 
-    /// Configures Phosphor icon font and optional OS CJK fallback font on `ctx`.
+    /// Configures Phosphor icon font and optional OS CJK font on `ctx`.
+    ///
+    /// Putting the system CJK UI font (e.g. Microsoft YaHei) first in `Proportional` gives
+    /// unified Chinese + Latin metrics and crisp baseline alignment.
     pub fn install_fonts(ctx: &egui::Context, cjk_paths: &[PathBuf]) {
         let mut fonts = FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
@@ -57,7 +64,7 @@ impl MitmoraApp {
                     .families
                     .entry(FontFamily::Proportional)
                     .or_default()
-                    .push(name.clone());
+                    .insert(0, name.clone());
                 fonts
                     .families
                     .entry(FontFamily::Monospace)
@@ -115,52 +122,102 @@ impl MitmoraApp {
             self.light_tokens.clone()
         };
 
-        egui::TopBottomPanel::top("mitmora_toolbar")
+        // Left activity bar navigation.
+        egui::SidePanel::left("mitmora_activity_bar")
+            .exact_width(58.0)
+            .resizable(false)
             .frame(
-                egui::Frame::side_top_panel(&ctx.style())
-                    .fill(tokens.bg_surface)
-                    .inner_margin(egui::Margin::symmetric(10, 6)),
+                Frame::new()
+                    .fill(tokens.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, tokens.border))
+                    .inner_margin(Margin::symmetric(6, 4)),
             )
             .show(ctx, |ui| {
-                views::toolbar::show_toolbar(ui, &mut self.vm, &tokens);
-                views::panels::show_tls_failure_banner(ui, &mut self.vm, &tokens);
+                views::panels::show_activity_bar(ui, &mut self.vm, &tokens);
             });
 
+        // Bottom refined status bar.
         egui::TopBottomPanel::bottom("mitmora_status_bar")
+            .exact_height(26.0)
             .frame(
-                egui::Frame::side_top_panel(&ctx.style())
+                Frame::new()
                     .fill(tokens.bg_surface)
-                    .inner_margin(egui::Margin::symmetric(10, 4)),
+                    .stroke(Stroke::new(1.0_f32, tokens.border))
+                    .inner_margin(Margin::symmetric(12, 4)),
             )
             .show(ctx, |ui| {
                 views::panels::show_status_bar(ui, &self.vm, &tokens);
             });
 
-        egui::SidePanel::right("mitmora_detail_panel")
-            .resizable(true)
-            .default_width(480.0)
-            .min_width(300.0)
-            .frame(
-                egui::Frame::side_top_panel(&ctx.style())
-                    .fill(tokens.bg_surface)
-                    .inner_margin(egui::Margin::same(10)),
-            )
-            .show(ctx, |ui| {
-                views::detail::show_detail(ui, &mut self.vm, &tokens);
-            });
+        // Page-specific workspace layout.
+        match self.vm.active_page {
+            ActivePage::Flows => {
+                egui::TopBottomPanel::top("mitmora_toolbar")
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, tokens.border))
+                            .inner_margin(Margin::symmetric(12, 8)),
+                    )
+                    .show(ctx, |ui| {
+                        views::toolbar::show_toolbar(ui, &mut self.vm, &tokens);
+                        views::panels::show_tls_failure_banner(ui, &mut self.vm, &tokens);
+                    });
 
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::central_panel(&ctx.style())
-                    .fill(tokens.bg_canvas)
-                    .inner_margin(egui::Margin::same(6)),
-            )
-            .show(ctx, |ui| {
-                views::flow_table::show_flow_table(ui, &mut self.vm, &tokens);
-            });
+                egui::SidePanel::right("mitmora_detail_panel")
+                    .resizable(true)
+                    .default_width(470.0)
+                    .min_width(310.0)
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, tokens.border))
+                            .inner_margin(Margin::same(12)),
+                    )
+                    .show(ctx, |ui| {
+                        views::detail::show_detail(ui, &mut self.vm, &tokens);
+                    });
 
-        views::panels::show_mcp_window(ctx, &mut self.vm, &tokens);
-        views::panels::show_settings_window(ctx, &mut self.vm, &tokens);
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.bg_canvas)
+                            .inner_margin(Margin::same(8)),
+                    )
+                    .show(ctx, |ui| {
+                        Frame::new()
+                            .fill(tokens.bg_surface)
+                            .stroke(Stroke::new(1.0_f32, tokens.border))
+                            .corner_radius(CornerRadius::same(tokens.radius_md as u8))
+                            .inner_margin(Margin::same(6))
+                            .show(ui, |ui| {
+                                views::flow_table::show_flow_table(ui, &mut self.vm, &tokens);
+                            });
+                    });
+            }
+            ActivePage::Mcp => {
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.bg_canvas)
+                            .inner_margin(Margin::same(12)),
+                    )
+                    .show(ctx, |ui| {
+                        views::panels::show_mcp_page(ui, &mut self.vm, &tokens);
+                    });
+            }
+            ActivePage::Settings => {
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::new()
+                            .fill(tokens.bg_canvas)
+                            .inner_margin(Margin::same(12)),
+                    )
+                    .show(ctx, |ui| {
+                        views::panels::show_settings_page(ui, &mut self.vm, &tokens);
+                    });
+            }
+        }
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -208,8 +265,9 @@ pub fn run_desktop(runtime: Arc<Runtime>, mcp: Arc<dyn McpController>) -> Result
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Mitmora")
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([860.0, 560.0]),
+            .with_icon(Arc::new(app_icon()))
+            .with_inner_size([1320.0, 840.0])
+            .with_min_inner_size([900.0, 580.0]),
         ..eframe::NativeOptions::default()
     };
     let cjk_fonts = runtime.cjk_font_paths();

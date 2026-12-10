@@ -1,21 +1,42 @@
-//! Flow detail inspector: Overview, Request/Response (headers + syntax-highlighted
-//! ContentView + interception/edit form), Cookies, Query, Timeline, Connection/TLS,
-//! WebSocket/TCP messages and Diff (FR-VIEW-003/004/008/009/010, FR-ACT-001~004).
+//! Flow detail inspector with summary header card, underline tabs, syntax-highlighted
+//! ContentView output, interception/edit form, cookies/query/timeline/TLS/WS/Diff views.
 
 use egui::text::LayoutJob;
-use egui::{FontId, RichText, ScrollArea, TextEdit, TextFormat, Ui};
+use egui::{
+    CornerRadius, FontId, Frame, Margin, RichText, ScrollArea, Stroke, TextEdit, TextFormat, Ui,
+};
+use egui_phosphor::regular as icons;
 use mitmora_model::{Flow, HttpFlow};
 use mitmora_runtime::{ContentViewOutput, ExportFormat, FlowService};
 
 use crate::extensions::{DetailTabId, UiActionId};
 use crate::model::{AppViewModel, format_duration, format_size};
 use crate::theme::DesignTokens;
+use crate::views::widgets::{pill_badge, primary_button, subtle_button, underline_tab};
 
-/// Renders the right/bottom detail inspector for the currently selected flow.
+/// Renders the right detail inspector for the currently selected flow.
 pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let Some(flow) = vm.selected_flow_data() else {
-        ui.centered_and_justified(|ui| {
-            ui.label(RichText::new(vm.i18n.t("detail-empty")).color(tokens.text_muted));
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.30).max(40.0));
+            ui.label(
+                RichText::new(icons::MAGNIFYING_GLASS)
+                    .color(tokens.text_muted.gamma_multiply(0.5))
+                    .size(30.0),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(vm.i18n.t("detail-empty-title"))
+                    .color(tokens.text_primary)
+                    .strong()
+                    .size(15.0),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(vm.i18n.t("detail-empty"))
+                    .color(tokens.text_muted)
+                    .size(12.5),
+            );
         });
         return;
     };
@@ -24,10 +45,10 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
     if let Flow::Http(http) = flow.as_ref()
         && http.intercepted
     {
-        egui::Frame::new()
+        Frame::new()
             .fill(tokens.warning_bg)
-            .corner_radius(tokens.radius_sm as u8)
-            .inner_margin(8.0)
+            .corner_radius(CornerRadius::same(tokens.radius_sm as u8))
+            .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -35,58 +56,140 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
                             .color(tokens.warning_fg)
                             .strong(),
                     );
-                    if ui.button(vm.i18n.t("intercept-resume")).clicked() {
+                    if primary_button(ui, &vm.i18n.t("intercept-resume"), tokens).clicked() {
                         vm.resume_selected(vm.editing_selected);
                     }
-                    if ui.button(vm.i18n.t("intercept-kill")).clicked() {
+                    if subtle_button(ui, &vm.i18n.t("intercept-kill"), false, tokens).clicked() {
                         vm.kill_selected();
                     }
                 });
             });
-        ui.add_space(4.0);
+        ui.add_space(8.0);
+    }
+
+    // Top summary header card for HTTP flows.
+    if let Flow::Http(http) = flow.as_ref() {
+        Frame::new()
+            .fill(tokens.bg_elevated)
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let method = http.request.method_str();
+                    let (fg, bg) = tokens.method_pill_colors(&method);
+                    pill_badge(ui, &method, fg, bg);
+
+                    if let Some(resp) = &http.response {
+                        let sc = tokens.status_color(Some(resp.status_code));
+                        pill_badge(
+                            ui,
+                            &format!("{} {}", resp.status_code, resp.reason_str()),
+                            sc,
+                            tokens.soft_tint(sc),
+                        );
+                    }
+
+                    ui.label(
+                        RichText::new(http.request.pretty_url())
+                            .monospace()
+                            .size(12.5),
+                    );
+                });
+            });
+        ui.add_space(6.0);
     }
 
     // Detail action toolbar.
     ui.horizontal_wrapped(|ui| {
-        if ui.button(vm.i18n.t("detail-replay")).clicked() {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if subtle_button(
+            ui,
+            &format!("{} {}", icons::ARROW_CLOCKWISE, vm.i18n.t("detail-replay")),
+            false,
+            tokens,
+        )
+        .clicked()
+        {
             vm.dispatch_action(UiActionId::ReplayFlow);
         }
-        if ui
-            .selectable_label(vm.editing_selected, vm.i18n.t("detail-edit-replay"))
-            .clicked()
+        if subtle_button(
+            ui,
+            &format!(
+                "{} {}",
+                icons::PENCIL_SIMPLE,
+                vm.i18n.t("detail-edit-replay")
+            ),
+            vm.editing_selected,
+            tokens,
+        )
+        .clicked()
         {
             vm.editing_selected = !vm.editing_selected;
         }
-        if ui.button(vm.i18n.t("detail-duplicate")).clicked() {
+        if subtle_button(
+            ui,
+            &format!("{} {}", icons::COPY, vm.i18n.t("detail-duplicate")),
+            false,
+            tokens,
+        )
+        .clicked()
+        {
             vm.dispatch_action(UiActionId::DuplicateFlow);
         }
-        if vm.runtime().is_modified(flow.id()) && ui.button(vm.i18n.t("detail-revert")).clicked() {
+        if vm.runtime().is_modified(flow.id())
+            && subtle_button(
+                ui,
+                &format!(
+                    "{} {}",
+                    icons::ARROW_COUNTER_CLOCKWISE,
+                    vm.i18n.t("detail-revert")
+                ),
+                false,
+                tokens,
+            )
+            .clicked()
+        {
             vm.dispatch_action(UiActionId::RevertFlow);
         }
-        if ui.button(vm.i18n.t("detail-compare")).clicked() {
+        if subtle_button(
+            ui,
+            &format!("{} {}", icons::GIT_DIFF, vm.i18n.t("detail-compare")),
+            false,
+            tokens,
+        )
+        .clicked()
+        {
             vm.dispatch_action(UiActionId::PinForDiff);
         }
-        ui.menu_button(vm.i18n.t("detail-copy-as"), |ui| {
-            for &fmt in ExportFormat::ALL {
-                if ui.button(fmt.id()).clicked() {
-                    vm.dispatch_action(UiActionId::CopyAs(fmt));
-                    if let Some(text) = &vm.last_exported {
-                        ui.ctx().copy_text(text.clone());
+        ui.menu_button(
+            format!("{} {}", icons::EXPORT, vm.i18n.t("detail-copy-as")),
+            |ui| {
+                for &fmt in ExportFormat::ALL {
+                    if ui.button(fmt.id()).clicked() {
+                        vm.dispatch_action(UiActionId::CopyAs(fmt));
+                        if let Some(text) = &vm.last_exported {
+                            ui.ctx().copy_text(text.clone());
+                        }
+                        ui.close();
                     }
-                    ui.close();
                 }
-            }
-        });
+            },
+        );
     });
 
-    ui.separator();
+    ui.add_space(4.0);
 
-    // Detail tabs.
+    // Modern underline tabs.
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
         for &tab in DetailTabId::ALL {
-            if ui
-                .selectable_label(vm.detail_tab == tab, vm.i18n.t(tab.label_key()))
-                .clicked()
+            if underline_tab(
+                ui,
+                vm.detail_tab == tab,
+                &vm.i18n.t(tab.label_key()),
+                tokens,
+            )
+            .clicked()
             {
                 vm.detail_tab = tab;
                 if tab == DetailTabId::Diff {
@@ -103,7 +206,7 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
         Flow::Tcp(tcp) => {
             ui.heading("TCP Flow");
             if let Some((h, p)) = &tcp.server_conn.address {
-                ui.label(format!("Server: {h}:{p}"));
+                ui.monospace(format!("Server: {h}:{p}"));
             }
             for msg in tcp.messages.iter() {
                 let dir = if msg.from_client { "→" } else { "←" };
@@ -135,13 +238,13 @@ fn show_http_detail(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens:
 fn show_overview(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {
     egui::Grid::new("overview_grid")
         .num_columns(2)
-        .spacing([12.0, 6.0])
+        .spacing([14.0, 8.0])
         .show(ui, |ui| {
-            ui.label(RichText::new("URL").strong());
+            ui.label(RichText::new("URL").color(tokens.text_muted));
             ui.monospace(http.request.pretty_url());
             ui.end_row();
 
-            ui.label(RichText::new("Method / Version").strong());
+            ui.label(RichText::new("Protocol").color(tokens.text_muted));
             ui.monospace(format!(
                 "{} {}",
                 http.request.method_str(),
@@ -149,7 +252,7 @@ fn show_overview(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &D
             ));
             ui.end_row();
 
-            ui.label(RichText::new("Status").strong());
+            ui.label(RichText::new("Status").color(tokens.text_muted));
             if let Some(resp) = &http.response {
                 ui.colored_label(
                     tokens.status_color(Some(resp.status_code)),
@@ -162,24 +265,24 @@ fn show_overview(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &D
             }
             ui.end_row();
 
-            ui.label(RichText::new("Sizes").strong());
+            ui.label(RichText::new("Size").color(tokens.text_muted));
             let resp_size = http.response.as_ref().map_or(0, |r| r.body.size());
-            ui.label(format!(
+            ui.monospace(format!(
                 "Req {} / Resp {}",
                 format_size(http.request.body.size()),
                 format_size(resp_size)
             ));
             ui.end_row();
 
-            ui.label(RichText::new(vm.i18n.t("detail-mark")).strong());
+            ui.label(RichText::new(vm.i18n.t("detail-mark")).color(tokens.text_muted));
             let mark_changed = ui
-                .add(TextEdit::singleline(&mut vm.draft.mark).desired_width(140.0))
+                .add(TextEdit::singleline(&mut vm.draft.mark).desired_width(150.0))
                 .lost_focus();
             ui.end_row();
 
-            ui.label(RichText::new(vm.i18n.t("detail-comment")).strong());
+            ui.label(RichText::new(vm.i18n.t("detail-comment")).color(tokens.text_muted));
             let comment_changed = ui
-                .add(TextEdit::singleline(&mut vm.draft.comment).desired_width(320.0))
+                .add(TextEdit::singleline(&mut vm.draft.comment).desired_width(300.0))
                 .lost_focus();
             ui.end_row();
 
@@ -214,26 +317,38 @@ fn show_message(
     };
 
     ui.label(RichText::new(vm.i18n.t("detail-headers")).strong());
-    egui::Grid::new(if is_response {
-        "resp_headers"
-    } else {
-        "req_headers"
-    })
-    .num_columns(2)
-    .striped(true)
-    .show(ui, |ui| {
-        for (k, v) in headers.iter() {
-            ui.label(
-                RichText::new(String::from_utf8_lossy(k).as_ref())
-                    .color(tokens.tok_key)
-                    .monospace(),
-            );
-            ui.label(RichText::new(String::from_utf8_lossy(v).as_ref()).monospace());
-            ui.end_row();
-        }
-    });
+    ui.add_space(4.0);
+    Frame::new()
+        .fill(tokens.bg_elevated)
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            egui::Grid::new(if is_response {
+                "resp_headers"
+            } else {
+                "req_headers"
+            })
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                for (k, v) in headers.iter() {
+                    ui.label(
+                        RichText::new(String::from_utf8_lossy(k).as_ref())
+                            .color(tokens.tok_key)
+                            .monospace()
+                            .size(12.0),
+                    );
+                    ui.label(
+                        RichText::new(String::from_utf8_lossy(v).as_ref())
+                            .monospace()
+                            .size(12.0),
+                    );
+                    ui.end_row();
+                }
+            });
+        });
 
-    ui.add_space(8.0);
+    ui.add_space(10.0);
 
     // ContentView selector (FR-VIEW-004).
     let current_id = if is_response {
@@ -261,6 +376,7 @@ fn show_message(
         vm.set_content_view(is_response, chosen);
     }
 
+    ui.add_space(4.0);
     let rendered = if is_response {
         vm.detail_cache.resp_rendered.as_ref()
     } else {
@@ -272,7 +388,14 @@ fn show_message(
                 .small()
                 .color(tokens.text_muted),
         );
-        show_highlighted_view(ui, view, tokens);
+        Frame::new()
+            .fill(tokens.bg_elevated)
+            .stroke(Stroke::new(1.0_f32, tokens.border))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                show_highlighted_view(ui, view, tokens);
+            });
     }
 }
 
@@ -348,7 +471,7 @@ fn show_cookies(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
     show_kv_table(ui, "req_cookies", &req_cookies, tokens);
 
     if let Some(resp) = &http.response {
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         let resp_cookies = AppViewModel::parse_cookies(&resp.headers, true);
         ui.label(RichText::new("Response Set-Cookie").strong());
         show_kv_table(ui, "resp_cookies", &resp_cookies, tokens);
@@ -369,6 +492,7 @@ fn show_kv_table(ui: &mut Ui, id: &str, items: &[(String, String)], tokens: &Des
     egui::Grid::new(id)
         .num_columns(2)
         .striped(true)
+        .spacing([12.0, 4.0])
         .show(ui, |ui| {
             for (k, v) in items {
                 ui.label(RichText::new(k).color(tokens.tok_key).monospace());
@@ -410,11 +534,16 @@ fn show_timeline(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
     ];
     egui::Grid::new("timeline_grid")
         .num_columns(2)
-        .spacing([16.0, 6.0])
+        .spacing([16.0, 8.0])
         .show(ui, |ui| {
             for (label, value) in rows {
-                ui.label(RichText::new(label).strong());
-                ui.label(RichText::new(format_duration(value)).color(tokens.accent));
+                ui.label(RichText::new(label).color(tokens.text_muted));
+                ui.label(
+                    RichText::new(format_duration(value))
+                        .color(tokens.accent)
+                        .monospace()
+                        .strong(),
+                );
                 ui.end_row();
             }
         });
@@ -444,7 +573,7 @@ fn show_tls(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
             ));
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(10.0);
     ui.label(RichText::new("Server Connection").strong());
     if let Some((host, port)) = &http.server_conn.address {
         ui.monospace(format!("Address: {host}:{port}"));
@@ -498,7 +627,7 @@ fn show_websocket(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
 fn show_diff(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
     let Some(diff) = &vm.diff_result else {
         ui.label(
-            RichText::new("Use 'Compare With…' on a flow, then select another flow to diff.")
+            RichText::new("Use 'Pin for Diff' on a flow, then select another flow to compare.")
                 .color(tokens.text_muted),
         );
         return;

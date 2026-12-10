@@ -12,6 +12,7 @@
 pub mod app;
 pub mod extensions;
 pub mod i18n;
+pub mod icon;
 pub mod model;
 pub mod theme;
 mod views;
@@ -21,9 +22,10 @@ pub use extensions::{
     ActionEntry, DetailTabId, FlowColumnId, PluginUiExtension, UiActionId, UiExtensionRegistry,
 };
 pub use i18n::{EnLocalePlugin, I18n, Locale, ZhCnLocalePlugin};
+pub use icon::app_icon;
 pub use model::{
-    AppViewModel, DetailCache, EditDraft, FlowRow, McpController, McpStatus, NoopMcpController,
-    QuickFilter, SortDirection,
+    ActivePage, AppViewModel, DetailCache, EditDraft, FlowRow, McpController, McpStatus,
+    NoopMcpController, QuickFilter, SettingsCategory, SortDirection,
 };
 pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
 

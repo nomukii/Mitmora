@@ -7,5 +7,6 @@ pub use flow_row::{
     FlowRow, QuickFilter, SortDirection, format_clock, format_duration, format_size,
 };
 pub use state::{
-    AppViewModel, DetailCache, EditDraft, McpController, McpStatus, NoopMcpController,
+    ActivePage, AppViewModel, DetailCache, EditDraft, McpController, McpStatus, NoopMcpController,
+    SettingsCategory,
 };

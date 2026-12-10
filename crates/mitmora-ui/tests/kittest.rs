@@ -8,7 +8,7 @@ use mitmora_model::{
     Body, ClientConn, Flow, FlowId, Headers, HttpFlow, Request, Response, ServerConn,
 };
 use mitmora_runtime::{Runtime, RuntimeConfig};
-use mitmora_ui::{FlowRow, MitmoraApp, NoopMcpController, UiActionId, builtin_plugins};
+use mitmora_ui::{ActivePage, FlowRow, MitmoraApp, NoopMcpController, UiActionId, builtin_plugins};
 
 fn sample_flow() -> Flow {
     let addr = SocketAddr::from(([127, 0, 0, 1], 43000));
@@ -64,8 +64,35 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
             app.render(ctx);
         });
 
-    harness.run_steps(3);
-    harness.state_mut();
+    harness.run_steps(2);
+
+    // Also verify dedicated Settings and MCP pages render cleanly.
+    let runtime2 = Arc::new(
+        Runtime::build(RuntimeConfig {
+            plugins: builtin_plugins(),
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let mut app2 = MitmoraApp::new(runtime2, Arc::new(NoopMcpController));
+    app2.vm.set_active_page(ActivePage::Settings);
+    let mut settings_harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build(move |ctx| {
+            app2.render(ctx);
+        });
+    settings_harness.run_steps(2);
+
+    let runtime3 = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut app3 = MitmoraApp::new(runtime3, Arc::new(NoopMcpController));
+    app3.vm.set_active_page(ActivePage::Mcp);
+    app3.vm.toggle_mcp();
+    let mut mcp_harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build(move |ctx| {
+            app3.render(ctx);
+        });
+    mcp_harness.run_steps(2);
 }
 
 #[test]

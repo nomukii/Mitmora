@@ -217,6 +217,30 @@ impl DesignTokens {
         }
     }
 
+    /// Maps an HTTP method or protocol label to `(foreground, soft_background)` pill colours.
+    pub fn method_pill_colors(&self, method: &str) -> (Color32, Color32) {
+        let fg = match method {
+            "GET" => self.status_2xx,
+            "POST" => self.status_3xx,
+            "PUT" | "PATCH" => self.status_4xx,
+            "DELETE" => self.status_5xx,
+            "TCP" | "WS" => self.tok_keyword,
+            _ => self.text_muted,
+        };
+        let bg = if self.dark {
+            Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 34)
+        } else {
+            Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 24)
+        };
+        (fg, bg)
+    }
+
+    /// Returns a subtle tinted background suitable for a status badge.
+    pub fn soft_tint(&self, fg: Color32) -> Color32 {
+        let alpha = if self.dark { 36 } else { 24 };
+        Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), alpha)
+    }
+
     /// Maps a content view syntax token to its semantic theme colour.
     pub fn token_color(&self, kind: ContentTokenKind) -> Color32 {
         match kind {
@@ -257,12 +281,12 @@ pub fn apply_theme(tokens: &DesignTokens, ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, tokens.border);
     visuals.widgets.noninteractive.corner_radius = r_sm;
     visuals.widgets.inactive.bg_fill = tokens.bg_elevated;
-    visuals.widgets.inactive.weak_bg_fill = tokens.bg_elevated;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, tokens.border);
+    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     visuals.widgets.inactive.corner_radius = r_sm;
     visuals.widgets.hovered.bg_fill = tokens.bg_hover;
     visuals.widgets.hovered.weak_bg_fill = tokens.bg_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, tokens.accent);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, tokens.border);
     visuals.widgets.hovered.corner_radius = r_sm;
     visuals.widgets.active.bg_fill = tokens.bg_selected;
     visuals.widgets.active.weak_bg_fill = tokens.bg_selected;
@@ -274,8 +298,10 @@ pub fn apply_theme(tokens: &DesignTokens, ctx: &egui::Context) {
         ..Style::default()
     };
     style.spacing.item_spacing = egui::vec2(tokens.spacing_sm, tokens.spacing_sm);
-    style.spacing.button_padding = egui::vec2(tokens.spacing_md, 4.0);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
     style.spacing.window_margin = Margin::same(tokens.spacing_md as i8);
+    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.floating = true;
     style
         .text_styles
         .insert(TextStyle::Body, FontId::proportional(tokens.font_body));

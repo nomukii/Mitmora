@@ -157,6 +157,38 @@ pub struct DetailCache {
     pub resp_rendered: Option<(String, ContentViewOutput)>,
 }
 
+/// Top-level workspace page shown in the main window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActivePage {
+    /// Captured flows list and inspector.
+    #[default]
+    Flows,
+    /// Embedded MCP server configuration and status page.
+    Mcp,
+    /// Grouped settings and plugins page.
+    Settings,
+}
+
+/// Left sidebar category inside the Settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsCategory {
+    /// Show every section.
+    #[default]
+    All,
+    /// Proxy modes and listener options.
+    Proxy,
+    /// TLS and certificate onboarding.
+    Tls,
+    /// HTTP/2, WebSocket, TCP, streaming.
+    Protocol,
+    /// Interception breakpoints.
+    Interception,
+    /// Host ignore/allow/tcp patterns.
+    Hosts,
+    /// Loaded plugins list.
+    Plugins,
+}
+
 /// Pure view-model driving the native Mitmora UI.
 pub struct AppViewModel {
     runtime: Arc<Runtime>,
@@ -166,6 +198,10 @@ pub struct AppViewModel {
     pub i18n: I18n,
     /// Theme preference (System / Light / Dark).
     pub theme_pref: ThemePreference,
+    /// Active top-level workspace page.
+    pub active_page: ActivePage,
+    /// Selected category on the Settings page.
+    pub settings_category: SettingsCategory,
     /// Aggregated UI extensions (actions, columns, tabs, plugin widgets).
     pub extensions: UiExtensionRegistry,
 
@@ -270,6 +306,8 @@ impl AppViewModel {
             events,
             i18n: I18n::new(Locale::ZhCn),
             theme_pref: ThemePreference::System,
+            active_page: ActivePage::Flows,
+            settings_category: SettingsCategory::All,
             extensions,
             rows: Vec::new(),
             row_index_by_id: HashMap::new(),
@@ -731,12 +769,24 @@ impl AppViewModel {
                 }
             }
             UiActionId::ToggleMcpPanel => {
-                self.show_mcp = !self.show_mcp;
+                self.active_page = if self.active_page == ActivePage::Mcp {
+                    ActivePage::Flows
+                } else {
+                    ActivePage::Mcp
+                };
+                self.show_mcp = self.active_page == ActivePage::Mcp;
+                self.show_settings = self.active_page == ActivePage::Settings;
                 self.mcp_status = self.mcp.status();
             }
             UiActionId::ToggleSettingsPanel => {
-                self.show_settings = !self.show_settings;
-                if self.show_settings {
+                self.active_page = if self.active_page == ActivePage::Settings {
+                    ActivePage::Flows
+                } else {
+                    ActivePage::Settings
+                };
+                self.show_settings = self.active_page == ActivePage::Settings;
+                self.show_mcp = self.active_page == ActivePage::Mcp;
+                if self.active_page == ActivePage::Settings {
                     self.options = self.runtime.list_options();
                     self.modes = self.runtime.modes();
                     self.plugins = self.runtime.plugins();
@@ -853,6 +903,52 @@ impl AppViewModel {
     /// Number of currently paused (intercepted) flows.
     pub fn intercepted_count(&self) -> usize {
         self.runtime.intercepted_flows().len()
+    }
+
+    /// Primary bound proxy address string (e.g. `127.0.0.1:8080`).
+    pub fn primary_proxy_addr(&self) -> String {
+        self.modes
+            .iter()
+            .find_map(|m| m.listen_addr.map(|addr| addr.to_string()))
+            .unwrap_or_else(|| "127.0.0.1:8080".to_owned())
+    }
+
+    /// Switches top-level workspace page, refreshing backing snapshots as needed.
+    pub fn set_active_page(&mut self, page: ActivePage) {
+        self.active_page = page;
+        self.show_mcp = page == ActivePage::Mcp;
+        self.show_settings = page == ActivePage::Settings;
+        match page {
+            ActivePage::Mcp => self.mcp_status = self.mcp.status(),
+            ActivePage::Settings => {
+                self.options = self.runtime.list_options();
+                self.modes = self.runtime.modes();
+                self.plugins = self.runtime.plugins();
+            }
+            ActivePage::Flows => {}
+        }
+    }
+
+    /// Localized title for a runtime option name.
+    pub fn option_title(&self, name: &str) -> String {
+        let key = format!("opt-{name}-title");
+        let translated = self.i18n.t(&key);
+        if translated == key {
+            name.to_owned()
+        } else {
+            translated
+        }
+    }
+
+    /// Localized description for a runtime option name.
+    pub fn option_description(&self, name: &str, fallback: &str) -> String {
+        let key = format!("opt-{name}-desc");
+        let translated = self.i18n.t(&key);
+        if translated == key {
+            fallback.to_owned()
+        } else {
+            translated
+        }
     }
 
     /// Parses URL query parameters from a request path (FR-VIEW-003).
