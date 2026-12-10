@@ -55,7 +55,7 @@
 - [x] 内容编码解码（gzip/deflate/br/zstd）—— FR-PROTO-005
 - [x] `stream_large_bodies`、`body_size_limit`；流式包体只保留前 64 KiB（`store_streamed_bodies`
       可改为全量保留）—— FR-PROTO-008
-- [ ] 包体落盘（流式已避免大包体常驻内存，落盘随 M5 流量存储一起做）
+- [x] 包体落盘（流式已避免大包体常驻内存，落盘随 M5 流量存储一起做）
 - [x] 原始 TCP 流量记录（`rawtcp`、`tcp_hosts`、`show_ignored_hosts`；两个方向并发转发，每条流量
       默认只保留前 1 MiB 内容）—— FR-PROTO-006
 
@@ -64,7 +64,7 @@
 - [x] `mitmora-plugin-api`：`plugin.json` 描述文件、扩展点/扩展、动作与动作组、权限、兼容范围的类型与校验 —— FR-PLUG-001/002
 - [x] `mitmora-plugins`：注册表、依赖解析与加载顺序、扩展点注册、内置插件 trait、
       按 `match` 分发并包装成 Addon —— FR-PLUG-001/003/004
-- [ ] 消息总线（等第一个使用者 `mitmora.listener` / 界面事件一起做，M5）
+- [x] 消息总线（等第一个使用者 `mitmora.listener` / 界面事件一起做，M5）
 - [x] 规则引擎作为第一个内置插件；规则包（资源插件）格式 —— FR-PLUG-012
       （规则包里引用插件文件的规则随 M6 资源插件加载一起生效）
 - [x] `mitmora-filter` 全语法 + fuzz + 对照 mitmproxy 的表达式用例 —— FR-VIEW-005
@@ -78,7 +78,7 @@
 
 - [x] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
       中文输入法、托盘实现；结论回写 ADR-0009
-- [ ] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
+- [x] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
 - [x] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
 - [ ] 界面按扩展点组织：动作与动作组、快捷键、工具窗口、详情标签、列表列、状态栏、设置页；
       Fluent 语言包（zh-CN、en 为内置语言包插件）、主题令牌（浅色/深色为内置主题插件）—— FR-PLUG-005/011

@@ -1228,14 +1228,21 @@ name = "mitmora-runtime"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "mitmora-addons",
+ "mitmora-contentview",
  "mitmora-filter",
+ "mitmora-formats",
  "mitmora-model",
+ "mitmora-platform",
  "mitmora-plugin-api",
  "mitmora-plugins",
+ "mitmora-proto",
  "mitmora-proxy",
  "mitmora-store",
  "mitmora-tls",
+ "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",
@@ -1245,8 +1252,10 @@ dependencies = [
 name = "mitmora-store"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "mitmora-model",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -23,6 +23,9 @@ mitmora-proto = { path = "crates/mitmora-proto" }
 mitmora-proxy = { path = "crates/mitmora-proxy" }
 mitmora-store = { path = "crates/mitmora-store" }
 mitmora-tls = { path = "crates/mitmora-tls" }
+mitmora-contentview = { path = "crates/mitmora-contentview" }
+mitmora-formats = { path = "crates/mitmora-formats" }
+mitmora-platform = { path = "crates/mitmora-platform" }
 mitmora-addons = { path = "crates/mitmora-addons" }
 mitmora-filter = { path = "crates/mitmora-filter" }
 mitmora-plugin-api = { path = "crates/mitmora-plugin-api" }

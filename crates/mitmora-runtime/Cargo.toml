@@ -14,16 +14,23 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+bytes.workspace = true
 mitmora-addons.workspace = true
+mitmora-contentview.workspace = true
 mitmora-filter.workspace = true
+mitmora-formats.workspace = true
 mitmora-model.workspace = true
+mitmora-platform.workspace = true
 mitmora-plugin-api.workspace = true
 mitmora-plugins.workspace = true
+mitmora-proto.workspace = true
 mitmora-proxy.workspace = true
 mitmora-store.workspace = true
 mitmora-tls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 
 [dev-dependencies]

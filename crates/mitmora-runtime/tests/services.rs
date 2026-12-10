@@ -1,0 +1,155 @@
+use std::net::SocketAddr;
+
+use bytes::Bytes;
+use mitmora_model::{Body, ClientConn, Flow, Headers, HttpFlow, Request, Response, ServerConn};
+use mitmora_runtime::{
+    BusEvent, EventService, ExportFormat, FlowPatch, FlowService, MessagePatch, ModeService,
+    ModeState, OptionService, PluginService, Runtime, RuntimeConfig, SystemService,
+};
+
+fn sample_http_flow(host: &str, path: &str, status: u16, resp_body: &'static str) -> Flow {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 40000));
+    let mut headers = Headers::new();
+    headers.append("Host", host.to_owned());
+    headers.append("Content-Type", "application/json");
+    let request = Request {
+        host: host.to_owned(),
+        port: 443,
+        method: Bytes::from_static(b"POST"),
+        scheme: Bytes::from_static(b"https"),
+        authority: Bytes::new(),
+        path: Bytes::copy_from_slice(path.as_bytes()),
+        http_version: Bytes::from_static(b"HTTP/1.1"),
+        headers,
+        body: Body::from(r#"{"q":"hello"}"#),
+        trailers: None,
+        stream: false,
+        timestamp_start: Some(1.0),
+        timestamp_end: Some(1.1),
+    };
+    let mut flow = HttpFlow::new(
+        ClientConn::new(addr, addr, 1.0),
+        ServerConn::new(Some((host.to_owned(), 443))),
+        request,
+        1.0,
+    );
+    flow.live = false;
+    let mut resp_headers = Headers::new();
+    resp_headers.append("Content-Type", "application/json");
+    flow.response = Some(Response::new(status, resp_headers, resp_body));
+    Flow::Http(flow)
+}
+
+#[tokio::test]
+async fn flow_service_covers_filter_search_edit_revert_diff_export_and_contentview() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let mut events = runtime.subscribe();
+
+    let f1 = sample_http_flow("api.example.com", "/v1/a", 200, r#"{"ok":true}"#);
+    let f2 = sample_http_flow("cdn.example.com", "/v1/b", 404, r#"{"ok":false}"#);
+    let id1 = f1.id();
+    let id2 = f2.id();
+    runtime.store().upsert(f1);
+    runtime.store().upsert(f2);
+
+    assert_eq!(runtime.count(None).unwrap(), 2);
+    assert_eq!(runtime.count(Some("~c 404")).unwrap(), 1);
+    assert_eq!(
+        runtime
+            .list(Some("~d api.example.com"), 0, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(runtime.list(Some("~invalid"), 0, 10).is_err());
+
+    assert_eq!(runtime.search("hello", 10).len(), 2);
+    assert_eq!(runtime.search("cdn.example", 10), vec![id2]);
+
+    runtime.set_mark(id1, ":star:".into()).unwrap();
+    runtime.set_comment(id1, "important".into()).unwrap();
+    assert!(runtime.is_modified(id1));
+    assert!(matches!(events.try_recv(), Ok(BusEvent::FlowUpdated(_))));
+
+    let curl = runtime.export_flow(id1, ExportFormat::Curl).unwrap();
+    assert!(curl.contains("https://api.example.com/v1/a"));
+
+    let (view_id, view) = runtime
+        .render_content(None, br#"{"ok":true}"#, Some("application/json"), None)
+        .unwrap();
+    assert_eq!(view_id, "json");
+    assert!(view.to_plain_text().contains("\"ok\": true"));
+
+    let diff = runtime.diff_flows(id1, id2).unwrap();
+    assert_eq!(diff.status_code, Some((Some(200), Some(404))));
+    assert!(!diff.response_body_diff.is_empty());
+
+    let dup = runtime.duplicate(id1).unwrap();
+    assert_ne!(dup.id(), id1);
+    assert_eq!(runtime.count(None).unwrap(), 3);
+
+    runtime
+        .update_flow(
+            id1,
+            FlowPatch {
+                response: Some(MessagePatch {
+                    status_code: Some(201),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let reverted = runtime.revert(id1).unwrap();
+    let Flow::Http(http) = reverted.as_ref() else {
+        unreachable!()
+    };
+    assert_eq!(http.response.as_ref().unwrap().status_code, 200);
+    assert!(http.comment.is_empty());
+
+    assert!(runtime.delete(dup.id()));
+    runtime.clear();
+    assert_eq!(runtime.count(None).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn option_mode_system_and_plugin_services_work_together() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+
+    // High-risk options are rejected when MCP restriction is enforced (FR-MCP-004).
+    let err = runtime
+        .set_option("listen_port", vec!["9999".into()], true)
+        .unwrap_err();
+    assert_eq!(err.code, "option_restricted");
+
+    // Non-restricted options like intercept can be changed via MCP.
+    runtime
+        .set_option("intercept", vec!["~d example.com".into()], true)
+        .unwrap();
+    assert_eq!(
+        runtime.intercept_filter().as_deref(),
+        Some("~d example.com")
+    );
+
+    // One-click ignore appends an exact regex pattern.
+    let pattern = runtime.add_ignore_host("pinned.test", 443).unwrap();
+    assert_eq!(pattern, r"^pinned\.test:443$");
+
+    // Dynamic mode start/stop on an ephemeral loopback port.
+    let started = runtime.start_mode("regular@127.0.0.1:0").await.unwrap();
+    assert_eq!(started.state, ModeState::Running);
+    assert!(started.listen_addr.is_some());
+    runtime.stop_mode(&started.spec).await.unwrap();
+
+    // System & plugin services.
+    assert!(runtime.ca_certificate_pem().contains("BEGIN CERTIFICATE"));
+    assert_eq!(runtime.onboarding_url(), "http://mitm.it/");
+    let plugin_ids: Vec<String> = runtime
+        .plugins()
+        .into_iter()
+        .map(|p| p.id.to_string())
+        .collect();
+    assert!(plugin_ids.contains(&"mitmora.onboarding".to_owned()));
+    assert!(plugin_ids.contains(&"mitmora.rules".to_owned()));
+    assert!(plugin_ids.contains(&"mitmora.intercept".to_owned()));
+}
