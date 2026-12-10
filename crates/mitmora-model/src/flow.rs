@@ -32,6 +32,14 @@ impl fmt::Display for FlowId {
     }
 }
 
+impl std::str::FromStr for FlowId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(s).map(Self)
+    }
+}
+
 /// An error that ended a flow, e.g. a failed upstream connection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlowError {
