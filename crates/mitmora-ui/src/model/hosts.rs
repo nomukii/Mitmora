@@ -124,6 +124,19 @@ impl HostList {
         self.pinned.contains(host)
     }
 
+    /// Pinned hosts, sorted (for saving).
+    pub fn pinned_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = self.pinned.iter().cloned().collect();
+        hosts.sort();
+        hosts
+    }
+
+    /// Replaces the pinned hosts (restoring saved preferences).
+    pub fn set_pinned(&mut self, hosts: impl IntoIterator<Item = String>) {
+        self.pinned = hosts.into_iter().collect();
+        self.order = None;
+    }
+
     /// Pins or unpins `host`.
     pub fn toggle_pin(&mut self, host: &str) {
         if !self.pinned.remove(host) {

@@ -295,6 +295,7 @@ fn run() -> anyhow::Result<()> {
 
     let data_paths = DataPaths::resolve(None);
     let data_dir = data_paths.as_ref().map(|paths| paths.root.clone());
+    let settings_file = data_paths.as_ref().map(|paths| paths.settings_file.clone());
     let (ca, plugins_dir, plugin_data_dir, system_proxy, onboarding_marker) = match data_paths {
         Some(paths) => (
             CaSource::Directory {
@@ -320,6 +321,7 @@ fn run() -> anyhow::Result<()> {
         elevation: Arc::from(default_elevation()),
         data_dir,
         onboarding_marker,
+        settings_file,
         ..RuntimeConfig::default()
     })?);
     let _bus_bridge = runtime.spawn_plugin_event_bridge();

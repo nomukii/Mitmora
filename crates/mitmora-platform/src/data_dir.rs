@@ -19,6 +19,8 @@ pub struct DataPaths {
     pub proxy_restore_file: PathBuf,
     /// First-run onboarding completion marker (`<root>/onboarding-done`).
     pub onboarding_marker: PathBuf,
+    /// Desktop settings kept across restarts (`<root>/settings.json`).
+    pub settings_file: PathBuf,
 }
 
 impl DataPaths {
@@ -29,6 +31,7 @@ impl DataPaths {
             plugin_data_dir: root.join("plugin-data"),
             proxy_restore_file: root.join("proxy-restore.json"),
             onboarding_marker: root.join("onboarding-done"),
+            settings_file: root.join("settings.json"),
             root,
         }
     }

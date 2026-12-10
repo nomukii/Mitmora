@@ -79,6 +79,12 @@ pub struct SystemProxyStatus {
 
 /// System-level capabilities (certificates, fonts, recent TLS failures, system proxy, LAN info).
 pub trait SystemService: Send + Sync {
+    /// Desktop UI preferences saved in `settings.json` (`null` until first saved).
+    fn ui_preferences(&self) -> serde_json::Value;
+
+    /// Replaces the saved desktop UI preferences.
+    fn set_ui_preferences(&self, preferences: serde_json::Value);
+
     /// PEM-encoded CA certificate for client installation.
     fn ca_certificate_pem(&self) -> String;
 

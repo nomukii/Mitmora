@@ -237,6 +237,7 @@ impl MitmoraApp {
         self.vm.poll_capture_tasks();
         self.vm.poll_file_tasks();
         self.vm.poll_about_tasks();
+        self.vm.persist_preferences();
         if self.vm.system.task_pending()
             || self.vm.capture.pending()
             || self.vm.files.busy()

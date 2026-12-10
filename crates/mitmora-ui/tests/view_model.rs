@@ -560,3 +560,39 @@ mod capture_modes {
         assert!(!debug.contains("PrivateKey"));
     }
 }
+
+#[test]
+fn preferences_survive_a_restart_and_are_written_only_when_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let vm_with_settings = |path: &std::path::Path| {
+        let runtime = Runtime::build(RuntimeConfig {
+            plugins: builtin_plugins(),
+            settings_file: Some(path.to_path_buf()),
+            ..RuntimeConfig::default()
+        })
+        .unwrap();
+        AppViewModel::new(Arc::new(runtime), Arc::new(NoopMcpController))
+    };
+    let mut vm = vm_with_settings(&path);
+    assert!(!vm.persist_preferences(), "nothing changed yet");
+    assert!(!path.exists());
+
+    vm.set_theme_choice(mitmora_ui::ThemeChoice::Builtin(ThemePreference::Dark));
+    vm.i18n.set_locale(Locale::En);
+    vm.hosts.toggle_pin("api.mitmora.com");
+    vm.hosts.set_sort(mitmora_ui::HostSort::Name);
+    vm.close_to_tray = false;
+    vm.mcp_port_input = "8123".into();
+    assert!(vm.persist_preferences());
+    assert!(!vm.persist_preferences(), "saved once");
+    drop(vm);
+
+    let restored = vm_with_settings(&path);
+    assert_eq!(restored.theme_pref, ThemePreference::Dark);
+    assert_eq!(restored.i18n.language_code(), "en");
+    assert!(restored.hosts.is_pinned("api.mitmora.com"));
+    assert_eq!(restored.hosts.sort(), mitmora_ui::HostSort::Name);
+    assert!(!restored.close_to_tray);
+    assert_eq!(restored.mcp_port_input, "8123");
+}

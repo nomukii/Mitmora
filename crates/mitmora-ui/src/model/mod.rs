@@ -8,6 +8,7 @@ pub mod files;
 pub mod flow_row;
 pub mod hosts;
 pub mod plugins;
+pub mod preferences;
 pub mod selection;
 pub mod state;
 pub mod system;
@@ -22,6 +23,7 @@ pub use plugins::{
     InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTask, reorder,
     validate_repository_url,
 };
+pub use preferences::UiPreferences;
 pub use selection::{ClickModifiers, FlowSelection};
 
 pub use flow_row::{FlowRow, QuickFilter, SortDirection, format_duration, format_size};

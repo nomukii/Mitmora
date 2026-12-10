@@ -219,6 +219,8 @@ pub struct AppViewModel {
     pub plugin_themes: Vec<PluginTheme>,
     /// Plugins page state.
     pub plugin_page: PluginPage,
+    /// Preferences as last saved, to write only changes.
+    pub(crate) saved_preferences: super::preferences::UiPreferences,
     /// About page state (version and update check).
     pub about: super::about::AboutPage,
     /// Active top-level workspace page.
@@ -352,6 +354,7 @@ impl AppViewModel {
             plugin_themes: Vec::new(),
             plugin_page: PluginPage::with_repositories(repositories),
             about: super::about::AboutPage::default(),
+            saved_preferences: super::preferences::UiPreferences::default(),
             active_page: ActivePage::Flows,
             settings_category: SettingsCategory::All,
             extensions,
@@ -404,6 +407,7 @@ impl AppViewModel {
             capture,
         };
         vm.reload_plugin_resources();
+        vm.restore_preferences();
         vm.reload_all_flows();
         vm
     }

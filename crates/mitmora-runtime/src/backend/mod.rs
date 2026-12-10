@@ -512,6 +512,12 @@ impl OptionService for Runtime {
             guard.clone()
         };
         let _ = updated;
+        // Agents change options for a task; only the user's own choices outlive the session.
+        if !enforce_mcp_restrictions {
+            self.settings.update(|settings| {
+                settings.options.insert(name.to_owned(), values);
+            });
+        }
         self.bus.publish(BusEvent::OptionChanged {
             name: name.to_owned(),
         });
@@ -532,6 +538,10 @@ impl OptionService for Runtime {
                 self.proxy
                     .update_host_filters(&candidate)
                     .map_err(|err| ServiceError::new("invalid_option", err.to_string()))?;
+                self.settings.update(|settings| {
+                    let hosts = candidate.ignore_hosts.clone();
+                    settings.options.insert("ignore_hosts".into(), hosts);
+                });
                 *guard = candidate;
             }
         }
@@ -557,7 +567,22 @@ fn escape_regex_literal(input: &str) -> String {
     out
 }
 
+impl Runtime {
+    fn save_plugin_settings(&self) {
+        let plugins = self.plugins.settings();
+        self.settings.update(|settings| settings.plugins = plugins);
+    }
+}
+
 impl SystemService for Runtime {
+    fn ui_preferences(&self) -> serde_json::Value {
+        self.settings.snapshot().ui
+    }
+
+    fn set_ui_preferences(&self, preferences: serde_json::Value) {
+        self.settings.update(|settings| settings.ui = preferences);
+    }
+
     fn ca_certificate_pem(&self) -> String {
         self.ca_pem.clone()
     }
@@ -750,11 +775,14 @@ impl PluginService for Runtime {
     }
 
     fn set_plugin_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), ServiceError> {
-        self.plugins.set_enabled(id, enabled)
+        self.plugins.set_enabled(id, enabled)?;
+        self.save_plugin_settings();
+        Ok(())
     }
 
     fn set_plugin_order(&self, order: Vec<PluginId>) {
         self.plugins.set_order(order);
+        self.save_plugin_settings();
     }
 
     fn inspect_plugin_archive(&self, path: &Path) -> Result<InstallPreview, ServiceError> {
@@ -774,7 +802,9 @@ impl PluginService for Runtime {
     }
 
     fn uninstall_plugin(&self, id: &PluginId) -> Result<bool, ServiceError> {
-        self.plugins.uninstall(id)
+        let removed = self.plugins.uninstall(id)?;
+        self.save_plugin_settings();
+        Ok(removed)
     }
 
     fn reload_plugins(&self) {
@@ -787,6 +817,7 @@ impl PluginService for Runtime {
 
     fn set_plugin_repositories(&self, urls: Vec<String>) {
         self.plugins.set_repositories(urls);
+        self.save_plugin_settings();
     }
 
     fn check_plugin_updates(&self) -> Vec<PluginUpdate> {

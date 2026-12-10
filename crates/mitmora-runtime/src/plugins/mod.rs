@@ -26,6 +26,7 @@ use mitmora_proxy::ClientHelloData;
 
 use crate::plugins::fetcher::RuntimePluginFetcher;
 use crate::service::{PluginSummary, ServiceError};
+use crate::settings::PluginSettings;
 
 /// The rule engine's flow hook; supports live replacement when plugins reload dynamically.
 #[derive(Default)]
@@ -122,6 +123,8 @@ pub(crate) struct PluginManagerConfig {
     pub(crate) plugins_dir: Option<PathBuf>,
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) official_repository: Option<String>,
+    /// Enablement, order and repositories saved by the user.
+    pub(crate) saved: PluginSettings,
     pub(crate) dev_dirs: Vec<PathBuf>,
     pub(crate) script_limits: ScriptLimits,
     pub(crate) bus: MessageBus,
@@ -171,8 +174,10 @@ impl PluginManager {
 
         let fetcher = Arc::new(RuntimePluginFetcher::new());
         let state = MutableState {
+            disabled: cfg.saved.disabled,
+            order: cfg.saved.order,
+            repositories: cfg.saved.repositories,
             dev_dirs: cfg.dev_dirs,
-            ..MutableState::default()
         };
 
         let host = build_host(
@@ -467,6 +472,16 @@ impl PluginManager {
             .unwrap_or(crate::OFFICIAL_PLUGIN_REPOSITORY);
         official::verify(&self.fetcher, index, path, &preview)?;
         Ok(InstallTrust::VerifiedOfficial)
+    }
+
+    /// The user's plugin choices, for `settings.json`.
+    pub(crate) fn settings(&self) -> PluginSettings {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        PluginSettings {
+            disabled: state.disabled.clone(),
+            order: state.order.clone(),
+            repositories: state.repositories.clone(),
+        }
     }
 
     pub(crate) fn official_repository(&self) -> Option<&str> {

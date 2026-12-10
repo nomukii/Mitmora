@@ -20,6 +20,7 @@ mod recorder;
 mod replay;
 mod selftest;
 pub mod service;
+mod settings;
 
 use std::future::Future;
 use std::io::Write;
@@ -181,6 +182,9 @@ pub struct RuntimeConfig {
     pub console: Option<ConsoleConfig>,
     /// Optional recording that receives each completed flow independently of the store capacity.
     pub recording: Option<Arc<FlowRecording>>,
+    /// Where user settings persist across restarts (`settings.json`); `None` keeps them in
+    /// memory only.
+    pub settings_file: Option<PathBuf>,
 }
 
 impl Default for RuntimeConfig {
@@ -208,6 +212,7 @@ impl Default for RuntimeConfig {
             onboarding_marker: None,
             console: None,
             recording: None,
+            settings_file: None,
         }
     }
 }
@@ -257,6 +262,7 @@ pub struct Runtime {
     data_dir: Option<PathBuf>,
     onboarding_marker: Option<PathBuf>,
     onboarding_done: Mutex<bool>,
+    settings: settings::SettingsFile,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -301,6 +307,9 @@ impl Runtime {
         let _ = Rules::new(&config.rules)?;
         let intercept_filter = config.intercept.as_deref().map(Filter::parse).transpose()?;
         let intercept = Arc::new(Intercept::new(intercept_filter));
+        let settings = settings::SettingsFile::load(config.settings_file);
+        let saved = settings.snapshot();
+        let options = settings::with_saved_options(config.options, &saved.options);
         let ca_dir = match &config.ca {
             CaSource::Directory { dir, .. } => Some(dir.clone()),
             CaSource::Ephemeral => None,
@@ -325,6 +334,7 @@ impl Runtime {
             plugins_dir: config.plugins_dir,
             data_dir: config.plugin_data_dir,
             official_repository: config.official_plugin_repository,
+            saved: saved.plugins,
             dev_dirs: config.dev_plugin_dirs,
             script_limits: config.script_limits,
             bus: bus.clone(),
@@ -338,9 +348,9 @@ impl Runtime {
             StoreRecorder::new(Arc::clone(&store), bus.clone(), Arc::clone(&tls_failures))
                 .with_recording(config.recording.clone()),
         ));
-        let initial_modes = ModeTracker::with_configured(&config.options.mode);
-        let options_state = Mutex::new(config.options.clone());
-        let proxy = Proxy::new(config.options, AddonChain::new(addons), tls)?;
+        let initial_modes = ModeTracker::with_configured(&options.mode);
+        let options_state = Mutex::new(options.clone());
+        let proxy = Proxy::new(options, AddonChain::new(addons), tls)?;
         let control = proxy.flow_control().clone();
         let interception = Interception::new(intercept, control, Arc::clone(&store));
         let replayer = Replayer::new(proxy.clone(), Arc::clone(&store));
@@ -385,6 +395,7 @@ impl Runtime {
             data_dir: config.data_dir,
             onboarding_marker: config.onboarding_marker,
             onboarding_done: Mutex::new(onboarding_done),
+            settings,
         })
     }
 
