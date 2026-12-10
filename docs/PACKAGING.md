@@ -58,13 +58,13 @@ WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标�
 
 - NSIS 在当前用户下创建开始菜单快捷方式，卸载时询问是否删除用户数据
   （默认保留，CA 私钥在里面）；卸载前若系统代理指向本程序，先恢复。
-- MSI 用 WiX 4 生成中英文版本，供管理员安装至 `%ProgramFiles%\Mitmora`。MSI 卸载保留用户数据。
+- MSI 用 WiX 4 生成中英文版本，供管理员安装至 `%ProgramFiles%\Mitmora`。双击后显示标准安装向导（欢迎、MIT 许可、安装目录、进度、完成页可勾选「启动 Mitmora」），并创建开始菜单快捷方式。重新构建的同版本 MSI 会替换已安装的版本。MSI 卸载保留用户数据。
 - 升级前从托盘退出软件，再运行对应安装包。
 - 两种形态都不在安装时自动导入证书或修改系统代理，由用户在程序内操作。
 
 ## 7. 本地复现
 
-Windows 打包需要 NSIS 3 的 `makensis` 和 WiX 4 的 `wix`。如使用独立 WiX DLL，可将其路径填入 `MITMORA_WIX_DLL`。
+Windows 打包需要 NSIS 3 的 `makensis` 和 WiX 4 的 `wix`，以及 WiX 扩展 `WixToolset.UI.wixext` 与 `WixToolset.Util.wixext`（`wix extension add -g WixToolset.UI.wixext/4.0.6`，Util 同理）。如使用独立 WiX DLL，可将其路径填入 `MITMORA_WIX_DLL`。
 
 ```powershell
 cargo xtask fetch-capture-helper

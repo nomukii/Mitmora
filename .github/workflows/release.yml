@@ -59,6 +59,10 @@ jobs:
           $wix = Join-Path $env:RUNNER_TEMP 'mitmora-wix'
           dotnet tool install wix --version 4.0.6 --tool-path $wix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($extension in 'WixToolset.UI.wixext/4.0.6', 'WixToolset.Util.wixext/4.0.6') {
+            & (Join-Path $wix 'wix') extension add -g $extension
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $wix
 
       - name: enable optional code signing

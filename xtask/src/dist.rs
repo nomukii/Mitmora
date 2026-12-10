@@ -255,6 +255,12 @@ fn build_msi(
         let status = wix
             .current_dir(root)
             .args(["build", "-arch", "x64", "-culture", culture])
+            .args([
+                "-ext",
+                "WixToolset.UI.wixext",
+                "-ext",
+                "WixToolset.Util.wixext",
+            ])
             .arg("-loc")
             .arg(format!("packaging/installer.{culture}.wxl"))
             .args([
@@ -273,7 +279,10 @@ fn build_msi(
             .arg(&out)
             .arg("packaging/installer.wxs")
             .status()
-            .context("cannot start WiX 4; install the wix tool or set MITMORA_WIX_DLL")?;
+            .context(
+                "cannot start WiX 4; install the wix tool (plus WixToolset.UI.wixext and \
+                 WixToolset.Util.wixext) or set MITMORA_WIX_DLL",
+            )?;
         if !status.success() {
             bail!("WiX build for {culture} failed with {status}");
         }
