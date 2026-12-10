@@ -38,8 +38,22 @@ WebView。项目是全新编写的，没有既有 Web 界面需要兼容，维�
    （ADR-0010 补充决定）。后端只产出错误码和参数，由界面翻译。
 8. **测试**：界面状态写成不依赖窗口的视图模型类型，用普通单元测试覆盖；交互和渲染用
    `egui_kittest`（含快照）测试。不再有 Playwright/Vitest。
-9. 渲染后端（`glow` 或 `wgpu`）、托盘实现在 M5 做技术验证时选定，以体积和 Windows 10 兼容性为准，
-   回写本 ADR。
+9. **M5 技术验证结论（2026-12-10）**：
+   - **版本基线**：固定 `egui`/`eframe`/`egui_extras`/`egui_kittest` `0.33.3` 与 `egui-phosphor` `0.11.0`，
+     MSRV 为 Rust 1.88，与 workspace（`mitmproxy_rs` MSRV 1.88）完全一致（`0.38` 要求 Rust 1.95）。
+   - **渲染后端选用 `glow`**：在 Windows x64 `release`（`lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`）下
+     实测最小应用（含 `egui-phosphor`）体积：`glow` 为 **4.96 MB**（增量编译 9.6 s），`wgpu` 为 **8.14 MB**
+     （+3.18 MB，含 `naga`/`wgpu-core`/`wgpu-hal`，增量编译 44.4 s）。`glow` 体积小、编译快、依赖树干净且为
+     `eframe 0.33` 默认后端；由于 `eframe` 隔离在 `mitmora-ui` 内，若后续遇到缺少 OpenGL 驱动的 Windows 10
+     环境需要 DX12/WARP 回退，可仅改一处 feature 切换至 `wgpu`（仍在 30 MB 预算内）。
+   - **中文字体与中文输入法**：Windows 10/11 系统目录实测包含 `msyh.ttc`（微软雅黑）、`Deng.ttf`（等线）、
+     `simhei.ttf`（黑体）、`simsun.ttc`（宋体）；运行时由平台层按优先级探测路径传入 `mitmora-ui` 作为
+     Proportional/Monospace 回退字体，不打包进 exe。中文输入法由 `egui-winit 0.33` 的 Win32 IME 组合事件
+     （`Preedit`/`Commit` + 光标位置上报）原生支持。
+   - **托盘实现选用 `tray-icon`**：Tauri 团队维护，MIT OR Apache-2.0，MSRV 1.73，原生支持 Windows 托盘与菜单
+     （随 M7 集成到 `mitmora-desktop`）。
+   - **许可证白名单影响**：`eframe 0.33` 的传递依赖需要 `BSL-1.0`（`clipboard-win`/`error-code`）、
+     `OFL-1.1` 与 `Ubuntu-font-1.0`（`epaint_default_fonts`），在引入 `eframe` 时加入 `deny.toml` 并注明来源。
 
 ## 备选方案
 

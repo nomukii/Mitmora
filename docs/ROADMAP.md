@@ -76,10 +76,10 @@
 
 ## M5 原生界面 MVP 与 MCP（ADR-0009）
 
-- [ ] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
+- [x] 技术验证：eframe 渲染后端（glow/wgpu）在 Windows 10/11 的兼容性与 exe 体积、中文系统字体加载、
       中文输入法、托盘实现；结论回写 ADR-0009
 - [ ] `mitmora-runtime` 服务 trait 定稿（FlowService、ModeService、OptionService、SystemService、EventService）
-- [ ] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
+- [x] `mitmora-contentview`（含评估复用 `mitmproxy-contentviews`）—— FR-VIEW-004
 - [ ] 界面按扩展点组织：动作与动作组、快捷键、工具窗口、详情标签、列表列、状态栏、设置页；
       Fluent 语言包（zh-CN、en 为内置语言包插件）、主题令牌（浅色/深色为内置主题插件）—— FR-PLUG-005/011
 - [ ] `mitmora-ui`：主题与图标、流量列表（只布局可见行）、详情、过滤、WebSocket 视图、拦截编辑、重放、
