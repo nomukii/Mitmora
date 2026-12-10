@@ -38,7 +38,7 @@ async fn echo_server() -> u16 {
 fn config(rules: RuleOptions) -> RuntimeConfig {
     RuntimeConfig {
         options: Options {
-            listen_port: 0,
+            listen_port: Some(0),
             ..Options::default()
         },
         rules,

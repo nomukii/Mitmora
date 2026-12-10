@@ -20,7 +20,7 @@ use rustls::RootCertStore;
 fn proxy(recorder: &Arc<Recorder>, trusted_roots: RootCertStore) -> Proxy {
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..Options::default()
     };
     let addons: Vec<Arc<dyn Addon>> = vec![recorder.clone()];
@@ -163,7 +163,7 @@ async fn replays_answered_by_an_addon_do_not_reach_the_server() {
     };
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..Options::default()
     };
     let proxy = Proxy::new(options, AddonChain::new(addons), tls).unwrap();

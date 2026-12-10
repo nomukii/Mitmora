@@ -123,13 +123,14 @@ impl RunArgs {
             options.mode = self.mode;
         }
         if let Some(listen) = &self.listen {
-            (options.listen_host, options.listen_port) = parse_listen(listen)?;
+            let (host, port) = parse_listen(listen)?;
+            (options.listen_host, options.listen_port) = (host, Some(port));
         }
         if let Some(host) = self.listen_host {
             options.listen_host = host;
         }
         if let Some(port) = self.listen_port {
-            options.listen_port = port;
+            options.listen_port = Some(port);
         }
         if let Some(level) = self.flow_detail {
             dump.flow_detail = level;
@@ -205,12 +206,11 @@ mod tests {
     #[test]
     fn defaults_listen_on_loopback_8080() {
         let settings = settings(&[]).unwrap();
+        let options = &settings.options;
+        let spec = &options.modes().unwrap()[0];
         assert_eq!(
-            (
-                settings.options.listen_host.as_str(),
-                settings.options.listen_port
-            ),
-            ("127.0.0.1", 8080)
+            options.listen_address(spec),
+            Some(("127.0.0.1".to_owned(), 8080))
         );
         assert_eq!(settings.dump.flow_detail, 1);
     }
@@ -227,7 +227,7 @@ mod tests {
             "-q",
         ])
         .unwrap();
-        assert_eq!(settings.options.listen_port, 2);
+        assert_eq!(settings.options.listen_port, Some(2));
         assert_eq!(settings.dump.flow_detail, 0);
     }
 

@@ -60,7 +60,7 @@ async fn intercepted_requests_wait_for_the_user() {
     let port = echo_path_server().await;
     let runtime = Runtime::build(RuntimeConfig {
         options: Options {
-            listen_port: 0,
+            listen_port: Some(0),
             ..Options::default()
         },
         intercept: Some("~u /hold".into()),

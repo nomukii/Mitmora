@@ -344,7 +344,7 @@ pub(crate) async fn start_proxy_with_tls(
 ) -> RunningProxy {
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..options
     };
     Proxy::new(options, AddonChain::new(addons), tls)

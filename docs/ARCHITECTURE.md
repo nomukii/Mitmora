@@ -209,9 +209,15 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `options`：强类型的 `Options` 结构（选项名兼容 mitmproxy），带默认值、校验、
   `set(name, values)`（与 mitmproxy 一样，列表选项取全部值，其他选项只接受一个值）；
   变更通过 `watch` channel 广播。
-- `mode`：`ModeSpec` 解析（与 `mode_specs.py` 一致）；`ModeServer` trait：
-  `async fn start(&self, ctx) -> Result<ListenAddrs>`、`stop()`；实现 Regular、Upstream、Reverse、
-  Socks5，以及接收外部包源（`mitmora-capture`）提供的连接的通用实现。
+- `mode`：`ModeSpec` 解析（与 `mode_specs.py`、`server_spec.py` 一致，错误信息相同）：
+  `mode[:data][@[listen_host:]listen_port]`，解析成带类型的 `Mode` 枚举（`Upstream`/`Reverse` 带
+  `ServerSpec`）。与 mitmproxy 不同，`local`、`tun` 这类不监听端口的模式不受全局 `listen_port` 影响，
+  端口 0 也不参与“同一地址不能起多个服务”的检查。`listen_port` 为空时用各模式默认端口
+  （regular 8080、socks5 1080、wireguard 51820）。
+- `server`：`Proxy::start()` 为 `mode` 选项里每个模式起一个监听服务（`RunningProxy` 持有全部
+  `RunningServer`，任一失败则停掉已启动的）；`Proxy::start_mode(spec)` 单独启动一个，
+  `RunningServer::shutdown` 单独停止（FR-MODE-002）。尚未实现的模式在 `Options::validate` 时报
+  `UnsupportedMode`。外部包源（`mitmora-capture`）提供的连接走 `serve_connection`。
 - `conn`：每个客户端连接一个 tokio 任务，按“层”处理：
   `ModeLayer`（CONNECT/SOCKS/反代目标确定）→ `TlsLayer`（窥视 ClientHello → 调用
   `tls_clienthello` 钩子 → 根据 `ignore_hosts`/`allow_hosts` 决定解密或透传）→

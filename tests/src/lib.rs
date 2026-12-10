@@ -101,7 +101,7 @@ pub async fn start_runtime_with(
 ) -> Result<(Runtime, RunningProxy), mitmora_runtime::Error> {
     let options = Options {
         listen_host: "127.0.0.1".into(),
-        listen_port: 0,
+        listen_port: Some(0),
         ..options
     };
     let runtime = Runtime::build(RuntimeConfig {

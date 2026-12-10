@@ -48,7 +48,7 @@ async fn start(recorder: Arc<Recorder>) -> (RunningProxy, FlowControl) {
         trusted_roots: RootCertStore::empty(),
     };
     let options = Options {
-        listen_port: 0,
+        listen_port: Some(0),
         ..Options::default()
     };
     let proxy = Proxy::new(options, chain, tls)

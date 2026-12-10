@@ -65,7 +65,7 @@ async fn stored_flows_are_replayed_without_interception() {
     let port = counting_server().await;
     let runtime = Runtime::build(RuntimeConfig {
         options: Options {
-            listen_port: 0,
+            listen_port: Some(0),
             ..Options::default()
         },
         ..RuntimeConfig::default()

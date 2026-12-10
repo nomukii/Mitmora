@@ -20,6 +20,17 @@ pub enum Error {
         /// Why the value was rejected.
         reason: String,
     },
+    /// A `mode` value is not a valid mode specification.
+    #[error("Invalid proxy mode specification: {spec} ({source})")]
+    InvalidMode {
+        /// The specification as given.
+        spec: String,
+        /// What is wrong with it.
+        source: crate::ModeError,
+    },
+    /// Two modes would listen on the same address.
+    #[error("Cannot spawn multiple servers on the same address: {0}")]
+    DuplicateListenAddress(String),
     /// The proxy mode is not supported (yet).
     #[error("unsupported proxy mode: {0}")]
     UnsupportedMode(String),
