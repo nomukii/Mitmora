@@ -1216,6 +1216,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "mitmora-addons",
+ "mitmora-filter",
  "mitmora-model",
  "mitmora-plugin-api",
  "mitmora-plugins",

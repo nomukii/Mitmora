@@ -16,6 +16,7 @@
 
 mod body;
 mod clock;
+mod control;
 mod error;
 mod hooks;
 mod http1;
@@ -27,6 +28,7 @@ mod stream;
 mod tcp;
 mod tls;
 
+pub use control::FlowControl;
 pub use error::Error;
 pub use hooks::{Addon, AddonChain, ClientHelloData};
 pub use options::{Options, parse_size};

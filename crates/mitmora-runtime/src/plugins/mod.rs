@@ -7,8 +7,8 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use mitmora_addons::Rules;
 use mitmora_addons::rules::{Replacement, Rule, RuleKind};
+use mitmora_addons::{Intercept, Rules};
 use mitmora_model::{HttpFlow, TcpFlow};
 use mitmora_plugin_api::{HookName, RuleAction};
 use mitmora_plugins::{
@@ -58,14 +58,37 @@ impl BuiltinPlugin for RulesPlugin {
     }
 }
 
-/// Loads the bundled plugins (the rule engine, then `extra`) and gives the rule engine `rules` plus the rules of the loaded
-/// plugins. Bundled descriptors are part of the build, so one that does not load is a bug; it
+/// Interception (`mitmora.intercept`, FR-ACT-001) as a bundled plugin.
+struct InterceptPlugin {
+    handler: Arc<AddonHandler<Arc<Intercept>>>,
+}
+
+impl BuiltinPlugin for InterceptPlugin {
+    fn descriptor(&self) -> &str {
+        include_str!("intercept.json")
+    }
+
+    fn flow_hook(&self, id: &str) -> Option<Arc<dyn FlowHookHandler>> {
+        (id == "intercept").then(|| Arc::clone(&self.handler) as Arc<dyn FlowHookHandler>)
+    }
+}
+
+/// Loads the bundled plugins (the rule engine, interception, then `extra`) and gives the rule
+/// engine `rules` plus the rules of the loaded plugins. Bundled descriptors are part of the build, so one that does not load is a bug; it
 /// is logged rather than stopping the proxy. So is a plugin rule that cannot be used.
-pub(crate) fn host(mut rules: Rules, extra: Vec<Arc<dyn BuiltinPlugin>>) -> PluginHost {
+pub(crate) fn host(
+    mut rules: Rules,
+    intercept: Arc<Intercept>,
+    extra: Vec<Arc<dyn BuiltinPlugin>>,
+) -> PluginHost {
     let hook = Arc::new(RulesHook::default());
-    let builder = PluginHost::builder().bundled(Arc::new(RulesPlugin {
-        hook: Arc::clone(&hook),
-    }));
+    let builder = PluginHost::builder()
+        .bundled(Arc::new(RulesPlugin {
+            hook: Arc::clone(&hook),
+        }))
+        .bundled(Arc::new(InterceptPlugin {
+            handler: Arc::new(AddonHandler(intercept)),
+        }));
     let host = extra
         .into_iter()
         .fold(builder, |builder, plugin| builder.bundled(plugin))

@@ -68,7 +68,7 @@
 - [x] 规则引擎作为第一个内置插件；规则包（资源插件）格式 —— FR-PLUG-012
       （规则包里引用插件文件的规则随 M6 资源插件加载一起生效）
 - [x] `mitmora-filter` 全语法 + fuzz + 对照 mitmproxy 的表达式用例 —— FR-VIEW-005
-- [ ] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001
+- [x] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001（请求与响应；WebSocket/TCP 消息拦截随界面在 M5 做）
 - [ ] 客户端重放 —— FR-ACT-002
 - [x] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie（规则内置插件）—— FR-RULE-001~006
 - [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011

@@ -12,6 +12,7 @@
 #![warn(missing_docs)]
 
 mod ca;
+mod intercept;
 mod plugins;
 mod recorder;
 
@@ -22,6 +23,10 @@ use std::sync::Arc;
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{DumpOptions, RuleOptions, Rules};
 pub use mitmora_plugins::{BuiltinPlugin, FlowHookHandler};
+
+pub use crate::intercept::Interception;
+use mitmora_addons::Intercept;
+use mitmora_filter::Filter;
 use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, StoreEvent, StoreLimits};
@@ -43,6 +48,9 @@ pub enum Error {
     /// A rule option is invalid.
     #[error(transparent)]
     Rules(#[from] RuleError),
+    /// The intercept filter is invalid.
+    #[error("invalid intercept filter: {0}")]
+    Intercept(#[from] mitmora_filter::ParseError),
     /// A CA file could not be read or written.
     #[error("cannot access {}: {source}", path.display())]
     CaFile {
@@ -84,6 +92,8 @@ pub struct RuntimeConfig {
     pub options: Options,
     /// Rewrite rules (map local, map remote, …).
     pub rules: RuleOptions,
+    /// The filter of flows to intercept (mitmproxy `intercept`); `None` intercepts nothing.
+    pub intercept: Option<String>,
     /// Bundled plugins the application adds to Mitmora's own.
     pub plugins: Vec<Arc<dyn BuiltinPlugin>>,
     /// Where the certificate authority for TLS interception comes from.
@@ -99,6 +109,7 @@ impl std::fmt::Debug for RuntimeConfig {
         f.debug_struct("RuntimeConfig")
             .field("options", &self.options)
             .field("rules", &self.rules)
+            .field("intercept", &self.intercept)
             .field("plugins", &self.plugins.len())
             .field("ca", &self.ca)
             .field("store_limits", &self.store_limits)
@@ -112,6 +123,7 @@ impl std::fmt::Debug for RuntimeConfig {
 pub struct Runtime {
     proxy: Proxy,
     store: Arc<FlowStore>,
+    interception: Interception,
 }
 
 impl Runtime {
@@ -119,6 +131,8 @@ impl Runtime {
     /// and reads the operating system's root certificates.
     pub fn build(config: RuntimeConfig) -> Result<Self, Error> {
         let rules = Rules::new(&config.rules)?;
+        let intercept_filter = config.intercept.as_deref().map(Filter::parse).transpose()?;
+        let intercept = Arc::new(Intercept::new(intercept_filter));
         let tls = TlsSettings {
             certificates: Arc::new(CertStore::new(config.ca.load()?)),
             trusted_roots: mitmora_tls::trusted_roots(),
@@ -126,7 +140,7 @@ impl Runtime {
         let store = Arc::new(FlowStore::new(config.store_limits));
         // Plugins change flows before the console and the store see them.
         let mut addons: Vec<Arc<dyn Addon>> =
-            vec![plugins::host(rules, config.plugins).flow_hooks()];
+            vec![plugins::host(rules, Arc::clone(&intercept), config.plugins).flow_hooks()];
         if let Some(console) = config.console {
             addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
                 console.options,
@@ -135,7 +149,18 @@ impl Runtime {
         }
         addons.push(Arc::new(StoreRecorder::new(Arc::clone(&store))));
         let proxy = Proxy::new(config.options, AddonChain::new(addons), tls)?;
-        Ok(Self { proxy, store })
+        let control = proxy.flow_control().clone();
+        let interception = Interception::new(intercept, control, Arc::clone(&store));
+        Ok(Self {
+            proxy,
+            store,
+            interception,
+        })
+    }
+
+    /// Interception: the filter, and the flows held by it.
+    pub fn interception(&self) -> &Interception {
+        &self.interception
     }
 
     /// The flow store.

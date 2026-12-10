@@ -84,6 +84,8 @@ pub struct HttpFlow {
     pub comment: String,
     /// Whether the flow is still being processed by the proxy.
     pub live: bool,
+    /// Whether the proxy holds the flow until it is resumed or killed (interception).
+    pub intercepted: bool,
     /// When the flow was created (seconds since the Unix epoch).
     pub timestamp_created: f64,
 }
@@ -107,7 +109,16 @@ impl HttpFlow {
             marked: String::new(),
             comment: String::new(),
             live: true,
+            intercepted: false,
             timestamp_created,
+        }
+    }
+
+    /// Asks the proxy to hold the flow after the current `request` or `response` hook, until
+    /// it is resumed or killed through the engine's flow control.
+    pub fn intercept(&mut self) {
+        if self.killable() {
+            self.intercepted = true;
         }
     }
 
@@ -129,6 +140,7 @@ impl HttpFlow {
         }
         self.error = Some(FlowError::killed(timestamp));
         self.live = false;
+        self.intercepted = false;
         true
     }
 

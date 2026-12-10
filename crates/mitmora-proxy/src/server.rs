@@ -84,6 +84,11 @@ impl Proxy {
         &self.context.options
     }
 
+    /// The handle for resuming and killing intercepted flows.
+    pub fn flow_control(&self) -> &crate::FlowControl {
+        self.context.addons.flow_control()
+    }
+
     /// Binds `listen_host:listen_port` and starts accepting connections in a background task.
     pub async fn start(&self) -> Result<RunningProxy, Error> {
         let options = &self.context.options;

@@ -234,8 +234,10 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   （保留 SNI），被插件改到别处（`Request::set_url`，map remote）时连到新地址；HTTP/2 客户端的
   这类请求各自用一条一次性的 HTTP/1.1 连接。
 - `server_conn`：上游连接建立（直连/上游代理/SOCKS），DNS 解析（`hickory-resolver`），超时。
-- `intercept`：拦截挂起机制——流量进入拦截状态后，连接任务等待 `oneshot`，
-  外部通过 `FlowControl` 句柄 `resume`/`kill`。
+- `control`：拦截挂起机制——插件在 `request`/`response` 钩子里 `flow.intercept()`，整条插件链跑完后
+  连接任务等待 `oneshot`；外部通过 `FlowControl`（`AddonChain::flow_control()`/`Proxy::flow_control()`）
+  `resume(id, 编辑后的流量)`/`kill`/`resume_all`。连接任务被取消时自动注销。WebSocket/TCP 消息的拦截待做
+  （TCP 中继在调用钩子时持锁，需先调整）。
 - 引擎对外只暴露：`Proxy::new(options, addons, tls: TlsSettings) -> Proxy`（`TlsSettings` 带
   `CertStore` 和上游根证书，由 runtime 准备，引擎自己不读文件和系统证书库）、`start_mode`、`stop_mode`、
   `flow_control()`、`replay(request)`；不知道存储、界面、平台的存在。
@@ -326,7 +328,9 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `Runtime::build(config, platform: PlatformDeps) -> Runtime`：创建 options、CA、store、addons、
   proxy、capture，把写入 store 的记录插件注册到插件链末尾。
-- 内置插件（`plugins` 模块）：`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`），应用选项里的规则，
+- `Interception`（`Runtime::interception()`）：拦截过滤器与开关（`intercept`/`intercept_active`），
+  放行/丢弃被挂起的流量；放行时先把流量的新状态写进 store，界面立即看到。
+- 内置插件（`plugins` 模块）：`mitmora.intercept`（拦截）；`mitmora.rules`（规则引擎，描述文件 `plugins/rules.json`），应用选项里的规则，
   再按加载顺序追加各已加载插件的 `mitmora.rule`（不能用的规则记警告后跳过；引用插件文件的规则要等 M6 有插件目录）。
   apps 通过 `RuntimeConfig.plugins` 注册自己的内置插件。插件宿主的流量钩子排在插件链最前面，
   控制台输出和 store 看到的是改写后的流量。
