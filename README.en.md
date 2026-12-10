@@ -8,7 +8,7 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M6 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI, MCP server and external plugin system). There is no release yet.
+> Early development (milestone M7 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI, MCP server, external plugin system and Windows desktop integration / release pipeline). There is no release yet.
 
 ## Planned features
 
@@ -45,11 +45,14 @@ External plugins (resource packs and sandboxed QuickJS script plugins, managed u
 - TypeScript SDK definitions and examples live in `plugins/sdk/` and `plugins/examples/` (API rewrite script, Japanese locale pack, Sunset Dark theme).
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
-`mitmproxy-ca-cert.pem/.cer`) in its data directory (`%APPDATA%\Mitmora` by default, or
-`--data-dir`). An existing mitmproxy CA in `~/.mitmproxy` is copied and reused (the original is left
-in place). Clients that trust `mitmproxy-ca-cert.pem` show decrypted traffic. The curl bundled with
-Windows reports `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` for CAs without revocation information; pass
-`--ssl-no-revoke`.
+`mitmproxy-ca-cert.pem/.cer`, and PKCS#12 `.p12` bundles) in its data directory (`%APPDATA%\Mitmora`
+in installed mode, `<exe_dir>\mitmora-data\` in portable mode, or `--data-dir` for CLI). An existing
+mitmproxy CA in `~/.mitmproxy` is copied and reused (the original is left in place). In the desktop
+app, Settings → System provides one-click current-user CA install/uninstall, system proxy toggle
+with crash recovery and upstream chaining detection, tray integration, and the first-run setup
+guide; the CLI provides `mitmora cert status|path|export|install|uninstall` and `mitmora selftest`.
+The curl bundled with Windows reports `CERT_TRUST_REVOCATION_STATUS_UNKNOWN` for CAs without
+revocation information; pass `--ssl-no-revoke`.
 
 Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data-dir`,
 `--ignore-hosts REGEX`, `--allow-hosts REGEX`, `-k/--ssl-insecure`, `--set option=value`
@@ -79,7 +82,11 @@ Visual Studio Build Tools.
 
 ```powershell
 cargo build --workspace
-cargo xtask ci        # full check: fmt, layering, clippy, tests, cargo-deny
+cargo xtask ci             # full check: fmt, layering, clippy, tests, cargo-deny
+cargo xtask dist portable  # build single-file portable exe into target/dist/
+cargo xtask dist cli       # build headless CLI zip into target/dist/
+cargo xtask smoke target/dist
+cargo xtask checksums target/dist
 ```
 
 ## Documentation

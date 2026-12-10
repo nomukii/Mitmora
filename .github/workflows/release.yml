@@ -1,0 +1,90 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify (e.g. v0.1.0-alpha.1); leave empty to skip tag check"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # Do not set RUSTFLAGS here: it would override .cargo/config.toml (static CRT on Windows).
+
+jobs:
+  build-windows:
+    name: release (windows-x64)
+    runs-on: windows-latest
+    env:
+      SIGNING_ENABLED: ${{ secrets.SIGNING_ENABLED }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: verify tag matches workspace version
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "push") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
+          if ($tag) {
+            cargo xtask verify-version $tag
+          }
+
+      - name: build portable executable
+        run: cargo xtask dist portable
+
+      - name: build cli archive
+        run: cargo xtask dist cli
+
+      - name: build windows installer (NSIS)
+        run: cargo xtask dist installers
+
+      - name: smoke test release artifacts
+        run: cargo xtask smoke target/dist
+
+      - name: generate sha256 checksums
+        run: cargo xtask checksums target/dist
+
+      - name: generate draft release notes
+        shell: pwsh
+        run: |
+          $notes = @(
+            "## Mitmora ${{ github.ref_name }}"
+            ""
+            "> Note: unsigned Windows build. SmartScreen may prompt on first run."
+            ""
+            "### Artifacts"
+            "- Portable single-file executable (`Mitmora_*_x64-portable.exe`)"
+            "- Per-user Windows installer (`Mitmora_*_x64-setup.exe`)"
+            "- Headless CLI archive (`mitmora-cli_*_x86_64-pc-windows-msvc.zip`)"
+            "- Checksums (`SHA256SUMS.txt`)"
+          ) -join "`n"
+          Set-Content -Path target/dist/RELEASE_NOTES.md -Value $notes -Encoding utf8NoBOM
+
+      - name: upload draft release
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $pre = if ($tag -like "*-*") { @("--prerelease") } else { @() }
+          $files = Get-ChildItem -Path target/dist -File |
+            Where-Object { $_.Name -ne "RELEASE_NOTES.md" } |
+            ForEach-Object { $_.FullName }
+          gh release create $tag @files `
+            --draft `
+            @pre `
+            --title "Mitmora $tag" `
+            --notes-file target/dist/RELEASE_NOTES.md

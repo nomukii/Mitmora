@@ -107,14 +107,14 @@
 
 ## M7 桌面版与 Windows 集成
 
-- [ ] `mitmora-platform`：SystemProxy（含恢复记录、异常退出恢复）、CertTrust、NetInfo、Elevation、
+- [x] `mitmora-platform`：SystemProxy（含恢复记录、异常退出恢复）、CertTrust、NetInfo、Elevation、
       SingleInstance —— FR-SYS-001/002/004/005、FR-TLS-009
-- [ ] 自动链式上游（检测已有系统代理）—— FR-MODE-004
-- [ ] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
-- [ ] 便携/安装两种数据目录 —— FR-SYS-008
-- [ ] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
-- [ ] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
-- [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包
+- [x] 自动链式上游（检测已有系统代理）—— FR-MODE-004
+- [x] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
+- [x] 便携/安装两种数据目录 —— FR-SYS-008
+- [x] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
+- [x] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
+- [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包（`xtask dist/smoke/checksums`、`packaging/installer.nsi`、`.github/workflows/release.yml` 及本地便携/CLI 产物与冒烟已就绪，待推送预发布 tag 触发远端跑通）
 
 ## M8 WireGuard 与本机抓包（复用 mitmproxy_rs）
 

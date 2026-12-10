@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod ci;
+mod dist;
 mod layers;
 mod output;
 
@@ -17,9 +18,13 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
 Commands:
-  ci              Run all local checks (fmt, layers, clippy, test, deny)
-  check-layers    Check crate dependency directions (docs/ARCHITECTURE.md §4)
-  help            Show this message";
+  ci                      Run all local checks (fmt, layers, clippy, test, deny)
+  check-layers            Check crate dependency directions (docs/ARCHITECTURE.md §4)
+  verify-version <tag>    Verify Git tag matches [workspace.package].version
+  dist <target>           Build release artifacts (portable | cli | installers | all)
+  smoke <dir>             Smoke-test built release artifacts without modifying host OS
+  checksums <dir>         Generate SHA256SUMS.txt for release artifacts
+  help                    Show this message";
 
 fn main() -> ExitCode {
     match dispatch(std::env::args().skip(1).collect()) {
@@ -37,6 +42,10 @@ fn dispatch(args: Vec<String>) -> Result<()> {
     match args.as_slice() {
         ["ci"] => ci::run(&root),
         ["check-layers"] => layers::run(&root),
+        ["verify-version", tag] => dist::verify_version(&root, tag),
+        ["dist", target] => dist::dist(&root, target),
+        ["smoke", dir] => dist::smoke(Path::new(dir)),
+        ["checksums", dir] => dist::checksums(Path::new(dir)),
         [] | ["help" | "-h" | "--help"] => {
             output::info(USAGE);
             Ok(())

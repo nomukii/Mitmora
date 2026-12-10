@@ -6,7 +6,7 @@
 复用 [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs) 的底层组件，中文优先的现代化原生界面，
 内置 MCP 服务器供其他 agent 使用，Windows 上一个 exe 开箱即用。
 
-> 项目处于早期开发阶段（已完成里程碑 M6：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面、MCP 服务器与外部插件系统），尚无正式发布版本。
+> 项目处于早期开发阶段（已完成里程碑 M7：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面、MCP 服务器、外部插件系统与 Windows 桌面集成/打包流水线），尚无正式发布版本。
 
 ## 计划功能
 
@@ -39,9 +39,9 @@ MCP 服务器选项（桌面版可在「设置 → MCP 服务器」一键开关�
 - 打包 / 预览权限 / 安装 / 卸载 / 列出：`mitmora plugin pack <目录> <输出.mitmora-plugin>`、`inspect`、`install`、`uninstall`、`list`、`exec`
 - TypeScript 类型定义与示例插件位于 `plugins/sdk/` 与 `plugins/examples/`（接口改写脚本、日语语言包、Sunset Dark 主题）。
 
-HTTPS：首次启动在数据目录（默认 `%APPDATA%\Mitmora`，可用 `--data-dir` 指定）生成与 mitmproxy
-格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer`）；如果 `~/.mitmproxy` 里已有
-mitmproxy 的 CA，会复制过来继续用（原文件不动）。客户端信任 `mitmproxy-ca-cert.pem` 后即可看到明文。
+HTTPS：首次启动在数据目录（安装版默认 `%APPDATA%\Mitmora`，便携版位于 exe 同目录 `mitmora-data\`，CLI 可用 `--data-dir` 指定）生成与 mitmproxy
+格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer` 及 `.p12`）；如果 `~/.mitmproxy` 里已有
+mitmproxy 的 CA，会复制过来继续用（原文件不动）。桌面版可在「设置 → 系统集成」一键安装/卸载当前用户根证书、开关系统代理（自动记录原设置并在异常退出时恢复，检测到已有上游代理时支持一键串联）及重新打开首次使用引导；命令行可用 `mitmora cert status|path|export|install|uninstall` 与 `mitmora selftest`。
 Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`，需加 `--ssl-no-revoke`。
 
 常用参数：`--listen HOST:PORT`、`--listen-host`、`-p/--listen-port`、`--data-dir`、
@@ -70,7 +70,11 @@ mitmora run --map-local "|example.com/static|D:\site" `
 
 ```powershell
 cargo build --workspace
-cargo xtask ci        # 完整检查：fmt、分层、clippy、测试、cargo-deny
+cargo xtask ci             # 完整检查：fmt、分层、clippy、测试、cargo-deny
+cargo xtask dist portable  # 产出便携版单文件 exe 到 target/dist/
+cargo xtask dist cli       # 产出 CLI zip 到 target/dist/
+cargo xtask smoke target/dist
+cargo xtask checksums target/dist
 ```
 
 ## 文档

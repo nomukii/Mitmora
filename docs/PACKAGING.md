@@ -1,6 +1,6 @@
 # Mitmora 构建、打包与发布
 
-> 状态：v0.2 草案（2026-12-09，按 ADR-0009 去掉 Web 前端与 Tauri）。下面的 YAML 是骨架，实现时以能跑通为准，并把实际文件回写到这里的要点中。
+> 状态：M7 已落地 `xtask verify-version` / `dist` / `smoke` / `checksums`、`packaging/installer.nsi` 与 `.github/workflows/release.yml`（便携版单文件 exe、NSIS 安装包与 CLI zip）。WinDivert 嵌入与 MSI 安装包分别随 M8、M10 接入。
 
 ## 1. 产物
 
