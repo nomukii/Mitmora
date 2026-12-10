@@ -13,13 +13,13 @@ use crate::views::widgets::{
     section_card, sidebar_nav_item, status_dot, title_block, toggle_switch, two_col_row,
     value_chip,
 };
-use crate::views::{appearance, mcp, plugins, system};
+use crate::views::{appearance, capture, mcp, plugins, system};
 
 /// Maximum width of the settings card column.
 const COLUMN_WIDTH: f32 = 760.0;
 
 /// Category navigation entries: category, icon, title key and page description key.
-const CATEGORIES: [(SettingsCategory, &str, &str, &str); 10] = [
+const CATEGORIES: [(SettingsCategory, &str, &str, &str); 11] = [
     (
         SettingsCategory::All,
         icons::SQUARES_FOUR,
@@ -31,6 +31,12 @@ const CATEGORIES: [(SettingsCategory, &str, &str, &str); 10] = [
         icons::DESKTOP,
         "settings-system",
         "settings-system-desc",
+    ),
+    (
+        SettingsCategory::Capture,
+        icons::BROADCAST,
+        "settings-capture",
+        "settings-capture-desc",
     ),
     (
         SettingsCategory::Proxy,
@@ -175,6 +181,12 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                     && system::matches_search(vm, &query)
                 {
                     system::show_system_cards(ui, vm, tokens);
+                    shown += 1;
+                }
+                if matches!(cat, SettingsCategory::All | SettingsCategory::Capture)
+                    && capture::matches_search(vm, &query)
+                {
+                    capture::show_capture_cards(ui, vm, tokens);
                     shown += 1;
                 }
                 for (group, group_cat, title_key) in GROUPS {

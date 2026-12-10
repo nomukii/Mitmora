@@ -1,6 +1,7 @@
 //! `egui` view rendering modules (pure presentation over [`crate::model::AppViewModel`]).
 
 pub(crate) mod appearance;
+pub(crate) mod capture;
 pub(crate) mod detail;
 pub(crate) mod detail_tabs;
 pub(crate) mod flow_table;

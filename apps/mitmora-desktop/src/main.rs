@@ -117,7 +117,7 @@ impl McpController for DesktopMcpController {
     }
 }
 
-type WakerFn = Arc<dyn Fn() + Send + Sync>;
+type WakerFn = Arc<dyn Fn(HostCommand) + Send + Sync>;
 
 /// Bridges tray events and second-instance activation signals into `mitmora-ui` via
 /// [`DesktopHost`], waking the UI immediately even while hidden to the system tray.
@@ -149,7 +149,7 @@ impl DesktopShellHost {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         if let Some(wake) = waker {
-            wake();
+            wake(cmd);
         }
     }
 
@@ -195,7 +195,7 @@ impl DesktopHost for DesktopShellHost {
     }
 
     fn needs_polling(&self) -> bool {
-        // Tray callbacks and the single-instance watcher call `wake()` directly, so no idle
+        // Tray callbacks and the single-instance watcher call the waker directly, so no idle
         // polling timer is required.
         false
     }

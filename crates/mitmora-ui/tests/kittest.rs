@@ -152,6 +152,8 @@ mod layout_geometry {
     use super::*;
     use egui_kittest::kittest::{NodeT, Queryable};
 
+    mod capture;
+    mod detail;
     mod plugin_pages;
     mod system;
 

@@ -42,8 +42,12 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
         .auto_shrink([false, false])
         .show(ui, |ui| match flow.as_ref() {
             Flow::Http(http) => crate::views::detail_tabs::show_http_detail(ui, vm, http, tokens),
-            Flow::Tcp(tcp) => {
-                let title = vm.i18n.t("tcp-flow-title");
+            Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => {
+                let title = match flow.as_ref() {
+                    Flow::Udp(_) => vm.i18n.t("udp-flow-title"),
+                    Flow::Dns(_) => vm.i18n.t("dns-flow-title"),
+                    _ => vm.i18n.t("tcp-flow-title"),
+                };
                 card(ui, &title, tokens, |ui| {
                     if let Some((host, port)) = &tcp.server_conn.address {
                         kv_row(
@@ -55,8 +59,15 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
                     }
                     for msg in tcp.messages.iter() {
                         let dir = if msg.from_client { "→" } else { "←" };
-                        let preview =
-                            String::from_utf8_lossy(&msg.content[..msg.content.len().min(256)]);
+                        let preview = if matches!(flow.as_ref(), Flow::Dns(_)) {
+                            mitmora_runtime::dns_message_summary(&msg.content)
+                        } else {
+                            None
+                        };
+                        let preview = preview.as_deref().map_or_else(
+                            || String::from_utf8_lossy(&msg.content[..msg.content.len().min(256)]),
+                            std::borrow::Cow::Borrowed,
+                        );
                         mono_wrapped(
                             ui,
                             &format!(

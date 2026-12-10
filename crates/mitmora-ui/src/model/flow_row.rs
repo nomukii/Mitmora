@@ -156,23 +156,23 @@ impl FlowRow {
                     search_haystack,
                 }
             }
-            Flow::Tcp(tcp) => {
+            Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => {
                 let host = tcp
                     .server_conn
                     .address
                     .as_ref()
-                    .map_or_else(|| "<tcp>".to_owned(), |(h, p)| format!("{h}:{p}"));
+                    .map_or_else(|| flow.protocol().to_owned(), |(h, p)| format!("{h}:{p}"));
                 let path = format!("{} msg(s)", tcp.messages.len());
                 let search_haystack = host.to_ascii_lowercase();
                 Self {
                     index,
                     id: tcp.id,
                     mark: tcp.marked.clone(),
-                    method: "TCP".to_owned(),
+                    method: flow.protocol().to_ascii_uppercase(),
                     host,
                     path,
                     status: None,
-                    content_type: "tcp".to_owned(),
+                    content_type: flow.protocol().to_owned(),
                     size: tcp.messages.content_len() as u64,
                     duration_ms: None,
                     timestamp_created: tcp.timestamp_created,

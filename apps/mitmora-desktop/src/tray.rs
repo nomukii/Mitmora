@@ -58,17 +58,22 @@ mod imp {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
                     ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
                 } = ev
                 {
                     on_click(HostCommand::ShowWindow);
                 }
             }));
 
-            let icon = build_tray_icon()?;
+            let icon = mitmora_ui::app_icon();
             let tray = TrayIconBuilder::new()
                 .with_tooltip("Mitmora")
                 .with_menu(Box::new(menu))
-                .with_icon(icon)
+                .with_menu_on_left_click(false)
+                .with_icon(Icon::from_rgba(icon.rgba, icon.width, icon.height)?)
                 .build()?;
 
             Ok(Self { _tray: tray })
@@ -80,33 +85,6 @@ mod imp {
             MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
             TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
         }
-    }
-
-    /// Generates a crisp 32×32 indigo-gradient RGBA icon for the Windows notification area.
-    fn build_tray_icon() -> anyhow::Result<Icon> {
-        const SIZE: u32 = 32;
-        let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let fx = x as f32 / (SIZE - 1) as f32;
-                let fy = y as f32 / (SIZE - 1) as f32;
-                let dx = (x as f32 - 15.5).abs() - 10.5;
-                let dy = (y as f32 - 15.5).abs() - 10.5;
-                let dist = dx.max(0.0).hypot(dy.max(0.0));
-                if dist <= 5.0 {
-                    let t = (fx * 0.55 + fy * 0.45).clamp(0.0, 1.0);
-                    let r = (79.0 + (14.0 - 79.0) * t) as u8;
-                    let g = (70.0 + (165.0 - 70.0) * t) as u8;
-                    let b = (229.0 + (233.0 - 229.0) * t) as u8;
-                    let idx = ((y * SIZE + x) * 4) as usize;
-                    rgba[idx] = r;
-                    rgba[idx + 1] = g;
-                    rgba[idx + 2] = b;
-                    rgba[idx + 3] = 255;
-                }
-            }
-        }
-        Ok(Icon::from_rgba(rgba, SIZE, SIZE)?)
     }
 }
 

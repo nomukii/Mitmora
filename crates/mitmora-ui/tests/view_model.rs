@@ -486,3 +486,77 @@ fn host_commands_toggle_proxy_show_window_and_quit_past_the_tray() {
     app.vm.set_system_proxy_enabled(false);
     assert!(!fx.proxy.0.lock().unwrap().enabled);
 }
+
+mod capture_modes {
+    use std::net::Ipv4Addr;
+
+    use mitmora_runtime::SystemProxySnapshot;
+    use mitmora_ui::{CaptureKind, NoopMcpController, WireGuardBind};
+
+    use super::*;
+    use crate::common::system_fixture;
+
+    fn vm() -> (AppViewModel, crate::common::SystemFixture) {
+        let fx = system_fixture(SystemProxySnapshot::default(), false);
+        let vm = AppViewModel::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+        (vm, fx)
+    }
+
+    #[test]
+    fn wireguard_spec_defaults_to_primary_lan_address() {
+        let (vm, _fx) = vm();
+        assert_eq!(
+            vm.wireguard_bind(),
+            Some(WireGuardBind::Lan(Ipv4Addr::new(192, 168, 1, 20)))
+        );
+        assert_eq!(vm.wireguard_spec().unwrap(), "wireguard@192.168.1.20:51820");
+    }
+
+    #[test]
+    fn wireguard_spec_for_all_interfaces_uses_wildcard_host() {
+        let (mut vm, _fx) = vm();
+        vm.capture.wg_bind = Some(WireGuardBind::AllInterfaces);
+        vm.capture.wg_port = " 51821 ".into();
+        assert_eq!(vm.wireguard_spec().unwrap(), "wireguard@0.0.0.0:51821");
+    }
+
+    #[test]
+    fn invalid_wireguard_port_reports_inline_error_without_starting() {
+        let (mut vm, _fx) = vm();
+        for port in ["0", "70000", "abc", ""] {
+            vm.capture.wg_port = port.into();
+            vm.toggle_capture(CaptureKind::WireGuard);
+            let notice = vm.capture.wg_notice.clone().unwrap();
+            assert!(notice.error);
+            assert_eq!(notice.message, vm.i18n.t("capture-port-invalid"));
+            assert!(vm.capture.busy().is_none());
+        }
+    }
+
+    #[test]
+    fn local_spec_requires_a_target_and_keeps_pid_or_name() {
+        let (mut vm, _fx) = vm();
+        assert_eq!(vm.local_spec(), Err("capture-local-empty-target"));
+        vm.capture.local_target = " chrome ".into();
+        assert_eq!(vm.local_spec().unwrap(), "local:chrome");
+        vm.capture.local_target = "1234".into();
+        assert_eq!(vm.local_spec().unwrap(), "local:1234");
+    }
+
+    #[test]
+    fn starting_without_tokio_runtime_reports_error_instead_of_blocking() {
+        let (mut vm, _fx) = vm();
+        vm.capture.local_target = "chrome".into();
+        vm.toggle_capture(CaptureKind::Local);
+        let notice = vm.capture.local_notice.clone().unwrap();
+        assert!(notice.error);
+        assert!(!vm.capture.pending());
+    }
+
+    #[test]
+    fn capture_state_debug_does_not_leak_client_config() {
+        let (vm, _fx) = vm();
+        let debug = format!("{:?}", vm.capture);
+        assert!(!debug.contains("PrivateKey"));
+    }
+}

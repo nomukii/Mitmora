@@ -17,12 +17,16 @@ egui_extras.workspace = true
 fluent-bundle.workspace = true
 mitmora-model.workspace = true
 mitmora-runtime.workspace = true
+qrcode = { version = "0.14", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 unic-langid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
 
 [dev-dependencies]
 bytes.workspace = true

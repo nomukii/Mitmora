@@ -56,7 +56,7 @@ pub trait DesktopHost: Send + Sync {
 
     /// Receives a thread-safe callback that wakes the UI; a host that calls it whenever it
     /// queues a command makes tray clicks take effect immediately.
-    fn attach_waker(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+    fn attach_waker(&self, _wake: Arc<dyn Fn(HostCommand) + Send + Sync>) {}
 
     /// Whether the UI should poll [`DesktopHost::poll_commands`] periodically even when idle.
     fn needs_polling(&self) -> bool {
@@ -221,7 +221,8 @@ impl MitmoraApp {
     pub fn render(&mut self, ctx: &egui::Context) {
         self.vm.poll_events();
         self.vm.poll_system_tasks();
-        if self.vm.system.task_pending() {
+        self.vm.poll_capture_tasks();
+        if self.vm.system.task_pending() || self.vm.capture.pending() {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
         }
         if !self.vm.show_onboarding {
@@ -424,7 +425,30 @@ pub fn run_desktop_with_host(
             MitmoraApp::install_fonts(&cc.egui_ctx, &cjk_fonts);
             MitmoraApp::spawn_repaint_bridge(&runtime, cc.egui_ctx.clone());
             let ctx = cc.egui_ctx.clone();
-            host.attach_waker(Arc::new(move || ctx.request_repaint()));
+            #[cfg(windows)]
+            let native_window = {
+                use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+                match cc.window_handle().ok().map(|handle| handle.as_raw()) {
+                    Some(RawWindowHandle::Win32(handle)) => Some(handle.hwnd),
+                    _ => None,
+                }
+            };
+            host.attach_waker(Arc::new(move |command| {
+                #[cfg(not(windows))]
+                let _ = command;
+                // Windows stops sending redraw events while the window is hidden.
+                #[cfg(windows)]
+                if let Some(window) = native_window {
+                    match command {
+                        HostCommand::ShowWindow => {
+                            mitmora_runtime::show_native_window(window, true)
+                        }
+                        HostCommand::Quit => mitmora_runtime::show_native_window(window, false),
+                        HostCommand::ToggleSystemProxy => {}
+                    }
+                }
+                ctx.request_repaint();
+            }));
             Ok(Box::new(MitmoraApp::new_with_host(runtime, mcp, host)))
         }),
     )

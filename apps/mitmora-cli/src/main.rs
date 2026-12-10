@@ -17,9 +17,9 @@ use anyhow::Context as _;
 use clap::Parser as _;
 use mitmora_mcp::McpPlugin;
 use mitmora_runtime::{
-    CaSource, ConsoleConfig, DataPaths, PluginId, PluginService, Runtime, RuntimeConfig,
-    SystemService, default_cert_trust, inspect_archive, install_from_archive, install_from_dir,
-    pack_plugin, run_selftest, uninstall_plugin,
+    CaSource, ConsoleConfig, DataPaths, ModeService, PluginId, PluginService, Runtime,
+    RuntimeConfig, SystemService, default_cert_trust, inspect_archive, install_from_archive,
+    install_from_dir, pack_plugin, run_selftest, uninstall_plugin,
 };
 
 use crate::args::{
@@ -64,10 +64,21 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let runtime = Arc::new(Runtime::build(config)?);
     let _bus_bridge = runtime.spawn_plugin_event_bridge();
     let _dev_watcher = runtime.spawn_dev_plugin_watcher(Duration::from_millis(300));
-    let proxy = runtime.start().await?;
+    for spec in &runtime.options().mode {
+        if let Err(err) = runtime.start_mode(spec).await {
+            runtime.stop_all_modes().await;
+            return Err(err.into());
+        }
+    }
     let mcp = match settings.mcp {
         Some(mcp_cfg) => {
-            let server = mitmora_mcp::start_server(Arc::clone(&runtime), mcp_cfg).await?;
+            let server = match mitmora_mcp::start_server(Arc::clone(&runtime), mcp_cfg).await {
+                Ok(server) => server,
+                Err(err) => {
+                    runtime.stop_all_modes().await;
+                    return Err(err.into());
+                }
+            };
             tracing::info!(
                 endpoint = %server.endpoint_url(),
                 read_only = server.is_read_only(),
@@ -78,15 +89,15 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         }
         None => None,
     };
-    tokio::signal::ctrl_c()
+    let quit = tokio::signal::ctrl_c()
         .await
-        .context("cannot listen for Ctrl+C")?;
+        .context("cannot listen for Ctrl+C");
     tracing::info!("shutting down");
     if let Some(mcp) = mcp {
         mcp.shutdown().await;
     }
-    proxy.shutdown().await;
-    Ok(())
+    runtime.stop_all_modes().await;
+    quit
 }
 
 async fn handle_plugin(args: PluginArgs) -> anyhow::Result<()> {

@@ -1,12 +1,14 @@
 //! Window-independent view-model types for `mitmora-ui`.
 
 pub mod appearance;
+pub mod capture;
 pub mod flow_row;
 pub mod plugins;
 pub mod state;
 pub mod system;
 
 pub use appearance::{PluginTheme, ThemeChoice};
+pub use capture::{CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, QrMatrix, WireGuardBind};
 pub use plugins::{
     InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTask, reorder,
     validate_repository_url,

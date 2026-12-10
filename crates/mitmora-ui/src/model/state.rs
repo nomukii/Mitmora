@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use crate::extensions::{DetailTabId, FlowColumnId, UiActionId, UiExtensionRegistry};
 use crate::i18n::{I18n, Locale};
 use crate::model::appearance::PluginTheme;
+use crate::model::capture::CaptureState;
 use crate::model::flow_row::{FlowRow, QuickFilter, SortDirection};
 use crate::model::plugins::PluginPage;
 use crate::model::system::SystemState;
@@ -188,6 +189,8 @@ pub enum SettingsCategory {
     Interception,
     /// Host ignore/allow/tcp patterns.
     Hosts,
+    /// WireGuard and local process capture modes.
+    Capture,
     /// Theme and interface language (including plugin themes and language packs).
     Appearance,
     /// Embedded MCP server status and configuration.
@@ -300,6 +303,8 @@ pub struct AppViewModel {
     pub close_to_tray: bool,
     /// Whether the first-run setup guide overlay is visible (FR-UI-005).
     pub show_onboarding: bool,
+    /// Settings → Capture: WireGuard and local process capture (FR-MODE-007..009).
+    pub capture: CaptureState,
 }
 
 impl AppViewModel {
@@ -320,6 +325,7 @@ impl AppViewModel {
         let mcp_require_token_input = mcp_status.require_token;
         let system = SystemState::snapshot(runtime.as_ref());
         let show_onboarding = runtime.needs_onboarding();
+        let capture = CaptureState::new(runtime.as_ref());
 
         let mut vm = Self {
             runtime,
@@ -375,6 +381,7 @@ impl AppViewModel {
             system,
             close_to_tray: true,
             show_onboarding,
+            capture,
         };
         vm.reload_plugin_resources();
         vm.reload_all_flows();
