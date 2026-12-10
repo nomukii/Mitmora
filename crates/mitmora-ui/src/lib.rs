@@ -17,7 +17,10 @@ pub mod model;
 pub mod theme;
 mod views;
 
-pub use app::{Error, MitmoraApp, run_desktop};
+pub use app::{
+    DesktopHost, Error, HostCommand, MitmoraApp, NoopDesktopHost, run_desktop,
+    run_desktop_with_host,
+};
 pub use extensions::{
     ActionEntry, DetailTabId, FlowColumnId, PluginUiExtension, UiActionId, UiExtensionRegistry,
 };
@@ -26,7 +29,8 @@ pub use icon::app_icon;
 pub use model::{
     ActivePage, AppViewModel, DetailCache, EditDraft, FlowRow, InstallPathKind, McpController,
     McpStatus, NoopMcpController, PendingInstall, PluginNotice, PluginPage, PluginTask,
-    PluginTheme, QuickFilter, SettingsCategory, SortDirection, ThemeChoice,
+    PluginTheme, QuickFilter, SettingsCategory, SortDirection, SystemNotice, SystemState,
+    ThemeChoice,
 };
 pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
 pub use views::plugin_ui::render_ui_node;

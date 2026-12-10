@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod flow_row;
 pub mod plugins;
 pub mod state;
+pub mod system;
 
 pub use appearance::{PluginTheme, ThemeChoice};
 pub use plugins::{
@@ -18,3 +19,4 @@ pub use state::{
     ActivePage, AppViewModel, DetailCache, EditDraft, McpController, McpStatus, NoopMcpController,
     SettingsCategory,
 };
+pub use system::{SystemNotice, SystemState};

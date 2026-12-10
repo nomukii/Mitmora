@@ -16,6 +16,7 @@ use crate::i18n::{I18n, Locale};
 use crate::model::appearance::PluginTheme;
 use crate::model::flow_row::{FlowRow, QuickFilter, SortDirection};
 use crate::model::plugins::PluginPage;
+use crate::model::system::SystemState;
 use crate::theme::ThemePreference;
 
 /// Snapshot of the embedded MCP server shown in the UI (FR-MCP-001/005).
@@ -175,6 +176,8 @@ pub enum SettingsCategory {
     /// Show every section.
     #[default]
     All,
+    /// Windows/desktop integration: system proxy, CA trust, LAN and environment.
+    System,
     /// Proxy modes and listener options.
     Proxy,
     /// TLS and certificate onboarding.
@@ -290,6 +293,13 @@ pub struct AppViewModel {
     pub last_exported: Option<String>,
     /// Whether the search/filter input should request focus on the next frame.
     pub focus_search_requested: bool,
+
+    /// OS system proxy, certificate trust, LAN and environment snapshot.
+    pub system: SystemState,
+    /// Whether closing the main window hides it to the system tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Whether the first-run setup guide overlay is visible (FR-UI-005).
+    pub show_onboarding: bool,
 }
 
 impl AppViewModel {
@@ -308,6 +318,8 @@ impl AppViewModel {
         let mcp_port_input = mcp_status.port.to_string();
         let mcp_read_only_input = mcp_status.read_only;
         let mcp_require_token_input = mcp_status.require_token;
+        let system = SystemState::snapshot(runtime.as_ref());
+        let show_onboarding = runtime.needs_onboarding();
 
         let mut vm = Self {
             runtime,
@@ -360,6 +372,9 @@ impl AppViewModel {
             status_toast: None,
             last_exported: None,
             focus_search_requested: false,
+            system,
+            close_to_tray: true,
+            show_onboarding,
         };
         vm.reload_plugin_resources();
         vm.reload_all_flows();
@@ -922,6 +937,7 @@ impl AppViewModel {
             self.modes = self.runtime.modes();
             self.refresh_plugins();
             self.mcp_status = self.mcp.status();
+            self.refresh_system_state();
         }
     }
 

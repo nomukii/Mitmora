@@ -1,6 +1,7 @@
 //! Top toolbar for the Flows workspace.
 //!
-//! Row 1: capture pill, interception controls, clear, right-aligned proxy address.
+//! Row 1: capture pill, interception controls, clear; right-aligned system proxy pill and
+//! proxy address.
 //! Row 2: flexible filter expression field, search field and segmented quick filters.
 //! Every control shares [`CONTROL_HEIGHT`] so baselines align at any window width.
 
@@ -11,6 +12,7 @@ use mitmora_runtime::FlowService;
 use crate::extensions::UiActionId;
 use crate::model::{AppViewModel, QuickFilter};
 use crate::theme::DesignTokens;
+use crate::views::system;
 use crate::views::widgets::{CONTROL_HEIGHT, capture_pill_button, subtle_button};
 
 /// Renders the two-row toolbar above the traffic split view.
@@ -21,6 +23,7 @@ pub(crate) fn show_toolbar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTo
         show_capture_controls(ui, vm, tokens);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             show_proxy_address(ui, vm, tokens);
+            system::show_proxy_pill(ui, vm, tokens);
         });
     });
     ui.add_space(8.0);

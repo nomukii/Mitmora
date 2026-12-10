@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -150,6 +153,7 @@ mod layout_geometry {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     mod plugin_pages;
+    mod system;
 
     /// Standard and narrow window sizes every page must lay out cleanly in.
     const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (960.0, 640.0)];
@@ -187,6 +191,11 @@ mod layout_geometry {
             .with_size(egui::vec2(size.0, size.1))
             .build(move |ctx| app.render(ctx));
         harness.run_steps(4);
+        collect_items(&harness)
+    }
+
+    /// Every labelled node of an already rendered harness.
+    fn collect_items<State>(harness: &Harness<'_, State>) -> Vec<Item> {
         harness
             .root()
             .children_recursive()

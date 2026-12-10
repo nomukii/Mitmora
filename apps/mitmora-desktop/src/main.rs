@@ -10,15 +10,17 @@ mod tray;
 
 use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use mitmora_mcp::{McpConfig, McpPlugin, RunningMcpServer};
 use mitmora_runtime::{
-    CaSource, DataMode, DataPaths, Runtime, RuntimeConfig, SingleInstanceGuard,
+    CaSource, DataMode, DataPaths, ManagedSystemProxy, Runtime, RuntimeConfig, SingleInstanceGuard,
     SingleInstanceOutcome, SystemService, default_cert_trust, default_elevation,
     default_system_proxy, mitmproxy_dir,
 };
-use mitmora_ui::{McpController, McpStatus};
+use mitmora_ui::{DesktopHost, HostCommand, McpController, McpStatus};
 
 const SINGLE_INSTANCE_NAME: &str = "Mitmora.Desktop.SingleInstance";
 
@@ -115,6 +117,90 @@ impl McpController for DesktopMcpController {
     }
 }
 
+type WakerFn = Arc<dyn Fn() + Send + Sync>;
+
+/// Bridges tray events and second-instance activation signals into `mitmora-ui` via
+/// [`DesktopHost`], waking the UI immediately even while hidden to the system tray.
+struct DesktopShellHost {
+    queue: Mutex<Vec<HostCommand>>,
+    waker: Mutex<Option<WakerFn>>,
+    single_instance: Option<Arc<SingleInstanceGuard>>,
+    stop_watcher: AtomicBool,
+}
+
+impl DesktopShellHost {
+    fn new(single_instance: Option<Arc<SingleInstanceGuard>>) -> Self {
+        Self {
+            queue: Mutex::new(Vec::new()),
+            waker: Mutex::new(None),
+            single_instance,
+            stop_watcher: AtomicBool::new(false),
+        }
+    }
+
+    fn push(&self, cmd: HostCommand) {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(cmd);
+        let waker = self
+            .waker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
+    fn spawn_activation_watcher(self: &Arc<Self>, tokio: &tokio::runtime::Handle) {
+        let Some(guard) = self.single_instance.as_ref().map(Arc::clone) else {
+            return;
+        };
+        let host = Arc::clone(self);
+        tokio.spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(250));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if host.stop_watcher.load(Ordering::Relaxed) {
+                    break;
+                }
+                if guard.take_activation_signal() {
+                    host.push(HostCommand::ShowWindow);
+                }
+            }
+        });
+    }
+
+    fn stop(&self) {
+        self.stop_watcher.store(true, Ordering::Relaxed);
+    }
+}
+
+impl DesktopHost for DesktopShellHost {
+    fn poll_commands(&self) -> Vec<HostCommand> {
+        let mut cmds =
+            std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(guard) = &self.single_instance
+            && guard.take_activation_signal()
+        {
+            cmds.push(HostCommand::ShowWindow);
+        }
+        cmds
+    }
+
+    fn attach_waker(&self, wake: WakerFn) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    fn needs_polling(&self) -> bool {
+        // Tray callbacks and the single-instance watcher call `wake()` directly, so no idle
+        // polling timer is required.
+        false
+    }
+}
+
 fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -124,9 +210,20 @@ fn init_logging() {
         .try_init();
 }
 
+fn restore_proxy_if_dirty() -> anyhow::Result<()> {
+    let Some(paths) = DataPaths::resolve_current(cfg!(feature = "portable"), None) else {
+        return Ok(());
+    };
+    let manager = ManagedSystemProxy::new(default_system_proxy(), paths.proxy_restore_file);
+    let _ = manager.recover_if_dirty()?;
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+
     // Support `--version` for smoke tests without launching a GUI window (docs/PACKAGING.md §5).
-    if std::env::args().any(|a| a == "--version" || a == "-V") {
+    if args.iter().any(|a| a == "--version" || a == "-V") {
         let mode = if cfg!(feature = "portable") {
             "portable"
         } else {
@@ -140,11 +237,17 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    // Support `--restore-proxy` invoked by the NSIS uninstaller before removing files
+    // (docs/PACKAGING.md §6).
+    if args.iter().any(|a| a == "--restore-proxy") {
+        return restore_proxy_if_dirty();
+    }
+
     init_logging();
 
     // Single-instance guard: if another instance is running, signal it to activate and exit.
     let single_instance = match SingleInstanceGuard::acquire(SINGLE_INSTANCE_NAME) {
-        Ok(SingleInstanceOutcome::Primary(guard)) => Some(guard),
+        Ok(SingleInstanceOutcome::Primary(guard)) => Some(Arc::new(guard)),
         Ok(SingleInstanceOutcome::AlreadyRunning) => {
             tracing::info!(
                 "another Mitmora instance is already running; activated existing window"
@@ -204,7 +307,11 @@ fn main() -> anyhow::Result<()> {
     let _bus_bridge = runtime.spawn_plugin_event_bridge();
     tokio_rt.block_on(runtime.start_managed_modes());
 
-    let tray = match tray::SystemTray::create() {
+    let shell_host = Arc::new(DesktopShellHost::new(single_instance));
+    shell_host.spawn_activation_watcher(tokio_rt.handle());
+
+    let tray_host = Arc::clone(&shell_host);
+    let tray = match tray::SystemTray::create(Arc::new(move |cmd| tray_host.push(cmd))) {
         Ok(t) => Some(t),
         Err(err) => {
             tracing::warn!(%err, "system tray initialization failed; continuing without tray");
@@ -216,17 +323,19 @@ fn main() -> anyhow::Result<()> {
         Arc::clone(&runtime),
         tokio_rt.handle().clone(),
     ));
-    let ui_result = mitmora_ui::run_desktop(Arc::clone(&runtime), Arc::clone(&mcp) as _);
+    let ui_result = mitmora_ui::run_desktop_with_host(
+        Arc::clone(&runtime),
+        Arc::clone(&mcp) as _,
+        Arc::clone(&shell_host) as _,
+    );
 
     // Ensure system proxy is always restored on normal exit (crash recovery handles abnormal exit).
     if let Err(err) = runtime.disable_system_proxy() {
         tracing::warn!(%err, "failed to restore system proxy on shutdown");
     }
-    if let Some(t) = &tray {
-        let _ = t.poll();
-    }
+    shell_host.stop();
     drop(tray);
-    drop(single_instance);
+    drop(shell_host);
     mcp.shutdown();
     tokio_rt.block_on(runtime.stop_all_modes());
     ui_result?;

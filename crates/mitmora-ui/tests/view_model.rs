@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -6,12 +9,15 @@ use bytes::Bytes;
 use mitmora_model::{
     Body, ClientConn, Flow, FlowId, Headers, HttpFlow, Request, Response, ServerConn,
 };
+use std::sync::{Mutex, PoisonError};
+
 use mitmora_runtime::{
-    BusEvent, EventService, ExportFormat, FlowService, OptionService, Runtime, RuntimeConfig,
+    BusEvent, CertTrustStatus, EventService, ExportFormat, FlowService, OptionService, Runtime,
+    RuntimeConfig, SystemProxySnapshot, SystemService,
 };
 use mitmora_ui::{
-    ActivePage, AppViewModel, FlowColumnId, FlowRow, Locale, NoopMcpController, QuickFilter,
-    SettingsCategory, ThemePreference, UiActionId, builtin_plugins,
+    ActivePage, AppViewModel, DesktopHost, FlowColumnId, FlowRow, HostCommand, Locale, MitmoraApp,
+    NoopMcpController, QuickFilter, SettingsCategory, ThemePreference, UiActionId, builtin_plugins,
 };
 
 fn make_http_flow(
@@ -308,4 +314,175 @@ fn plugin_page_manages_repositories_updates_order_and_install_errors() {
     assert!(vm.plugin_page.logs.contains_key(&sunset));
     vm.toggle_plugin_details(&sunset);
     assert!(vm.plugin_page.expanded.is_empty());
+}
+
+fn host_frame(
+    app: &mut MitmoraApp,
+    ctx: &egui::Context,
+    close: bool,
+) -> Vec<egui::ViewportCommand> {
+    let mut input = egui::RawInput::default();
+    if close {
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+    }
+    let output = ctx.run(input, |ctx| app.pump_host(ctx));
+    output
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map(|vp| vp.commands.clone())
+        .unwrap_or_default()
+}
+
+/// Desktop shell double that replays queued commands and records proxy reports.
+#[derive(Default)]
+struct FakeHost {
+    queued: Mutex<Vec<HostCommand>>,
+    reported: Mutex<Vec<bool>>,
+}
+
+impl DesktopHost for FakeHost {
+    fn poll_commands(&self) -> Vec<HostCommand> {
+        std::mem::take(&mut *self.queued.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn set_proxy_enabled(&self, enabled: bool) {
+        self.reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(enabled);
+    }
+}
+
+#[test]
+fn system_proxy_toggle_detects_upstream_and_restores_prior_settings() {
+    let fx = common::system_fixture(common::prior_upstream(), false);
+    let mut vm = AppViewModel::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+    // The OS proxy is on, but it belongs to another client (e.g. a VPN), not Mitmora.
+    assert!(vm.system.proxy.supported && vm.system.proxy.enabled);
+    assert!(!vm.system.proxy_active());
+    assert!(vm.close_to_tray, "close to tray defaults to on");
+
+    assert!(vm.toggle_system_proxy());
+    assert!(vm.system.proxy.owned_by_mitmora);
+    assert_eq!(
+        vm.system.proxy.server.as_deref(),
+        Some(vm.primary_proxy_addr().as_str())
+    );
+    assert_eq!(vm.pending_upstream(), Some("http://10.0.0.5:7890"));
+    assert!(!vm.system.notice.as_ref().unwrap().error);
+
+    // Without an ambient Tokio runtime chaining reports an error instead of panicking.
+    vm.chain_detected_upstream();
+    assert!(vm.system.notice.as_ref().unwrap().error);
+    assert!(!vm.system.task_pending());
+    vm.dismiss_upstream_banner();
+    assert_eq!(vm.pending_upstream(), None);
+
+    assert!(!vm.toggle_system_proxy());
+    assert_eq!(*fx.proxy.0.lock().unwrap(), common::prior_upstream());
+    assert_eq!(vm.system.proxy.detected_upstream, None);
+}
+
+#[test]
+fn unsupported_platform_reports_system_actions_without_changing_state() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
+    assert!(
+        !vm.show_onboarding,
+        "test runtimes never show the first-run guide"
+    );
+    assert!(!vm.toggle_system_proxy());
+    assert!(vm.system.notice.as_ref().unwrap().error);
+    vm.install_ca_cert();
+    assert_eq!(vm.system.cert_trust, CertTrustStatus::Unsupported);
+    assert!(vm.system.notice.as_ref().unwrap().error);
+}
+
+#[test]
+fn cert_install_and_uninstall_refresh_trust_status() {
+    let fx = common::system_fixture(SystemProxySnapshot::default(), false);
+    let mut vm = AppViewModel::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+    assert_eq!(vm.system.cert_trust, CertTrustStatus::NotTrusted);
+    vm.install_ca_cert();
+    assert_eq!(vm.system.cert_trust, CertTrustStatus::Trusted);
+    vm.uninstall_ca_cert();
+    assert_eq!(vm.system.cert_trust, CertTrustStatus::NotTrusted);
+    let port = vm
+        .primary_proxy_addr()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        vm.lan_proxy_addresses(),
+        vec![format!("192.168.1.20:{port}")]
+    );
+    assert_eq!(vm.system.onboarding_url, "http://mitmora.local/");
+}
+
+#[test]
+fn onboarding_opens_on_first_run_and_completes_once() {
+    let fx = common::system_fixture(SystemProxySnapshot::default(), true);
+    let mut vm = AppViewModel::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+    assert!(vm.show_onboarding);
+    vm.complete_onboarding();
+    assert!(!vm.show_onboarding);
+    assert!(!fx.runtime.needs_onboarding());
+    assert!(fx.scratch.path().join("onboarding-done").is_file());
+    vm.open_onboarding();
+    assert!(vm.show_onboarding);
+}
+
+#[test]
+fn host_commands_toggle_proxy_show_window_and_quit_past_the_tray() {
+    let fx = common::system_fixture(SystemProxySnapshot::default(), false);
+    let host = Arc::new(FakeHost::default());
+    let mut app = MitmoraApp::new_with_host(
+        Arc::clone(&fx.runtime),
+        Arc::new(NoopMcpController),
+        Arc::clone(&host) as Arc<dyn DesktopHost>,
+    );
+    let ctx = egui::Context::default();
+
+    host_frame(&mut app, &ctx, false);
+    assert_eq!(*host.reported.lock().unwrap(), vec![false]);
+
+    host.queued
+        .lock()
+        .unwrap()
+        .push(HostCommand::ToggleSystemProxy);
+    host_frame(&mut app, &ctx, false);
+    assert!(app.vm.system.proxy_active());
+    assert_eq!(*host.reported.lock().unwrap(), vec![false, true]);
+
+    host.queued.lock().unwrap().push(HostCommand::ShowWindow);
+    let commands = host_frame(&mut app, &ctx, false);
+    assert!(commands.contains(&egui::ViewportCommand::Visible(true)));
+    assert!(commands.contains(&egui::ViewportCommand::Focus));
+
+    // Closing the window hides it to the tray...
+    let commands = host_frame(&mut app, &ctx, true);
+    assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    assert!(commands.contains(&egui::ViewportCommand::Visible(false)));
+    assert!(!app.is_quitting());
+
+    // ...unless close-to-tray is off or the tray asked to quit.
+    app.vm.close_to_tray = false;
+    let commands = host_frame(&mut app, &ctx, true);
+    assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    app.vm.close_to_tray = true;
+    host.queued.lock().unwrap().push(HostCommand::Quit);
+    let commands = host_frame(&mut app, &ctx, true);
+    assert!(app.is_quitting());
+    assert!(commands.contains(&egui::ViewportCommand::Close));
+    assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+
+    // Leave the fake OS proxy as we found it.
+    app.vm.set_system_proxy_enabled(false);
+    assert!(!fx.proxy.0.lock().unwrap().enabled);
 }

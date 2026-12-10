@@ -1,11 +1,14 @@
-//! `eframe::App` shell, system CJK + Phosphor icon font setup, keyboard shortcuts and
-//! event-driven repaint wiring (ADR-0009, FR-UI-004, FR-UI-006).
+//! `eframe::App` shell, system CJK + Phosphor icon font setup, keyboard shortcuts,
+//! event-driven repaint wiring and the [`DesktopHost`] bridge to the system tray and
+//! single-instance activation (ADR-0009, FR-UI-004, FR-UI-006, FR-SYS-003).
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{
     FontData, FontDefinitions, FontFamily, Frame, Key, KeyboardShortcut, Margin, Modifiers,
+    ViewportCommand,
 };
 use mitmora_runtime::{EventService, Runtime, SystemService};
 
@@ -24,10 +27,66 @@ pub enum Error {
     Eframe(String),
 }
 
+/// How often the UI checks a polling [`DesktopHost`] for commands while otherwise idle.
+const HOST_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Repaint interval while background system work (e.g. upstream chaining) is running.
+const TASK_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Command sent by the desktop shell (system tray menu, second-instance activation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCommand {
+    /// Show, restore and focus the main window.
+    ShowWindow,
+    /// Toggle the OS system proxy.
+    ToggleSystemProxy,
+    /// Quit the application (bypasses close-to-tray).
+    Quit,
+}
+
+/// Bridge between the UI and the native desktop shell that owns the tray icon and the
+/// single-instance lock (implemented in `apps/mitmora-desktop`).
+pub trait DesktopHost: Send + Sync {
+    /// Drains commands queued since the last call (called once per frame).
+    fn poll_commands(&self) -> Vec<HostCommand>;
+
+    /// Informs the shell that the system proxy state changed (e.g. to update a tray check
+    /// mark).
+    fn set_proxy_enabled(&self, _enabled: bool) {}
+
+    /// Receives a thread-safe callback that wakes the UI; a host that calls it whenever it
+    /// queues a command makes tray clicks take effect immediately.
+    fn attach_waker(&self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+
+    /// Whether the UI should poll [`DesktopHost::poll_commands`] periodically even when idle.
+    fn needs_polling(&self) -> bool {
+        true
+    }
+}
+
+/// Host used when running without a tray or single-instance integration (tests, CLI).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopDesktopHost;
+
+impl DesktopHost for NoopDesktopHost {
+    fn poll_commands(&self) -> Vec<HostCommand> {
+        Vec::new()
+    }
+
+    fn needs_polling(&self) -> bool {
+        false
+    }
+}
+
 /// Top-level `egui` application wrapping [`AppViewModel`].
 pub struct MitmoraApp {
     /// Publicly accessible view-model for testing and inspection.
     pub vm: AppViewModel,
+    host: Arc<dyn DesktopHost>,
+    /// Set by [`HostCommand::Quit`]; lets the next close request really close the window.
+    force_quit: bool,
+    /// System proxy state last reported to the host.
+    reported_proxy: Option<bool>,
     light_tokens: DesignTokens,
     dark_tokens: DesignTokens,
     /// Key of the theme last applied to the `egui` style (built-in light/dark or plugin key).
@@ -35,13 +94,74 @@ pub struct MitmoraApp {
 }
 
 impl MitmoraApp {
-    /// Builds the application and prepares built-in theme palettes.
+    /// Builds the application without desktop shell integration.
     pub fn new(runtime: Arc<Runtime>, mcp: Arc<dyn McpController>) -> Self {
+        Self::new_with_host(runtime, mcp, Arc::new(NoopDesktopHost))
+    }
+
+    /// Builds the application bound to a desktop shell `host` (tray, single instance).
+    pub fn new_with_host(
+        runtime: Arc<Runtime>,
+        mcp: Arc<dyn McpController>,
+        host: Arc<dyn DesktopHost>,
+    ) -> Self {
         Self {
             vm: AppViewModel::new(runtime, mcp),
+            host,
+            force_quit: false,
+            reported_proxy: None,
             light_tokens: DesignTokens::light(),
             dark_tokens: DesignTokens::dark(),
             last_applied: None,
+        }
+    }
+
+    /// Whether a [`HostCommand::Quit`] was received and the window is closing for real.
+    pub fn is_quitting(&self) -> bool {
+        self.force_quit
+    }
+
+    /// Applies one host command to the window and view-model.
+    pub fn handle_host_command(&mut self, ctx: &egui::Context, command: HostCommand) {
+        match command {
+            HostCommand::ShowWindow => {
+                self.vm.refresh_system_state();
+                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+            HostCommand::ToggleSystemProxy => {
+                self.vm.toggle_system_proxy();
+            }
+            HostCommand::Quit => {
+                self.force_quit = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Processes host commands and close-to-tray before a frame, and reports system proxy
+    /// changes back to the host. Called by [`eframe::App::update`]; tests may call it
+    /// directly alongside [`MitmoraApp::render`].
+    pub fn pump_host(&mut self, ctx: &egui::Context) {
+        for command in self.host.poll_commands() {
+            self.handle_host_command(ctx, command);
+        }
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && !self.force_quit && self.vm.close_to_tray {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+        self.sync_host_proxy();
+    }
+
+    /// Reports the current system proxy state to the host whenever it changed.
+    fn sync_host_proxy(&mut self) {
+        let enabled = self.vm.system.proxy_active();
+        if self.reported_proxy != Some(enabled) {
+            self.host.set_proxy_enabled(enabled);
+            self.reported_proxy = Some(enabled);
         }
     }
 
@@ -100,7 +220,13 @@ impl MitmoraApp {
     /// Runs one full UI frame on `ctx` (also called directly by `egui_kittest` tests).
     pub fn render(&mut self, ctx: &egui::Context) {
         self.vm.poll_events();
-        self.handle_shortcuts(ctx);
+        self.vm.poll_system_tasks();
+        if self.vm.system.task_pending() {
+            ctx.request_repaint_after(TASK_POLL_INTERVAL);
+        }
+        if !self.vm.show_onboarding {
+            self.handle_shortcuts(ctx);
+        }
 
         let (theme_key, tokens) = self.resolve_tokens(ctx);
         if self.last_applied.as_deref() != Some(theme_key.as_str()) {
@@ -154,6 +280,10 @@ impl MitmoraApp {
                     });
             }
         }
+
+        if self.vm.show_onboarding {
+            views::onboarding::show_onboarding(ctx, &mut self.vm, &tokens);
+        }
     }
 
     /// The design tokens in effect: the selected plugin theme, else the built-in light or
@@ -190,6 +320,7 @@ impl MitmoraApp {
             .show(ctx, |ui| {
                 views::toolbar::show_toolbar(ui, &mut self.vm, tokens);
                 views::panels::show_tls_failure_banner(ui, &mut self.vm, tokens);
+                views::system::show_upstream_banner(ui, &mut self.vm, tokens);
             });
 
         let window_width = ctx.content_rect().width();
@@ -256,12 +387,27 @@ impl MitmoraApp {
 
 impl eframe::App for MitmoraApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_host(ctx);
         self.render(ctx);
+        self.sync_host_proxy();
+        if self.host.needs_polling() {
+            ctx.request_repaint_after(HOST_POLL_INTERVAL);
+        }
     }
 }
 
-/// Launches the native `eframe` desktop window (called by `apps/mitmora-desktop`).
+/// Launches the native `eframe` desktop window without desktop shell integration.
 pub fn run_desktop(runtime: Arc<Runtime>, mcp: Arc<dyn McpController>) -> Result<(), Error> {
+    run_desktop_with_host(runtime, mcp, Arc::new(NoopDesktopHost))
+}
+
+/// Launches the native `eframe` desktop window bound to a desktop shell `host`
+/// (called by `apps/mitmora-desktop`).
+pub fn run_desktop_with_host(
+    runtime: Arc<Runtime>,
+    mcp: Arc<dyn McpController>,
+    host: Arc<dyn DesktopHost>,
+) -> Result<(), Error> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Mitmora")
@@ -277,7 +423,9 @@ pub fn run_desktop(runtime: Arc<Runtime>, mcp: Arc<dyn McpController>) -> Result
         Box::new(move |cc| {
             MitmoraApp::install_fonts(&cc.egui_ctx, &cjk_fonts);
             MitmoraApp::spawn_repaint_bridge(&runtime, cc.egui_ctx.clone());
-            Ok(Box::new(MitmoraApp::new(runtime, mcp)))
+            let ctx = cc.egui_ctx.clone();
+            host.attach_waker(Arc::new(move || ctx.request_repaint()));
+            Ok(Box::new(MitmoraApp::new_with_host(runtime, mcp, host)))
         }),
     )
     .map_err(|err| Error::Eframe(err.to_string()))
