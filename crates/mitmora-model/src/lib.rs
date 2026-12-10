@@ -14,12 +14,14 @@
 pub mod authority;
 mod body;
 mod connection;
+pub mod cookies;
 mod flow;
 mod headers;
 mod message;
 pub mod message_log;
 pub mod status;
 mod tcp;
+pub mod urlencoded;
 mod websocket;
 
 pub use body::Body;

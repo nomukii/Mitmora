@@ -8,7 +8,8 @@ use std::borrow::Cow;
 use bytes::Bytes;
 
 use crate::authority::{InvalidUrl, host_port, parse_url, split_host_port};
-use crate::{Body, Headers};
+use crate::cookies::{SetCookie, parse_cookie_header, parse_set_cookie_header};
+use crate::{Body, Headers, urlencoded};
 
 /// An HTTP request.
 #[derive(Clone, Debug, PartialEq)]
@@ -191,6 +192,19 @@ impl Request {
     pub fn set_body(&mut self, body: impl Into<Body>) {
         replace_body(&mut self.headers, &mut self.body, body.into());
     }
+
+    /// The decoded query parameters of the path, in order (mitmproxy `Request.query`).
+    pub fn query(&self) -> Vec<(String, String)> {
+        let path = String::from_utf8_lossy(&self.path);
+        urlencoded::query_of(&path).map_or_else(Vec::new, urlencoded::parse_pairs)
+    }
+
+    /// The cookies of every `Cookie` header, in order (mitmproxy `Request.cookies`).
+    pub fn cookies(&self) -> Vec<(String, String)> {
+        header_values(&self.headers, b"cookie")
+            .flat_map(|line| parse_cookie_header(&line))
+            .collect()
+    }
 }
 
 impl Response {
@@ -217,6 +231,14 @@ impl Response {
         String::from_utf8_lossy(&self.reason)
     }
 
+    /// The cookies of every `Set-Cookie` header, one per header (mitmproxy `Response.cookies`,
+    /// see [`crate::cookies`] for how commas are handled).
+    pub fn set_cookies(&self) -> Vec<SetCookie> {
+        header_values(&self.headers, b"set-cookie")
+            .filter_map(|line| parse_set_cookie_header(&line))
+            .collect()
+    }
+
     /// Whether this is an HTTP/1.0 response.
     pub fn is_http10(&self) -> bool {
         is_version(&self.http_version, b"HTTP/1.0")
@@ -238,6 +260,14 @@ impl Response {
     pub fn set_body(&mut self, body: impl Into<Body>) {
         replace_body(&mut self.headers, &mut self.body, body.into());
     }
+}
+
+/// The values of every header named `name` (ASCII case-insensitive), as lossy text.
+fn header_values<'a>(headers: &'a Headers, name: &'a [u8]) -> impl Iterator<Item = Cow<'a, str>> {
+    headers
+        .iter()
+        .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| String::from_utf8_lossy(value))
 }
 
 #[cfg(test)]
@@ -281,6 +311,34 @@ mod tests {
         assert!(!h2.headers.contains("host"), "no Host header is added");
         assert!(h2.set_url("not a url").is_err());
         assert_eq!(h2.host, "other.test", "a failed set_url changes nothing");
+    }
+
+    #[test]
+    fn query_and_cookies_are_decoded_from_every_header() {
+        let mut request = request();
+        request.path = Bytes::from_static(b"/s?q=%E4%B8%AD+1&x#frag");
+        request.headers.append("Cookie", "a=1; b=2");
+        request.headers.append("cookie", "c=3");
+        let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+            list.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        assert_eq!(request.query(), pairs(&[("q", "中 1"), ("x", "")]));
+        assert_eq!(
+            request.cookies(),
+            pairs(&[("a", "1"), ("b", "2"), ("c", "3")])
+        );
+
+        let mut headers = Headers::new();
+        headers.append("Set-Cookie", "sid=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT");
+        headers.append("set-cookie", "theme=dark; Path=/");
+        let names: Vec<_> = Response::new(200, headers, "")
+            .set_cookies()
+            .into_iter()
+            .map(|cookie| cookie.name)
+            .collect();
+        assert_eq!(names, ["sid", "theme"]);
     }
 
     #[test]

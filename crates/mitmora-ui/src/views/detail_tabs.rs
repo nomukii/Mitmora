@@ -287,11 +287,15 @@ fn show_highlighted_view(ui: &mut Ui, view: &ContentViewOutput, tokens: &DesignT
 }
 
 fn show_cookies(ui: &mut Ui, vm: &AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {
-    let req_cookies = AppViewModel::parse_cookies(&http.request.headers, false);
+    let req_cookies = http.request.cookies();
     kv_card(ui, vm, &vm.i18n.t("cookies-request"), &req_cookies, tokens);
     if let Some(resp) = &http.response {
         ui.add_space(10.0);
-        let resp_cookies = AppViewModel::parse_cookies(&resp.headers, true);
+        let resp_cookies: Vec<_> = resp
+            .set_cookies()
+            .into_iter()
+            .map(|cookie| (cookie.name, cookie.value))
+            .collect();
         kv_card(
             ui,
             vm,
@@ -303,8 +307,7 @@ fn show_cookies(ui: &mut Ui, vm: &AppViewModel, http: &HttpFlow, tokens: &Design
 }
 
 fn show_query(ui: &mut Ui, vm: &AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {
-    let path = String::from_utf8_lossy(&http.request.path);
-    let params = AppViewModel::parse_query_params(&path);
+    let params = http.request.query();
     kv_card(ui, vm, &vm.i18n.t("detail-tab-query"), &params, tokens);
 }
 

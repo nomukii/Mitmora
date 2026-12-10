@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 use mitmora_filter::Filter;
+use mitmora_model::urlencoded::percent_decode;
 use mitmora_model::{Headers, HttpFlow, Response};
 use regex::Regex;
 
@@ -103,30 +104,6 @@ fn safe_join(root: &Path, untrusted: &str) -> Option<PathBuf> {
         path.push(segment);
     }
     Some(path)
-}
-
-/// Decodes `%XX` escapes as UTF-8, replacing invalid sequences (Python `urllib.parse.unquote`).
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
-        match escaped {
-            Some(value) => {
-                out.push(value);
-                index += 3;
-            }
-            None => {
-                out.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Answers the request from the first rule that has a file for it; with a 404 if rules apply
@@ -233,12 +210,6 @@ mod tests {
         for escape in ["../secret", "a/%2e%2e/b", "c:/windows", "a\\b"] {
             assert!(file_candidates(root, escape).is_empty(), "{escape}");
         }
-    }
-
-    #[test]
-    fn percent_decoding_replaces_invalid_utf8() {
-        assert_eq!(percent_decode("%E4%B8%AD%zz%"), "中%zz%");
-        assert_eq!(percent_decode("%ff"), "\u{fffd}");
     }
 
     #[test]

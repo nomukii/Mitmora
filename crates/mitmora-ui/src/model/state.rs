@@ -976,50 +976,6 @@ impl AppViewModel {
             translated
         }
     }
-
-    /// Parses URL query parameters from a request path (FR-VIEW-003).
-    pub fn parse_query_params(path: &str) -> Vec<(String, String)> {
-        let Some((_, query)) = path.split_once('?') else {
-            return Vec::new();
-        };
-        let query = query.split('#').next().unwrap_or(query);
-        query
-            .split('&')
-            .filter(|pair| !pair.is_empty())
-            .map(|pair| {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                (k.to_owned(), v.to_owned())
-            })
-            .collect()
-    }
-
-    /// Parses `Cookie` / `Set-Cookie` headers into `(name, value)` pairs (FR-VIEW-003).
-    pub fn parse_cookies(headers: &Headers, is_response: bool) -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        if is_response {
-            for (k, v) in headers.iter() {
-                if k.eq_ignore_ascii_case(b"set-cookie") {
-                    let s = String::from_utf8_lossy(v);
-                    let first = s.split(';').next().unwrap_or("");
-                    if let Some((name, val)) = first.split_once('=') {
-                        out.push((name.trim().to_owned(), val.trim().to_owned()));
-                    }
-                }
-            }
-        } else {
-            for (k, v) in headers.iter() {
-                if k.eq_ignore_ascii_case(b"cookie") {
-                    let s = String::from_utf8_lossy(v);
-                    for pair in s.split(';') {
-                        if let Some((name, val)) = pair.split_once('=') {
-                            out.push((name.trim().to_owned(), val.trim().to_owned()));
-                        }
-                    }
-                }
-            }
-        }
-        out
-    }
 }
 
 fn format_headers_text(headers: &Headers) -> String {

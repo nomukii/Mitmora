@@ -133,15 +133,8 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
     assert_eq!(http.marked, ":star:");
     assert_eq!(http.comment, "checked");
 
-    // Cookies & Query parsing (FR-VIEW-003).
-    assert_eq!(
-        AppViewModel::parse_query_params("/v1/users?page=2&limit=10"),
-        vec![("page".into(), "2".into()), ("limit".into(), "10".into())]
-    );
-    assert_eq!(
-        AppViewModel::parse_cookies(&http.request.headers, false).len(),
-        2
-    );
+    // Cookies (FR-VIEW-003); query parsing is covered in `mitmora-model`.
+    assert_eq!(http.request.cookies().len(), 2);
 
     // Diff between id1 and id2 (FR-VIEW-009).
     vm.dispatch_action(UiActionId::PinForDiff);

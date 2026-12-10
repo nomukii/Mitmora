@@ -3,6 +3,8 @@
 //! Behaviour ported from mitmproxy `contentviews/_view_urlencoded.py` and `_view_multipart.py`
 //! (v12.2.3, MIT).
 
+use mitmora_model::urlencoded;
+
 use crate::{ContentView, Error, Line, Metadata, Span, TokenKind, View};
 
 /// Renders `application/x-www-form-urlencoded` bodies as decoded `key = value` pairs.
@@ -31,20 +33,16 @@ impl ContentView for UrlEncodedView {
     fn render(&self, data: &[u8], _meta: &Metadata<'_>) -> Result<View, Error> {
         let text = std::str::from_utf8(data)
             .map_err(|_| Error::Decode("URL-encoded form is not valid UTF-8".into()))?;
-        let mut lines = Vec::new();
-        for pair in text.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
-            let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
-            let key = percent_decode(raw_key);
-            let value = percent_decode(raw_value);
-            lines.push(Line::new(vec![
-                Span::new(TokenKind::Key, key),
-                Span::new(TokenKind::Punctuation, ": "),
-                Span::new(TokenKind::String, value),
-            ]));
-        }
+        let lines = urlencoded::parse_pairs(text)
+            .into_iter()
+            .map(|(key, value)| {
+                Line::new(vec![
+                    Span::new(TokenKind::Key, key),
+                    Span::new(TokenKind::Punctuation, ": "),
+                    Span::new(TokenKind::String, value),
+                ])
+            })
+            .collect();
         Ok(View::new("URL-encoded form", lines))
     }
 }
@@ -133,44 +131,6 @@ impl ContentView for MultipartView {
             }
         }
         Ok(View::new("Multipart form", lines))
-    }
-}
-
-/// Decodes `application/x-www-form-urlencoded` percent escapes (`+` → space).
-pub fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    out.push((hi << 4) | lo);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }
 

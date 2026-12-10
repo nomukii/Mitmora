@@ -26,7 +26,7 @@ mod xml;
 
 use std::sync::Arc;
 
-pub use form::{MultipartView, UrlEncodedView, percent_decode};
+pub use form::{MultipartView, UrlEncodedView};
 pub use image::ImageView;
 pub use json::JsonView;
 pub use msgpack::MsgPackView;
