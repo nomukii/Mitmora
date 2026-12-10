@@ -28,12 +28,13 @@ mod types;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::io::{self, Write};
 
-use mitmora_model::{Body, Headers, HttpFlow};
+use mitmora_model::{Body, ConnectionId, Headers, HttpFlow};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use self::types::{Creator, Entry, Har, Log};
+use self::types::{Creator, Entry, Har};
 use crate::Error;
 
 /// Supplies message bodies for export.
@@ -62,28 +63,62 @@ pub struct HarImport {
     pub skipped: usize,
 }
 
-/// Writes `flows` as a HAR 1.2 document created by `creator_name` `creator_version`.
+/// Streams a HAR 1.2 document into `out` one entry at a time, so exporting many flows does
+/// not hold the whole file in memory. Call [`HarWriter::finish`] to complete it.
+pub struct HarWriter<W: Write> {
+    out: W,
+    seen: HashSet<ConnectionId>,
+    entries: usize,
+}
+
+impl<W: Write> HarWriter<W> {
+    /// Starts a document created by `creator_name` `creator_version`.
+    pub fn new(mut out: W, (creator_name, creator_version): (&str, &str)) -> io::Result<Self> {
+        let creator = Creator {
+            name: creator_name.to_owned(),
+            version: creator_version.to_owned(),
+        };
+        out.write_all(br#"{"log":{"version":"1.2","creator":"#)?;
+        serde_json::to_writer(&mut out, &creator)?;
+        out.write_all(br#","pages":[],"entries":["#)?;
+        Ok(Self {
+            out,
+            seen: HashSet::new(),
+            entries: 0,
+        })
+    }
+
+    /// Appends the entry of `flow`, reading its bodies through `bodies`.
+    pub fn add(&mut self, flow: &HttpFlow, bodies: &dyn BodyReader) -> io::Result<()> {
+        if self.entries > 0 {
+            self.out.write_all(b",")?;
+        }
+        let entry = export::entry(flow, bodies, &mut self.seen);
+        serde_json::to_writer(&mut self.out, &entry)?;
+        self.entries += 1;
+        Ok(())
+    }
+
+    /// Closes the document; returns the writer and how many entries were written.
+    pub fn finish(mut self) -> io::Result<(W, usize)> {
+        self.out.write_all(b"]}}")?;
+        self.out.flush()?;
+        Ok((self.out, self.entries))
+    }
+}
+
+/// Writes `flows` as a HAR 1.2 document in memory (see [`HarWriter`] for large exports).
 pub fn to_har<'a>(
     flows: impl IntoIterator<Item = &'a HttpFlow>,
-    (creator_name, creator_version): (&str, &str),
+    creator: (&str, &str),
     bodies: &dyn BodyReader,
 ) -> Result<Vec<u8>, Error> {
-    let mut seen = HashSet::new();
-    let har = Har {
-        log: Log {
-            version: "1.2".to_owned(),
-            creator: Creator {
-                name: creator_name.to_owned(),
-                version: creator_version.to_owned(),
-            },
-            pages: Vec::new(),
-            entries: flows
-                .into_iter()
-                .map(|flow| export::entry(flow, bodies, &mut seen))
-                .collect(),
-        },
-    };
-    serde_json::to_vec_pretty(&har).map_err(|error| Error::Export(error.to_string()))
+    let export_error = |error: io::Error| Error::Export(error.to_string());
+    let mut writer = HarWriter::new(Vec::new(), creator).map_err(export_error)?;
+    for flow in flows {
+        writer.add(flow, bodies).map_err(export_error)?;
+    }
+    writer.finish().map(|(out, _)| out).map_err(export_error)
 }
 
 /// Reads the flows of a HAR document.
@@ -93,7 +128,7 @@ pub fn to_har<'a>(
 /// [`Error::Import`] if `data` is not a JSON object with a `log` object; individual bad
 /// entries are skipped instead.
 pub fn from_har(data: &[u8]) -> Result<HarImport, Error> {
-    let har: Har<serde_json::Value> = serde_json::from_slice(data)
+    let har: Har = serde_json::from_slice(data)
         .map_err(|error| Error::Import(format!("not a HAR file: {error}")))?;
     let mut import = HarImport::default();
     for value in har.log.entries {

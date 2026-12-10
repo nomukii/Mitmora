@@ -1,5 +1,6 @@
 //! Flow inspection, editing, interception, replay, diff and export (`FlowService`).
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -9,6 +10,15 @@ use mitmora_model::{Body, Flow, FlowId, Headers};
 use serde::{Deserialize, Serialize};
 
 use crate::service::{ContentViewOutput, ServiceError};
+
+/// Result of importing a HAR file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarImportSummary {
+    /// Flows added to the store.
+    pub imported: usize,
+    /// Entries that could not be read and were left out.
+    pub skipped: usize,
+}
 
 /// Metadata describing a registered content view.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +143,14 @@ pub trait FlowService: Send + Sync {
 
     /// Exports a flow as cURL, raw HTTP, JS `fetch`, or Python `requests` (FR-VIEW-010).
     fn export_flow(&self, id: FlowId, format: ExportFormat) -> Result<String, ServiceError>;
+
+    /// Writes the HTTP flows among `ids`, in that order, as a HAR 1.2 file at `path`
+    /// (FR-FILE-002/003). Bodies are written decoded; other flows and unknown ids are left out.
+    /// Returns the number of entries written. Blocking: call it off the UI thread.
+    fn export_har(&self, ids: &[FlowId], path: &Path) -> Result<usize, ServiceError>;
+
+    /// Adds the flows of the HAR file at `path` to the store (FR-FILE-002). Blocking.
+    fn import_har(&self, path: &Path) -> Result<HarImportSummary, ServiceError>;
 
     /// Computes a structural diff between two HTTP flows (FR-VIEW-009).
     fn diff_flows(&self, left: FlowId, right: FlowId) -> Result<FlowDiff, ServiceError>;

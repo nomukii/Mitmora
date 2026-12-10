@@ -6,24 +6,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// Top level of a HAR file.
-#[derive(Serialize, Deserialize)]
-pub(super) struct Har<E> {
-    pub log: Log<E>,
+/// Top level of a HAR file, as read. (Writing streams the same structure, see `HarWriter`.)
+#[derive(Deserialize)]
+pub(super) struct Har {
+    pub log: Log,
 }
 
-/// The `log` object; `E` is [`Entry`] when writing and raw JSON when reading, so one bad
-/// entry does not reject the file.
-#[derive(Serialize, Deserialize)]
-pub(super) struct Log<E> {
+/// The `log` object. Entries stay raw JSON here, so one bad entry does not reject the file.
+#[derive(Deserialize)]
+pub(super) struct Log {
     #[serde(default)]
-    pub version: String,
-    #[serde(default)]
-    pub creator: Creator,
-    #[serde(default)]
-    pub pages: Vec<Value>,
-    #[serde(default = "Vec::new")]
-    pub entries: Vec<E>,
+    pub entries: Vec<Value>,
 }
 
 /// The application that wrote the file.

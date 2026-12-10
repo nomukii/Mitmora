@@ -9,7 +9,9 @@ mod modes;
 mod options;
 mod system;
 
-pub use flows::{ContentViewInfo, FlowDiff, FlowPatch, FlowService, HeaderDiff, MessagePatch};
+pub use flows::{
+    ContentViewInfo, FlowDiff, FlowPatch, FlowService, HarImportSummary, HeaderDiff, MessagePatch,
+};
 pub use modes::{ModeService, ModeState, ModeStatus};
 pub use options::{
     MCP_RESTRICTED_OPTIONS, OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue,

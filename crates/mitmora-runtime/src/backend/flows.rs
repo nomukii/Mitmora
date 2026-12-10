@@ -13,8 +13,8 @@ use mitmora_plugins::BusEvent;
 
 use crate::Runtime;
 use crate::service::{
-    ContentViewInfo, ContentViewOutput, FlowDiff, FlowPatch, FlowService, HeaderDiff, MessagePatch,
-    ServiceError,
+    ContentViewInfo, ContentViewOutput, FlowDiff, FlowPatch, FlowService, HarImportSummary,
+    HeaderDiff, MessagePatch, ServiceError,
 };
 
 /// Upper bound on decoded body size when filtering, searching or rendering (16 MiB).
@@ -359,6 +359,14 @@ impl FlowService for Runtime {
         };
         mitmora_formats::export(format, http, Some(&req_body), resp_body.as_deref())
             .map_err(|err| ServiceError::new("export_failed", err.to_string()))
+    }
+
+    fn export_har(&self, ids: &[FlowId], path: &std::path::Path) -> Result<usize, ServiceError> {
+        super::har::export(&self.store, ids, path)
+    }
+
+    fn import_har(&self, path: &std::path::Path) -> Result<HarImportSummary, ServiceError> {
+        super::har::import(&self.store, path)
     }
 
     fn diff_flows(&self, left: FlowId, right: FlowId) -> Result<FlowDiff, ServiceError> {

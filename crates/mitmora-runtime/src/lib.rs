@@ -54,13 +54,14 @@ pub use crate::service::{
     Action, ActionGroup, BusEvent, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, ContentLine,
     ContentSpan, ContentTokenKind, ContentViewInfo, ContentViewOutput, Descriptor, EventService,
     ExportFormat, ExtensionPointName, FilterErrorKind, FilterParseError, FlowAccess, FlowDiff,
-    FlowPatch, FlowService, HeaderDiff, HostPattern, InstallPreview, KeymapDecl, KeymapFile,
-    LoadedKeymap, LoadedLocale, LoadedTheme, LocalId, LocaleDecl, MCP_RESTRICTED_OPTIONS,
-    MessageBus, MessagePatch, ModeService, ModeState, ModeStatus, OptionGroup, OptionKind,
-    OptionMeta, OptionService, OptionValue, Permissions, PluginId, PluginKind, PluginLogEntry,
-    PluginLogLevel, PluginService, PluginStatus, PluginSummary, PluginUpdate, RawExtension,
-    RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError, Shortcut, SystemProxyStatus,
-    SystemService, Text, TextTone, ThemeDecl, TlsFailureRecord, UiNode,
+    FlowPatch, FlowService, HarImportSummary, HeaderDiff, HostPattern, InstallPreview, KeymapDecl,
+    KeymapFile, LoadedKeymap, LoadedLocale, LoadedTheme, LocalId, LocaleDecl,
+    MCP_RESTRICTED_OPTIONS, MessageBus, MessagePatch, ModeService, ModeState, ModeStatus,
+    OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue, Permissions, PluginId,
+    PluginKind, PluginLogEntry, PluginLogLevel, PluginService, PluginStatus, PluginSummary,
+    PluginUpdate, RawExtension, RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError,
+    Shortcut, SystemProxyStatus, SystemService, Text, TextTone, ThemeDecl, TlsFailureRecord,
+    UiNode,
 };
 
 use crate::backend::ModeTracker;

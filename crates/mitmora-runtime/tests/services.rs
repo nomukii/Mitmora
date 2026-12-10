@@ -153,3 +153,60 @@ async fn option_mode_system_and_plugin_services_work_together() {
     assert!(plugin_ids.contains(&"mitmora.rules".to_owned()));
     assert!(plugin_ids.contains(&"mitmora.intercept".to_owned()));
 }
+
+#[tokio::test]
+async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let mut gzipped = sample_http_flow("api.example.com", "/v1/a", 200, "");
+    if let Flow::Http(http) = &mut gzipped
+        && let Some(response) = http.response.as_mut()
+    {
+        response.headers.append("Content-Encoding", "gzip");
+        let body = mitmora_proto::encoding::encode(br#"{"ok":true}"#, "gzip").unwrap();
+        response.set_body(Bytes::from(body));
+    }
+    let plain = sample_http_flow("cdn.example.com", "/v1/b", 404, r#"{"ok":false}"#);
+    let ids = [gzipped.id(), plain.id(), mitmora_model::FlowId::new()];
+    runtime.store().upsert(gzipped);
+    runtime.store().upsert(plain);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flows.har");
+    assert_eq!(runtime.export_har(&ids, &path).unwrap(), 2);
+    let har: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let entries = har["log"]["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["response"]["content"]["text"], r#"{"ok":true}"#);
+    assert_eq!(entries[1]["request"]["url"], "https://cdn.example.com/v1/b");
+
+    let summary = runtime.import_har(&path).unwrap();
+    assert_eq!((summary.imported, summary.skipped), (2, 0));
+    assert_eq!(runtime.count(None).unwrap(), 4);
+    assert_eq!(
+        runtime.count(Some("~d cdn.example.com & ~c 404")).unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn failed_har_export_leaves_no_file_and_bad_files_are_rejected() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let missing_dir = dir.path().join("missing").join("flows.har");
+    let error = runtime.export_har(&[], &missing_dir).unwrap_err();
+    assert_eq!(error.code, "har_write_failed");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+
+    let not_har = dir.path().join("page.html");
+    std::fs::write(&not_har, "<html></html>").unwrap();
+    assert_eq!(
+        runtime.import_har(&not_har).unwrap_err().code,
+        "har_invalid"
+    );
+    assert_eq!(
+        runtime
+            .import_har(&dir.path().join("absent.har"))
+            .unwrap_err()
+            .code,
+        "har_read_failed"
+    );
+}
