@@ -101,7 +101,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-TLS-007 | `ssl_insecure`：不校验上游证书；默认校验（使用系统根证书 + 内置 webpki 根） | P0 | M2 |
 | FR-TLS-008 | 客户端证书（mTLS 到上游） | P2 | — |
 | FR-TLS-009 | Windows 一键安装 CA 到“当前用户-受信任的根证书颁发机构”，可卸载；不要求管理员 | P0 | M7 |
-| FR-TLS-010 | 证书下载页：手机经代理访问特定地址（兼容 `mitm.it`）可下载 CA 和安装说明 | P1 | M5 |
+| FR-TLS-010 | 证书下载页：手机/电脑经代理访问 `http://mitmora.local/`（并静默兼容 `mitm.it`）可下载 CA 和安装说明 | P1 | M5 |
 
 ### 5.4 流量查看（FR-VIEW）
 

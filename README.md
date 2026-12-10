@@ -28,7 +28,7 @@ curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
 
-浏览器或手机经代理访问 `http://mitm.it/` 可打开证书下载页下载 `.pem`/`.cer` 根证书。
+浏览器或手机经代理访问 `http://mitmora.local/` 可打开证书下载页下载 `.pem`/`.cer` 根证书（同时静默兼容 `mitm.it`）。
 
 MCP 服务器选项（桌面版可在界面内一键开关并复制客户端接入 JSON）：
 `--mcp`、`--mcp-port PORT`（默认 8000，仅监听 `127.0.0.1`）、`--mcp-read-only`（只读模式）、

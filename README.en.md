@@ -33,7 +33,7 @@ curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
 
-Visit `http://mitm.it/` through the proxy to open the CA certificate download page (`.pem` / `.cer`).
+Visit `http://mitmora.local/` through the proxy to open the CA certificate download page (`.pem` / `.cer`; `mitm.it` also works as a silent alias).
 
 MCP flags (in the desktop app, toggle MCP and copy the client config JSON from the toolbar):
 `--mcp`, `--mcp-port PORT` (default 8000, bound to `127.0.0.1`), `--mcp-read-only`,

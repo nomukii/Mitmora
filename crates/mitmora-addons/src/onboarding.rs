@@ -1,16 +1,19 @@
-//! Certificate onboarding page compatible with `mitm.it` (FR-TLS-010).
+//! Certificate onboarding page at `http://mitmora.local/` (FR-TLS-010).
 //!
-//! Behaviour ported from mitmproxy `addons/onboarding.py` and `addons/onboardingapp/`
-//! (v12.2.3, MIT). Serves a bilingual download page on `/` and the CA certificate at
-//! `/cert/pem` and `/cert/cer`.
+//! Serves a bilingual download page on `/` and the CA certificate at `/cert/pem` and
+//! `/cert/cer`. Also answers legacy `mitm.it` requests silently for users migrating from
+//! mitmproxy.
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use mitmora_model::{Headers, HttpFlow, Response};
 use mitmora_proxy::Addon;
 
-/// Default domain intercepted by the onboarding addon (same as mitmproxy).
-pub const DEFAULT_ONBOARDING_HOST: &str = "mitm.it";
+/// Default domain intercepted by the Mitmora onboarding addon.
+pub const DEFAULT_ONBOARDING_HOST: &str = "mitmora.local";
+
+/// Legacy mitmproxy onboarding domain accepted silently as a compatibility alias.
+const LEGACY_ONBOARDING_HOST: &str = "mitm.it";
 
 /// Answers requests to [`Onboarding::host`] with the CA certificate download page.
 #[derive(Debug, Clone)]
@@ -34,7 +37,10 @@ impl Onboarding {
     }
 
     fn matches(&self, flow: &HttpFlow) -> bool {
-        flow.request.pretty_host().eq_ignore_ascii_case(&self.host)
+        let host = flow.request.pretty_host();
+        host.eq_ignore_ascii_case(&self.host)
+            || (self.host.eq_ignore_ascii_case(DEFAULT_ONBOARDING_HOST)
+                && host.eq_ignore_ascii_case(LEGACY_ONBOARDING_HOST))
     }
 
     fn build_response(&self, path: &str) -> Response {
@@ -46,8 +52,8 @@ impl Onboarding {
                 headers.append("Cache-Control", "no-store");
                 Response::new(200, headers, ONBOARDING_HTML)
             }
-            "/cert/pem" => cert_response("mitmproxy-ca-cert.pem", self.cert_pem.clone()),
-            "/cert/cer" => cert_response("mitmproxy-ca-cert.cer", self.cert_pem.clone()),
+            "/cert/pem" => cert_response("mitmora-ca-cert.pem", self.cert_pem.clone()),
+            "/cert/cer" => cert_response("mitmora-ca-cert.cer", self.cert_pem.clone()),
             _ => {
                 let mut headers = Headers::new();
                 headers.append("Content-Type", "text/plain; charset=utf-8");
@@ -156,19 +162,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serves_html_and_certificates_for_mitm_it() {
+    async fn serves_html_and_certificates_for_mitmora_local_and_legacy_alias() {
         let addon = Onboarding::new(
             DEFAULT_ONBOARDING_HOST,
             "-----BEGIN CERTIFICATE-----\nDEMO\n",
         );
 
-        let mut index = make_flow("mitm.it", "/");
+        let mut index = make_flow("mitmora.local", "/");
         addon.request(&mut index).await;
         let resp = index.response.as_ref().unwrap();
         assert_eq!(resp.status_code, 200);
         assert!(String::from_utf8_lossy(resp.body.as_bytes()).contains("/cert/pem"));
 
-        let mut pem = make_flow("mitm.it", "/cert/pem");
+        let mut pem = make_flow("mitmora.local", "/cert/pem");
         addon.request(&mut pem).await;
         let resp = pem.response.as_ref().unwrap();
         assert_eq!(resp.status_code, 200);
@@ -177,6 +183,10 @@ mod tests {
             Some("application/x-x509-ca-cert")
         );
         assert_eq!(resp.body.as_bytes(), b"-----BEGIN CERTIFICATE-----\nDEMO\n");
+
+        let mut legacy = make_flow("mitm.it", "/");
+        addon.request(&mut legacy).await;
+        assert_eq!(legacy.response.as_ref().unwrap().status_code, 200);
 
         let mut other = make_flow("example.com", "/");
         addon.request(&mut other).await;
