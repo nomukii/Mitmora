@@ -32,11 +32,7 @@ impl ContentDecoder for ProtoDecoder {
 }
 
 fn flow_matches(flow: &Flow, filter: &Filter) -> bool {
-    match flow {
-        Flow::Http(http) => filter.matches_with(FlowRef::Http(http), &ProtoDecoder),
-        Flow::Tcp(tcp) => filter.matches_with(FlowRef::Tcp(tcp), &ProtoDecoder),
-        _ => false,
-    }
+    FlowRef::of(flow).is_some_and(|flow| filter.matches_with(flow, &ProtoDecoder))
 }
 
 pub(crate) fn apply_patch(flow: &mut HttpFlow, patch: &FlowPatch) -> Result<(), ServiceError> {
@@ -205,7 +201,7 @@ fn matches_query(flow: &Flow, query_lower: &str) -> bool {
             }
             false
         }
-        Flow::Tcp(tcp) => {
+        Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => {
             if let Some((host, _)) = &tcp.server_conn.address
                 && host.to_ascii_lowercase().contains(query_lower)
             {
@@ -420,7 +416,7 @@ impl FlowService for Runtime {
             .store
             .mutate(id, |flow| match flow {
                 Flow::Http(http) => http.marked = mark,
-                Flow::Tcp(tcp) => tcp.marked = mark,
+                Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => tcp.marked = mark,
                 _ => {}
             })
             .ok_or_else(|| ServiceError::flow_not_found(id))?;
@@ -434,7 +430,7 @@ impl FlowService for Runtime {
             .store
             .mutate(id, |flow| match flow {
                 Flow::Http(http) => http.comment = comment,
-                Flow::Tcp(tcp) => tcp.comment = comment,
+                Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => tcp.comment = comment,
                 _ => {}
             })
             .ok_or_else(|| ServiceError::flow_not_found(id))?;

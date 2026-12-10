@@ -14,10 +14,11 @@ use mitmora_plugin_api::{ExtensionPointName, PluginId, PluginUpdate, RawExtensio
 use mitmora_plugins::{
     BusEvent, InstallPreview, LoadedKeymap, LoadedLocale, LoadedTheme, PluginLogEntry,
 };
-use mitmora_proxy::{ModeSpec, Options, RunningServer};
+use mitmora_proxy::{Mode, ModeSpec, Options, RunningServer};
 use tokio::sync::broadcast;
 
 use crate::Runtime;
+use crate::capture::RunningCapture;
 use crate::service::{
     EventService, MCP_RESTRICTED_OPTIONS, ModeService, ModeState, ModeStatus, OptionGroup,
     OptionKind, OptionMeta, OptionService, OptionValue, PluginService, PluginSummary, ServiceError,
@@ -32,9 +33,24 @@ pub(crate) struct ModeTracker {
 
 #[derive(Debug)]
 struct ModeEntry {
-    server: Option<RunningServer>,
+    server: Option<RunningMode>,
     state: ModeState,
     listen_addr: Option<SocketAddr>,
+}
+
+#[derive(Debug)]
+pub(crate) enum RunningMode {
+    Proxy(RunningServer),
+    Capture(RunningCapture),
+}
+
+impl RunningMode {
+    pub(crate) async fn shutdown(self) {
+        match self {
+            Self::Proxy(server) => server.shutdown().await,
+            Self::Capture(server) => server.shutdown().await,
+        }
+    }
 }
 
 impl ModeTracker {
@@ -58,26 +74,35 @@ impl ModeTracker {
             .iter()
             .map(|(spec, entry)| ModeStatus {
                 spec: spec.clone(),
-                state: entry.state.clone(),
+                state: match &entry.server {
+                    Some(RunningMode::Capture(server)) if server.is_finished() => {
+                        ModeState::Failed {
+                            reason: "capture source stopped".into(),
+                        }
+                    }
+                    _ => entry.state.clone(),
+                },
                 listen_addr: entry.listen_addr,
             })
             .collect()
     }
 
-    pub(crate) fn register_running(&mut self, server: RunningServer) -> ModeStatus {
-        let spec = server.spec().to_string();
-        let addr = server.local_addr();
+    pub(crate) fn register_running(&mut self, server: RunningMode) -> ModeStatus {
+        let (spec, addr) = match &server {
+            RunningMode::Proxy(server) => (server.spec().to_string(), Some(server.local_addr())),
+            RunningMode::Capture(server) => (server.spec.clone(), server.listen_addr),
+        };
         let status = ModeStatus {
             spec: spec.clone(),
             state: ModeState::Running,
-            listen_addr: Some(addr),
+            listen_addr: addr,
         };
         self.entries.insert(
             spec,
             ModeEntry {
                 server: Some(server),
                 state: ModeState::Running,
-                listen_addr: Some(addr),
+                listen_addr: addr,
             },
         );
         status
@@ -94,14 +119,14 @@ impl ModeTracker {
         );
     }
 
-    pub(crate) fn take_running(&mut self, spec: &str) -> Option<RunningServer> {
+    pub(crate) fn take_running(&mut self, spec: &str) -> Option<RunningMode> {
         let entry = self.entries.get_mut(spec)?;
         entry.state = ModeState::Stopped;
         entry.listen_addr = None;
         entry.server.take()
     }
 
-    pub(crate) fn take_all_running(&mut self) -> Vec<RunningServer> {
+    pub(crate) fn take_all_running(&mut self) -> Vec<RunningMode> {
         let mut servers = Vec::new();
         for entry in self.entries.values_mut() {
             entry.state = ModeState::Stopped;
@@ -124,20 +149,46 @@ impl ModeService for Runtime {
     }
 
     async fn start_mode(&self, spec: &str) -> Result<ModeStatus, ServiceError> {
+        let _change = self.mode_changes.lock().await;
         let parsed = ModeSpec::parse(spec)
             .map_err(|err| ServiceError::new("invalid_mode", err.to_string()))?;
         let canonical = parsed.to_string();
         {
             let guard = self.modes.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(existing) = guard
-                .statuses()
-                .into_iter()
+            let active = guard.statuses();
+            if let Some(existing) = active
+                .iter()
                 .find(|s| s.spec == canonical && s.state == ModeState::Running)
             {
-                return Ok(existing);
+                return Ok(existing.clone());
+            }
+            if matches!(parsed.mode(), Mode::Local(_))
+                && active.iter().any(|status| {
+                    status.state == ModeState::Running
+                        && ModeSpec::parse(&status.spec)
+                            .is_ok_and(|spec| matches!(spec.mode(), Mode::Local(_)))
+                })
+            {
+                return Err(ServiceError::new(
+                    "mode_already_running",
+                    "stop the running local capture first",
+                ));
             }
         }
-        match self.proxy.start_mode(parsed).await {
+        let server = match parsed.mode() {
+            mode if matches!(mode, Mode::WireGuard(_) | Mode::Local(_))
+                || mode.is_datagram_reverse() =>
+            {
+                self.start_capture(parsed).await.map(RunningMode::Capture)
+            }
+            _ => self
+                .proxy
+                .start_mode(parsed)
+                .await
+                .map(RunningMode::Proxy)
+                .map_err(|err| ServiceError::new("mode_start_failed", err.to_string())),
+        };
+        match server {
             Ok(server) => {
                 let status = self
                     .modes
@@ -150,18 +201,35 @@ impl ModeService for Runtime {
                 Ok(status)
             }
             Err(err) => {
-                let reason = err.to_string();
+                let reason = err.message.clone();
                 self.modes
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .record_failure(&canonical, reason.clone());
+                    .record_failure(&canonical, reason);
                 self.bus.publish(BusEvent::ModeChanged { spec: canonical });
-                Err(ServiceError::new("mode_start_failed", reason))
+                Err(err)
             }
         }
     }
 
+    fn wireguard_client_config(&self, spec: &str) -> Option<String> {
+        let modes = self.modes.lock().unwrap_or_else(PoisonError::into_inner);
+        match modes.entries.get(spec)?.server.as_ref()? {
+            RunningMode::Capture(server) if !server.is_finished() => server.client_config.clone(),
+            _ => None,
+        }
+    }
+
+    fn local_capture_available(&self) -> bool {
+        mitmora_capture::local_capture_available()
+    }
+
+    fn capture_processes(&self) -> Vec<crate::CaptureProcess> {
+        mitmora_capture::capture_processes()
+    }
+
     async fn stop_mode(&self, spec: &str) -> Result<(), ServiceError> {
+        let _change = self.mode_changes.lock().await;
         let server = self
             .modes
             .lock()

@@ -680,9 +680,9 @@ fn summarize_flow(flow: &Flow) -> Value {
             "websocket_messages": http.websocket.as_ref().map(|ws| ws.messages.len()),
             "timestamp_created": http.timestamp_created,
         }),
-        Flow::Tcp(tcp) => json!({
+        Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => json!({
             "id": tcp.id.to_string(),
-            "type": "tcp",
+            "type": flow.protocol(),
             "server": tcp.server_conn.address.as_ref().map(|(h, p)| format!("{h}:{p}")),
             "messages": tcp.messages.len(),
             "live": tcp.live,

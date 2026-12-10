@@ -11,6 +11,7 @@
 
 mod backend;
 mod ca;
+mod capture;
 mod intercept;
 mod plugins;
 mod recorder;
@@ -24,8 +25,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+pub use capture::dns_message_summary;
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules};
+pub use mitmora_capture::CaptureProcess;
+#[cfg(windows)]
+pub use mitmora_platform::show_native_window;
 pub use mitmora_platform::{
     CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataMode, DataPaths, Elevation,
     FontDiscovery, ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard,
@@ -66,7 +71,7 @@ use mitmora_addons::Intercept;
 use mitmora_contentview::Registry as ContentViewRegistry;
 use mitmora_filter::Filter;
 use mitmora_model::{FlowId, HttpFlow};
-use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
+use mitmora_proxy::{Addon, AddonChain, ModeSpec, Proxy, TlsSettings};
 use mitmora_tls::CertStore;
 
 /// An error building or starting the runtime.
@@ -219,6 +224,7 @@ pub struct Runtime {
     content_views: Arc<ContentViewRegistry>,
     options_state: Mutex<Options>,
     modes: Mutex<ModeTracker>,
+    mode_changes: tokio::sync::Mutex<()>,
     ca_pem: String,
     ca_der: Vec<u8>,
     ca_p12: Result<Vec<u8>, String>,
@@ -323,6 +329,7 @@ impl Runtime {
             content_views: Arc::new(ContentViewRegistry::builtin()),
             options_state,
             modes: Mutex::new(initial_modes),
+            mode_changes: tokio::sync::Mutex::new(()),
             ca_pem,
             ca_der,
             ca_p12,
@@ -343,6 +350,12 @@ impl Runtime {
     pub(crate) fn primary_listen_addr(&self) -> String {
         for mode in ModeService::modes(self) {
             if mode.state == ModeState::Running
+                && ModeSpec::parse(&mode.spec).is_ok_and(|spec| {
+                    matches!(
+                        spec.mode(),
+                        mitmora_proxy::Mode::Regular | mitmora_proxy::Mode::Upstream(_)
+                    )
+                })
                 && let Some(addr) = mode.listen_addr
             {
                 return addr.to_string();
@@ -491,6 +504,7 @@ impl Runtime {
     /// Shuts down all mode servers started through [`ModeService`] or
     /// [`Runtime::start_managed_modes`].
     pub async fn stop_all_modes(&self) {
+        let _change = self.mode_changes.lock().await;
         let servers = self
             .modes
             .lock()

@@ -44,4 +44,13 @@ pub trait ModeService: Send + Sync {
 
     /// Stops the running mode matching `spec`.
     async fn stop_mode(&self, spec: &str) -> Result<(), ServiceError>;
+
+    /// Returns the private WireGuard client configuration for a running mode.
+    fn wireguard_client_config(&self, spec: &str) -> Option<String>;
+
+    /// Whether process capture is available on this build and platform.
+    fn local_capture_available(&self) -> bool;
+
+    /// Lists available Windows processes by image name and PID.
+    fn capture_processes(&self) -> Vec<crate::CaptureProcess>;
 }
