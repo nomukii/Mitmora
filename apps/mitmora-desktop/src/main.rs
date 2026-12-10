@@ -354,7 +354,11 @@ fn run() -> anyhow::Result<()> {
         tracing::warn!(%err, "failed to restore system proxy on shutdown");
     }
     shell_host.stop();
+    // Remove the tray icon before shutting down (the non-Windows stub holds nothing).
+    #[cfg(windows)]
     drop(tray);
+    #[cfg(not(windows))]
+    let _ = tray;
     drop(shell_host);
     mcp.shutdown();
     tokio_rt.block_on(runtime.stop_all_modes());
