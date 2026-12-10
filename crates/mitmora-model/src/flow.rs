@@ -196,6 +196,10 @@ pub enum Flow {
     Http(HttpFlow),
     /// A raw TCP connection.
     Tcp(TcpFlow),
+    /// A UDP session preserving datagram boundaries.
+    Udp(crate::TransportFlow),
+    /// A DNS session over UDP.
+    Dns(crate::TransportFlow),
 }
 
 impl Flow {
@@ -203,7 +207,7 @@ impl Flow {
     pub fn id(&self) -> FlowId {
         match self {
             Flow::Http(flow) => flow.id,
-            Flow::Tcp(flow) => flow.id,
+            Flow::Tcp(flow) | Flow::Udp(flow) | Flow::Dns(flow) => flow.id,
         }
     }
 
@@ -216,7 +220,17 @@ impl Flow {
                     + flow.response.as_ref().map_or(0, |r| r.body.len())
                     + messages.map_or(0, |websocket| websocket.messages.content_len())
             }
-            Flow::Tcp(flow) => flow.messages.content_len(),
+            Flow::Tcp(flow) | Flow::Udp(flow) | Flow::Dns(flow) => flow.messages.content_len(),
+        }
+    }
+
+    /// Lowercase identifier of the recorded protocol.
+    pub fn protocol(&self) -> &'static str {
+        match self {
+            Flow::Http(_) => "http",
+            Flow::Tcp(_) => "tcp",
+            Flow::Udp(_) => "udp",
+            Flow::Dns(_) => "dns",
         }
     }
 }

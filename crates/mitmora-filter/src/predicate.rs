@@ -128,7 +128,9 @@ pub(crate) enum Predicate {
     Http,
     WebSocket,
     Tcp,
-    /// `~udp`, `~dns` and the `~replay` filters: no such flows are recorded yet.
+    Udp,
+    Dns,
+    /// The unsupported replay filters.
     Never,
     Marked,
     Request,
@@ -168,7 +170,9 @@ impl Predicate {
             "http" => Self::Http,
             "websocket" => Self::WebSocket,
             "tcp" => Self::Tcp,
-            "udp" | "dns" | "replay" | "replayq" | "replays" => Self::Never,
+            "udp" => Self::Udp,
+            "dns" => Self::Dns,
+            "replay" | "replayq" | "replays" => Self::Never,
             "marked" => Self::Marked,
             "q" => Self::Request,
             "s" => Self::Response,
@@ -209,7 +213,9 @@ impl Predicate {
             Self::Meta(re) => re.is_match(""),
             Self::Source(re) => re.is_match(&subject.source()),
             Self::Destination(re) => subject.destination().is_some_and(|dst| re.is_match(&dst)),
-            Self::Tcp => subject.tcp().is_some(),
+            Self::Tcp => matches!(subject.flow_kind(), crate::FlowRef::Tcp(_)),
+            Self::Udp => matches!(subject.flow_kind(), crate::FlowRef::Udp(_)),
+            Self::Dns => matches!(subject.flow_kind(), crate::FlowRef::Dns(_)),
             Self::Body(part, re) => body_matches(subject, *part, re),
             other => subject
                 .http()

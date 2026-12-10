@@ -57,35 +57,39 @@ impl<'a> Subject<'a> {
     pub(crate) fn http(&self) -> Option<&'a HttpFlow> {
         match self.flow {
             FlowRef::Http(flow) => Some(flow),
-            FlowRef::Tcp(_) => None,
+            FlowRef::Tcp(_) | FlowRef::Udp(_) | FlowRef::Dns(_) => None,
         }
     }
 
     pub(crate) fn tcp(&self) -> Option<&'a TcpFlow> {
         match self.flow {
-            FlowRef::Tcp(flow) => Some(flow),
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => Some(flow),
             FlowRef::Http(_) => None,
         }
+    }
+
+    pub(crate) fn flow_kind(&self) -> FlowRef<'_> {
+        self.flow
     }
 
     pub(crate) fn error(&self) -> bool {
         match self.flow {
             FlowRef::Http(flow) => flow.error.is_some(),
-            FlowRef::Tcp(flow) => flow.error.is_some(),
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => flow.error.is_some(),
         }
     }
 
     pub(crate) fn marked(&self) -> &'a str {
         match self.flow {
             FlowRef::Http(flow) => &flow.marked,
-            FlowRef::Tcp(flow) => &flow.marked,
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => &flow.marked,
         }
     }
 
     pub(crate) fn comment(&self) -> &'a str {
         match self.flow {
             FlowRef::Http(flow) => &flow.comment,
-            FlowRef::Tcp(flow) => &flow.comment,
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => &flow.comment,
         }
     }
 
@@ -93,7 +97,9 @@ impl<'a> Subject<'a> {
     pub(crate) fn source(&self) -> String {
         let peer: SocketAddr = match self.flow {
             FlowRef::Http(flow) => flow.client_conn.peername,
-            FlowRef::Tcp(flow) => flow.client_conn.peername,
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => {
+                flow.client_conn.peername
+            }
         };
         format!("{}:{}", peer.ip(), peer.port())
     }
@@ -102,7 +108,9 @@ impl<'a> Subject<'a> {
     pub(crate) fn destination(&self) -> Option<String> {
         let address = match self.flow {
             FlowRef::Http(flow) => flow.server_conn.address.as_ref(),
-            FlowRef::Tcp(flow) => flow.server_conn.address.as_ref(),
+            FlowRef::Tcp(flow) | FlowRef::Udp(flow) | FlowRef::Dns(flow) => {
+                flow.server_conn.address.as_ref()
+            }
         };
         address.map(|(host, port)| format!("{host}:{port}"))
     }

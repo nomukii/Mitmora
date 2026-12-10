@@ -231,7 +231,7 @@ impl FlowStore {
                 http.live = false;
                 http.intercepted = false;
             }
-            Flow::Tcp(tcp) => {
+            Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => {
                 tcp.id = FlowId::new();
                 tcp.live = false;
             }

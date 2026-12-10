@@ -13,7 +13,7 @@
 //! | --- | --- |
 //! | `~q`, `~s` | HTTP requests without a response, flows with a response |
 //! | `~e`, `~all`, `~marked` | failed flows, every flow, marked flows |
-//! | `~http`, `~websocket`, `~tcp` | flows of that kind (`~udp`, `~dns` exist but match nothing yet) |
+//! | `~http`, `~websocket`, `~tcp`, `~udp`, `~dns` | flows of that kind |
 //! | `~a` | responses with an asset type: JavaScript, CSS, images, fonts |
 //! | `~c CODE` | the response status |
 //! | `~d rex`, `~u rex`, `~m rex` | the domain, the URL, the method |
@@ -122,6 +122,10 @@ pub enum FlowRef<'a> {
     Http(&'a HttpFlow),
     /// A raw TCP flow.
     Tcp(&'a TcpFlow),
+    /// A UDP flow.
+    Udp(&'a TcpFlow),
+    /// A DNS flow.
+    Dns(&'a TcpFlow),
 }
 
 impl<'a> FlowRef<'a> {
@@ -130,6 +134,8 @@ impl<'a> FlowRef<'a> {
         match flow {
             Flow::Http(flow) => Some(Self::Http(flow)),
             Flow::Tcp(flow) => Some(Self::Tcp(flow)),
+            Flow::Udp(flow) => Some(Self::Udp(flow)),
+            Flow::Dns(flow) => Some(Self::Dns(flow)),
             _ => None,
         }
     }

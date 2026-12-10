@@ -23,10 +23,10 @@ mod tcp;
 mod websocket;
 
 pub use body::Body;
-pub use connection::{ClientConn, ConnectionId, ServerConn, TlsInfo, format_address};
+pub use connection::{ClientConn, ConnectionId, ProcessInfo, ServerConn, TlsInfo, format_address};
 pub use flow::{Flow, FlowError, FlowId, HttpFlow, Replay};
 pub use headers::Headers;
 pub use message::{HTTP_2, Request, Response};
 pub use message_log::{MessageLog, Omitted};
-pub use tcp::{TcpFlow, TcpMessage};
+pub use tcp::{TcpFlow, TcpMessage, TransportFlow};
 pub use websocket::{MessageKind, WebSocketData, WebSocketMessage};

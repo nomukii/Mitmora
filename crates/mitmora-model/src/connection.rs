@@ -47,6 +47,8 @@ pub struct ClientConn {
     pub timestamp_end: Option<f64>,
     /// TLS details once the client started a TLS handshake.
     pub tls: Option<TlsInfo>,
+    /// Origin process of a locally captured connection, when known.
+    pub process: Option<ProcessInfo>,
 }
 
 impl ClientConn {
@@ -59,8 +61,18 @@ impl ClientConn {
             timestamp_start,
             timestamp_end: None,
             tls: None,
+            process: None,
         }
     }
+}
+
+/// Origin process attached to a locally captured connection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessInfo {
+    /// Operating system process identifier.
+    pub pid: Option<u32>,
+    /// Process image or executable path.
+    pub name: Option<String>,
 }
 
 /// The connection between the proxy and an upstream server.
