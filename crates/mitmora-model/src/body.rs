@@ -1,5 +1,7 @@
 //! Message bodies.
 
+use std::path::{Path, PathBuf};
+
 use bytes::Bytes;
 
 /// A raw (still content-encoded) HTTP message body.
@@ -12,6 +14,13 @@ pub enum Body {
     Empty,
     /// The complete body, held in memory.
     Bytes(Bytes),
+    /// A large body spilled to a temporary file in the session directory (ADR-0006).
+    Spilled {
+        /// Path of the temporary file holding the raw bytes.
+        path: PathBuf,
+        /// Full byte length of the spilled body.
+        size: u64,
+    },
     /// A streamed body (`stream_large_bodies`) of which only the beginning was kept.
     Truncated {
         /// The first bytes of the body.
@@ -22,20 +31,21 @@ pub enum Body {
 }
 
 impl Body {
-    /// Number of bytes held, which for a truncated body is less than its [`size`](Self::size).
+    /// Number of bytes held in memory. For a spilled body this is `0`; for a truncated body it
+    /// is the kept prefix length, less than [`size`](Self::size).
     pub fn len(&self) -> usize {
         self.as_bytes().len()
     }
 
-    /// Whether no bytes are held.
+    /// Whether no bytes are held in memory and the total size is zero.
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.size() == 0
     }
 
     /// The size of the whole body as transferred.
     pub fn size(&self) -> u64 {
         match self {
-            Body::Truncated { size, .. } => *size,
+            Body::Truncated { size, .. } | Body::Spilled { size, .. } => *size,
             other => other.len() as u64,
         }
     }
@@ -45,18 +55,32 @@ impl Body {
         matches!(self, Body::Truncated { .. })
     }
 
-    /// The bytes held: the whole body, or the kept beginning of a truncated one.
+    /// Whether the body bytes are stored on disk rather than in memory.
+    pub fn is_spilled(&self) -> bool {
+        matches!(self, Body::Spilled { .. })
+    }
+
+    /// Path to the spilled file, if this body was spilled to disk.
+    pub fn spilled_path(&self) -> Option<&Path> {
+        match self {
+            Body::Spilled { path, .. } => Some(path.as_path()),
+            _ => None,
+        }
+    }
+
+    /// The bytes held in memory: the whole body, the kept beginning of a truncated one, or
+    /// empty when empty or spilled.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
-            Body::Empty => &[],
+            Body::Empty | Body::Spilled { .. } => &[],
             Body::Bytes(bytes) | Body::Truncated { prefix: bytes, .. } => bytes,
         }
     }
 
-    /// The bytes held as a cheaply cloneable [`Bytes`].
+    /// The bytes held in memory as a cheaply cloneable [`Bytes`].
     pub fn to_bytes(&self) -> Bytes {
         match self {
-            Body::Empty => Bytes::new(),
+            Body::Empty | Body::Spilled { .. } => Bytes::new(),
             Body::Bytes(bytes) | Body::Truncated { prefix: bytes, .. } => bytes.clone(),
         }
     }
