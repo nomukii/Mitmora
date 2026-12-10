@@ -21,11 +21,15 @@ use std::future::Future;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules};
 pub use mitmora_platform::{FontDiscovery, SystemFonts};
-pub use mitmora_plugins::{BuiltinPlugin, FlowHookHandler};
+pub use mitmora_plugins::{
+    BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,
+    install_from_dir, pack_plugin, uninstall_plugin,
+};
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, SpillConfig, StoreEvent, StoreLimits};
 
@@ -35,21 +39,24 @@ pub use crate::replay::ReplayError;
 pub use crate::service::{
     Action, ActionGroup, BusEvent, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, ContentLine,
     ContentSpan, ContentTokenKind, ContentViewInfo, ContentViewOutput, Descriptor, EventService,
-    ExportFormat, ExtensionPointName, FilterErrorKind, FilterParseError, FlowDiff, FlowPatch,
-    FlowService, HeaderDiff, LocalId, MCP_RESTRICTED_OPTIONS, MessageBus, MessagePatch,
-    ModeService, ModeState, ModeStatus, OptionGroup, OptionKind, OptionMeta, OptionService,
-    OptionValue, PluginId, PluginService, PluginStatus, PluginSummary, RawExtension, ServiceError,
-    Shortcut, SystemService, Text, TlsFailureRecord,
+    ExportFormat, ExtensionPointName, FilterErrorKind, FilterParseError, FlowAccess, FlowDiff,
+    FlowPatch, FlowService, HeaderDiff, HostPattern, InstallPreview, KeymapDecl, KeymapFile,
+    LoadedKeymap, LoadedLocale, LoadedTheme, LocalId, LocaleDecl, MCP_RESTRICTED_OPTIONS,
+    MessageBus, MessagePatch, ModeService, ModeState, ModeStatus, OptionGroup, OptionKind,
+    OptionMeta, OptionService, OptionValue, Permissions, PluginId, PluginKind, PluginLogEntry,
+    PluginLogLevel, PluginService, PluginStatus, PluginSummary, PluginUpdate, RawExtension,
+    RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError, Shortcut, SystemService, Text,
+    TextTone, ThemeDecl, TlsFailureRecord, UiNode,
 };
 
 use crate::backend::ModeTracker;
+use crate::plugins::{PluginManager, PluginManagerConfig};
 use crate::recorder::{StoreRecorder, TlsFailureLog};
 use crate::replay::Replayer;
 use mitmora_addons::Intercept;
 use mitmora_contentview::Registry as ContentViewRegistry;
 use mitmora_filter::Filter;
 use mitmora_model::{FlowId, HttpFlow};
-use mitmora_plugins::PluginHost;
 use mitmora_proxy::{Addon, AddonChain, Proxy, TlsSettings};
 use mitmora_tls::CertStore;
 
@@ -111,10 +118,18 @@ pub struct RuntimeConfig {
     pub rules: RuleOptions,
     /// The filter of flows to intercept (mitmproxy `intercept`); `None` intercepts nothing.
     pub intercept: Option<String>,
-    /// Domain served by the CA certificate onboarding page (default `mitm.it`, FR-TLS-010).
+    /// Domain served by the CA certificate onboarding page (default `mitmora.local`, FR-TLS-010).
     pub onboarding_host: String,
     /// Bundled plugins the application adds to Mitmora's own.
     pub plugins: Vec<Arc<dyn BuiltinPlugin>>,
+    /// Managed directory where installed external plugins live (`<dir>/<plugin_id>/`).
+    pub plugins_dir: Option<PathBuf>,
+    /// Directory where external plugins store private KV data (`<dir>/<plugin_id>.kv.json`).
+    pub plugin_data_dir: Option<PathBuf>,
+    /// Additional external plugin directories loaded in-place (development mode `--plugin <dir>`).
+    pub dev_plugin_dirs: Vec<PathBuf>,
+    /// Resource limits enforced on every QuickJS script plugin runtime.
+    pub script_limits: ScriptLimits,
     /// Where the certificate authority for TLS interception comes from.
     pub ca: CaSource,
     /// Flow store capacity.
@@ -135,6 +150,10 @@ impl Default for RuntimeConfig {
             intercept: None,
             onboarding_host: DEFAULT_ONBOARDING_HOST.to_owned(),
             plugins: Vec::new(),
+            plugins_dir: None,
+            plugin_data_dir: None,
+            dev_plugin_dirs: Vec::new(),
+            script_limits: ScriptLimits::default(),
             ca: CaSource::default(),
             store_limits: StoreLimits::default(),
             spill: None,
@@ -166,7 +185,7 @@ pub struct Runtime {
     store: Arc<FlowStore>,
     interception: Interception,
     replayer: Replayer,
-    plugin_host: Arc<PluginHost>,
+    plugins: Arc<PluginManager>,
     bus: MessageBus,
     tls_failures: Arc<TlsFailureLog>,
     content_views: Arc<ContentViewRegistry>,
@@ -190,7 +209,8 @@ impl Runtime {
     /// Builds the engine, store, bundled plugins and built-in addons. Loads (or creates) the CA
     /// and reads the operating system's root certificates.
     pub fn build(config: RuntimeConfig) -> Result<Self, Error> {
-        let rules = Rules::new(&config.rules)?;
+        // Validate base rule options upfront before wiring the dynamic plugin manager.
+        let _ = Rules::new(&config.rules)?;
         let intercept_filter = config.intercept.as_deref().map(Filter::parse).transpose()?;
         let intercept = Arc::new(Intercept::new(intercept_filter));
         let ca = config.ca.load()?;
@@ -203,14 +223,19 @@ impl Runtime {
         let store = Arc::new(FlowStore::with_spill(config.store_limits, config.spill));
         let bus = MessageBus::new();
         let tls_failures = Arc::new(TlsFailureLog::default());
-        let plugin_host = Arc::new(plugins::host(
+        let plugins = Arc::new(PluginManager::new(PluginManagerConfig {
             onboarding,
-            rules,
-            Arc::clone(&intercept),
-            config.plugins,
-        ));
+            rule_options: config.rules,
+            intercept: Arc::clone(&intercept),
+            bundled_extras: config.plugins,
+            plugins_dir: config.plugins_dir,
+            data_dir: config.plugin_data_dir,
+            dev_dirs: config.dev_plugin_dirs,
+            script_limits: config.script_limits,
+            bus: bus.clone(),
+        }));
         // Plugins change flows before the console and the store see them.
-        let mut addons: Vec<Arc<dyn Addon>> = vec![plugin_host.flow_hooks()];
+        let mut addons: Vec<Arc<dyn Addon>> = vec![plugins.flow_hooks()];
         if let Some(console) = config.console {
             addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
                 console.options,
@@ -233,7 +258,7 @@ impl Runtime {
             store,
             interception,
             replayer,
-            plugin_host,
+            plugins,
             bus,
             tls_failures,
             content_views: Arc::new(ContentViewRegistry::builtin()),
@@ -243,6 +268,83 @@ impl Runtime {
             onboarding_host: config.onboarding_host,
             fonts: config.fonts,
         })
+    }
+
+    /// Invokes a loaded script plugin's registered handler (e.g. `mcpTool`, `cliCommand`,
+    /// `codeGenerator`, `exporter`, `importer`, `bodyCodec`, `filterPredicate`, `ruleType`).
+    pub async fn call_plugin_extension(
+        &self,
+        plugin_id: &PluginId,
+        category: &str,
+        id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, ServiceError> {
+        let host = self.plugins.host();
+        host.call_script_extension(plugin_id, category, id, payload)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Invokes a script plugin's `mitmora.contentView` extension.
+    pub async fn invoke_plugin_content_view(
+        &self,
+        plugin_id: &PluginId,
+        id: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Result<ContentViewOutput, ServiceError> {
+        let host = self.plugins.host();
+        host.invoke_content_view(plugin_id, id, content_type, body)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Invokes a script plugin's declarative UI render callback (`mitmora.flowDetailTab` /
+    /// `mitmora.toolWindow`).
+    pub async fn invoke_plugin_ui(
+        &self,
+        plugin_id: &PluginId,
+        id: &str,
+        context: &serde_json::Value,
+    ) -> Result<UiNode, ServiceError> {
+        let host = self.plugins.host();
+        host.invoke_ui_render(plugin_id, id, context)
+            .await
+            .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Spawns a background task forwarding [`BusEvent`]s to script plugins declaring
+    /// `mitmora.listener` extensions.
+    pub fn spawn_plugin_event_bridge(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let runtime = Arc::clone(self);
+        let mut rx = self.bus.subscribe();
+        tokio::spawn(async move {
+            while let Ok(event) = rx.recv().await {
+                let host = runtime.plugins.host();
+                host.dispatch_bus_event(&event).await;
+            }
+        })
+    }
+
+    /// Spawns a dev-mode hot reload watcher over all configured `--plugin <dir>` directories
+    /// (FR-PLUG-015).
+    pub fn spawn_dev_plugin_watcher(
+        self: &Arc<Self>,
+        interval: Duration,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let dirs = self.plugins.dev_dirs();
+        if dirs.is_empty() {
+            return None;
+        }
+        let runtime = Arc::clone(self);
+        Some(mitmora_plugins::spawn_dev_watcher(
+            dirs,
+            interval,
+            move || {
+                tracing::info!("dev plugin files changed; reloading plugins");
+                runtime.plugins.reload();
+            },
+        ))
     }
 
     /// Interception: the filter, and the flows held by it.

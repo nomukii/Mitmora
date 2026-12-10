@@ -1,43 +1,68 @@
-//! The bundled plugins and the plugin host that runs them (ADR-0010).
-//!
-//! The rule engine (`mitmora.rules`) also applies the `mitmora.rule` extensions of every loaded
-//! plugin (rule packs, FR-PLUG-012). Those are only known once the host has loaded, so its flow
-//! hook starts empty and receives the rules right after.
+//! Bundled and external plugin management, live hot-reloading and rule-pack file resolution
+//! (ADR-0010, FR-PLUG-001~015).
 
-use std::sync::{Arc, OnceLock};
+pub(crate) mod fetcher;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use mitmora_addons::rules::{Replacement, Rule, RuleKind};
-use mitmora_addons::{Intercept, Onboarding, Rules};
+use mitmora_addons::{Intercept, Onboarding, RuleOptions, Rules};
 use mitmora_model::{HttpFlow, TcpFlow};
-use mitmora_plugin_api::{HookName, RuleAction};
+use mitmora_plugin_api::{
+    API_VERSION, ExtensionPointName, HookName, PluginId, PluginUpdate, RawExtension,
+    RepositoryIndex, RuleAction,
+};
 use mitmora_plugins::{
-    AddonHandler, BuiltinPlugin, FlowHookHandler, LoadedRule, PluginHost, PluginStatus,
+    AddonHandler, BuiltinPlugin, BusEvent, FlowHookAddon, FlowHookHandler, InstallPreview,
+    LoadedKeymap, LoadedLocale, LoadedRule, LoadedTheme, MessageBus, PluginHost, PluginLogEntry,
+    PluginStatus, ScriptHostCallbacks, ScriptLimits, inspect_archive, install_from_archive,
+    install_from_dir, resolve_plugin_path, uninstall_plugin,
 };
 use mitmora_proxy::ClientHelloData;
 
-/// The rule engine's flow hook; does nothing until the rules are set.
+use crate::plugins::fetcher::RuntimePluginFetcher;
+use crate::service::{PluginSummary, ServiceError};
+
+/// The rule engine's flow hook; supports live replacement when plugins reload dynamically.
 #[derive(Default)]
 struct RulesHook {
-    rules: OnceLock<AddonHandler<Rules>>,
+    rules: RwLock<Option<Arc<AddonHandler<Rules>>>>,
+}
+
+impl RulesHook {
+    fn set(&self, rules: Rules) {
+        *self.rules.write().unwrap_or_else(PoisonError::into_inner) =
+            Some(Arc::new(AddonHandler(rules)));
+    }
+
+    fn current(&self) -> Option<Arc<AddonHandler<Rules>>> {
+        self.rules
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 #[async_trait]
 impl FlowHookHandler for RulesHook {
     async fn http(&self, stage: HookName, flow: &mut HttpFlow) {
-        if let Some(rules) = self.rules.get() {
+        if let Some(rules) = self.current() {
             rules.http(stage, flow).await;
         }
     }
 
     async fn tcp(&self, stage: HookName, flow: &mut TcpFlow) {
-        if let Some(rules) = self.rules.get() {
+        if let Some(rules) = self.current() {
             rules.tcp(stage, flow).await;
         }
     }
 
     async fn tls_clienthello(&self, data: &mut ClientHelloData) {
-        if let Some(rules) = self.rules.get() {
+        if let Some(rules) = self.current() {
             rules.tls_clienthello(data).await;
         }
     }
@@ -88,32 +113,406 @@ impl BuiltinPlugin for OnboardingPlugin {
     }
 }
 
-/// Loads the bundled plugins (onboarding, rule engine, interception, then `extra`) and gives the
-/// rule engine `rules` plus the rules of the loaded plugins. Bundled descriptors are part of the
-/// build, so one that does not load is a bug; it is logged rather than stopping the proxy. So is
-/// a plugin rule that cannot be used.
-pub(crate) fn host(
-    onboarding: Onboarding,
-    mut rules: Rules,
-    intercept: Arc<Intercept>,
-    extra: Vec<Arc<dyn BuiltinPlugin>>,
+/// Configuration for [`PluginManager`].
+pub(crate) struct PluginManagerConfig {
+    pub(crate) onboarding: Onboarding,
+    pub(crate) rule_options: RuleOptions,
+    pub(crate) intercept: Arc<Intercept>,
+    pub(crate) bundled_extras: Vec<Arc<dyn BuiltinPlugin>>,
+    pub(crate) plugins_dir: Option<PathBuf>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) dev_dirs: Vec<PathBuf>,
+    pub(crate) script_limits: ScriptLimits,
+    pub(crate) bus: MessageBus,
+}
+
+#[derive(Default)]
+struct MutableState {
+    disabled: BTreeSet<PluginId>,
+    order: Vec<PluginId>,
+    dev_dirs: Vec<PathBuf>,
+    repositories: Vec<String>,
+}
+
+/// Manages the live [`PluginHost`], dynamic reload/enable/disable/reorder, package install,
+/// plugin logs and custom repository update checks.
+pub(crate) struct PluginManager {
+    bundled: Vec<Arc<dyn BuiltinPlugin>>,
+    rule_options: RuleOptions,
+    rules_hook: Arc<RulesHook>,
+    live_addon: Arc<FlowHookAddon>,
+    plugins_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    script_limits: ScriptLimits,
+    bus: MessageBus,
+    fetcher: Arc<RuntimePluginFetcher>,
+    state: Mutex<MutableState>,
+    host: RwLock<Arc<PluginHost>>,
+}
+
+impl PluginManager {
+    /// Builds the initial [`PluginHost`] and wires the live [`FlowHookAddon`] and rule engine.
+    pub(crate) fn new(cfg: PluginManagerConfig) -> Self {
+        let rules_hook = Arc::new(RulesHook::default());
+        let mut bundled: Vec<Arc<dyn BuiltinPlugin>> = vec![
+            Arc::new(OnboardingPlugin {
+                handler: Arc::new(AddonHandler(cfg.onboarding)),
+            }),
+            Arc::new(RulesPlugin {
+                hook: Arc::clone(&rules_hook),
+            }),
+            Arc::new(InterceptPlugin {
+                handler: Arc::new(AddonHandler(cfg.intercept)),
+            }),
+        ];
+        bundled.extend(cfg.bundled_extras);
+
+        let fetcher = Arc::new(RuntimePluginFetcher::new());
+        let state = MutableState {
+            dev_dirs: cfg.dev_dirs,
+            ..MutableState::default()
+        };
+
+        let host = build_host(
+            &bundled,
+            cfg.plugins_dir.as_deref(),
+            cfg.data_dir.as_deref(),
+            &state,
+            cfg.script_limits,
+            &cfg.bus,
+            &fetcher,
+        );
+        apply_rules(&cfg.rule_options, &host, &rules_hook);
+        let live_addon = host.flow_hooks();
+
+        Self {
+            bundled,
+            rule_options: cfg.rule_options,
+            rules_hook,
+            live_addon,
+            plugins_dir: cfg.plugins_dir,
+            data_dir: cfg.data_dir,
+            script_limits: cfg.script_limits,
+            bus: cfg.bus,
+            fetcher,
+            state: Mutex::new(state),
+            host: RwLock::new(Arc::new(host)),
+        }
+    }
+
+    /// Stable addon registered once on the proxy engine; updated in-place on every reload.
+    pub(crate) fn flow_hooks(&self) -> Arc<FlowHookAddon> {
+        Arc::clone(&self.live_addon)
+    }
+
+    /// Current live [`PluginHost`] snapshot.
+    pub(crate) fn host(&self) -> Arc<PluginHost> {
+        Arc::clone(&self.host.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Rebuilds the plugin host from disk and swaps flow hooks & rules atomically.
+    pub(crate) fn reload(&self) {
+        let state_snapshot = {
+            let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            MutableState {
+                disabled: guard.disabled.clone(),
+                order: guard.order.clone(),
+                dev_dirs: guard.dev_dirs.clone(),
+                repositories: guard.repositories.clone(),
+            }
+        };
+        let next = build_host(
+            &self.bundled,
+            self.plugins_dir.as_deref(),
+            self.data_dir.as_deref(),
+            &state_snapshot,
+            self.script_limits,
+            &self.bus,
+            &self.fetcher,
+        );
+        apply_rules(&self.rule_options, &next, &self.rules_hook);
+        self.live_addon.replace_from(&next.flow_hooks());
+        *self.host.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
+    }
+
+    /// Lists all plugins known to the host.
+    pub(crate) fn summaries(&self) -> Vec<PluginSummary> {
+        let host = self.host();
+        let disabled = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .disabled
+            .clone();
+        host.plugins()
+            .iter()
+            .map(|plugin| {
+                let desc = plugin.descriptor();
+                let id = desc.id().clone();
+                let enabled = !disabled.contains(&id)
+                    && *plugin.status() != PluginStatus::Disabled
+                    && !plugin.is_auto_disabled();
+                PluginSummary {
+                    id,
+                    name: desc.name().to_owned(),
+                    version: desc.version().to_string(),
+                    description: desc.description().unwrap_or_default().to_owned(),
+                    kind: desc.kind(),
+                    bundled: plugin.is_bundled(),
+                    enabled,
+                    auto_disabled: plugin.is_auto_disabled(),
+                    permissions: desc.permissions().clone(),
+                    root_dir: plugin.root_dir().map(Path::to_path_buf),
+                    status: plugin.status().clone(),
+                    warnings: plugin.warnings().to_vec(),
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn extensions(&self, point: &ExtensionPointName) -> Vec<(PluginId, RawExtension)> {
+        self.host()
+            .extensions(point)
+            .map(|(id, ext)| (id.clone(), ext.clone()))
+            .collect()
+    }
+
+    pub(crate) fn locales(&self) -> Vec<LoadedLocale> {
+        self.host().locales().to_vec()
+    }
+
+    pub(crate) fn themes(&self) -> Vec<LoadedTheme> {
+        self.host().themes().to_vec()
+    }
+
+    pub(crate) fn keymaps(&self) -> Vec<LoadedKeymap> {
+        self.host().keymaps().to_vec()
+    }
+
+    pub(crate) fn logs(&self, id: &PluginId) -> Vec<PluginLogEntry> {
+        self.host().plugin_logs(id)
+    }
+
+    pub(crate) fn clear_logs(&self, id: &PluginId) {
+        self.host().clear_plugin_logs(id);
+    }
+
+    pub(crate) fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), ServiceError> {
+        if self.host().plugin(id).is_none() {
+            return Err(ServiceError::new(
+                "plugin_not_found",
+                format!("plugin `{id}` is not installed"),
+            ));
+        }
+        {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if enabled {
+                guard.disabled.remove(id);
+            } else {
+                guard.disabled.insert(id.clone());
+            }
+        }
+        self.reload();
+        self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
+        Ok(())
+    }
+
+    pub(crate) fn set_order(&self, order: Vec<PluginId>) {
+        {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.order = order;
+        }
+        self.reload();
+        if let Ok(id) = "mitmora.rules".parse() {
+            self.bus.publish(BusEvent::PluginChanged { id });
+        }
+    }
+
+    pub(crate) fn inspect_archive(&self, path: &Path) -> Result<InstallPreview, ServiceError> {
+        inspect_archive(path)
+            .map_err(|e| ServiceError::new("invalid_plugin_archive", e.to_string()))
+    }
+
+    pub(crate) fn install_archive(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
+        let dir = self.require_plugins_dir()?;
+        let installed = install_from_archive(path, dir)
+            .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
+        let id = installed.descriptor.id().clone();
+        self.reload();
+        self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
+        self.summaries()
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| {
+                ServiceError::new("plugin_not_found", format!("plugin `{id}` not loaded"))
+            })
+    }
+
+    pub(crate) fn install_dir(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
+        let dir = self.require_plugins_dir()?;
+        let installed = install_from_dir(path, dir)
+            .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
+        let id = installed.descriptor.id().clone();
+        self.reload();
+        self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
+        self.summaries()
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| {
+                ServiceError::new("plugin_not_found", format!("plugin `{id}` not loaded"))
+            })
+    }
+
+    pub(crate) fn add_dev_dir(&self, path: PathBuf) -> Result<(), ServiceError> {
+        if !path.join("plugin.json").is_file() {
+            return Err(ServiceError::new(
+                "invalid_plugin_dir",
+                format!("`{}` does not contain `plugin.json`", path.display()),
+            ));
+        }
+        {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if !guard.dev_dirs.contains(&path) {
+                guard.dev_dirs.push(path);
+            }
+        }
+        self.reload();
+        if let Ok(id) = "mitmora.rules".parse() {
+            self.bus.publish(BusEvent::PluginChanged { id });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uninstall(&self, id: &PluginId) -> Result<bool, ServiceError> {
+        if let Some(plugin) = self.host().plugin(id)
+            && plugin.is_bundled()
+        {
+            return Err(ServiceError::new(
+                "cannot_uninstall_bundled",
+                format!("bundled plugin `{id}` cannot be uninstalled (disable it instead)"),
+            ));
+        }
+        let dir = self.require_plugins_dir()?;
+        let removed = uninstall_plugin(id, dir, self.data_dir.as_deref())
+            .map_err(|e| ServiceError::new("plugin_uninstall_failed", e.to_string()))?;
+        {
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.disabled.remove(id);
+            guard.order.retain(|x| x != id);
+        }
+        self.reload();
+        self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
+        Ok(removed)
+    }
+
+    pub(crate) fn repositories(&self) -> Vec<String> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .repositories
+            .clone()
+    }
+
+    pub(crate) fn set_repositories(&self, urls: Vec<String>) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .repositories = urls;
+    }
+
+    pub(crate) fn check_updates(&self) -> Vec<PluginUpdate> {
+        let repos = self.repositories();
+        let installed: Vec<(PluginId, mitmora_plugin_api::Version)> = self
+            .host()
+            .plugins()
+            .iter()
+            .filter(|p| !p.is_bundled())
+            .map(|p| {
+                (
+                    p.descriptor().id().clone(),
+                    p.descriptor().version().clone(),
+                )
+            })
+            .collect();
+        let mut updates = Vec::new();
+        for url in repos {
+            let text = if let Some(path_str) = url.strip_prefix("file://") {
+                fs::read_to_string(path_str).map_err(|e| e.to_string())
+            } else {
+                self.fetcher.get_text(&url)
+            };
+            match text.and_then(|json| RepositoryIndex::parse(&json).map_err(|e| e.to_string())) {
+                Ok(index) => updates.extend(index.find_updates(&installed, &API_VERSION, &url)),
+                Err(err) => {
+                    tracing::warn!(repo = %url, %err, "failed to check plugin repository");
+                }
+            }
+        }
+        updates
+    }
+
+    pub(crate) fn dev_dirs(&self) -> Vec<PathBuf> {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .dev_dirs
+            .clone()
+    }
+
+    fn require_plugins_dir(&self) -> Result<&Path, ServiceError> {
+        self.plugins_dir.as_deref().ok_or_else(|| {
+            ServiceError::new(
+                "plugins_dir_unconfigured",
+                "no managed plugins directory is configured on this runtime",
+            )
+        })
+    }
+}
+
+fn build_host(
+    bundled: &[Arc<dyn BuiltinPlugin>],
+    plugins_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+    state: &MutableState,
+    script_limits: ScriptLimits,
+    bus: &MessageBus,
+    fetcher: &Arc<RuntimePluginFetcher>,
 ) -> PluginHost {
-    let hook = Arc::new(RulesHook::default());
-    let builder = PluginHost::builder()
-        .bundled(Arc::new(OnboardingPlugin {
-            handler: Arc::new(AddonHandler(onboarding)),
-        }))
-        .bundled(Arc::new(RulesPlugin {
-            hook: Arc::clone(&hook),
-        }))
-        .bundled(Arc::new(InterceptPlugin {
-            handler: Arc::new(AddonHandler(intercept)),
-        }));
-    let host = extra
-        .into_iter()
-        .fold(builder, |builder, plugin| builder.bundled(plugin))
-        .build();
+    let mut builder = PluginHost::builder()
+        .script_limits(script_limits)
+        .callbacks(ScriptHostCallbacks {
+            bus: Some(bus.clone()),
+            clipboard: None,
+            fetcher: Some(Arc::clone(fetcher) as Arc<dyn mitmora_plugins::PluginFetcher>),
+        });
+    for plugin in bundled {
+        builder = builder.bundled(Arc::clone(plugin));
+    }
+    if let Some(dir) = plugins_dir {
+        builder = builder.scan_dir(dir.to_path_buf());
+    }
+    for dev in &state.dev_dirs {
+        builder = builder.external_dir(dev.clone());
+    }
+    if let Some(data) = data_dir {
+        builder = builder.data_dir(data.to_path_buf());
+    }
+    for id in &state.disabled {
+        builder = builder.disable(id.clone());
+    }
+    if !state.order.is_empty() {
+        builder = builder.order(state.order.clone());
+    }
+    let host = builder.build();
     report(&host);
+    host
+}
+
+fn apply_rules(rule_options: &RuleOptions, host: &PluginHost, hook: &RulesHook) {
+    let Ok(mut rules) = Rules::new(rule_options) else {
+        tracing::error!("failed to rebuild base rules during plugin reload");
+        return;
+    };
     for loaded in host.rules() {
         let added =
             plugin_rule(loaded).and_then(|rule| rules.add_rule(rule).map_err(|e| e.to_string()));
@@ -121,21 +520,17 @@ pub(crate) fn host(
             tracing::warn!(plugin = %loaded.plugin, rule = %loaded.rule.id, %error, "rule skipped");
         }
     }
-    if hook.rules.set(AddonHandler(rules)).is_err() {
-        // The hook was created above and is set only here.
-        tracing::error!("rules were already set");
-    }
-    host
+    hook.set(rules);
 }
 
 fn report(host: &PluginHost) {
     for rejected in host.rejected() {
-        tracing::error!(source = %rejected.source, error = %rejected.error, "bundled plugin rejected");
+        tracing::error!(source = %rejected.source, error = %rejected.error, "plugin rejected");
     }
     for plugin in host.plugins() {
         let id = plugin.descriptor().id();
         if let PluginStatus::Failed(failure) = plugin.status() {
-            tracing::error!(plugin = %id, ?failure, "bundled plugin failed to load");
+            tracing::error!(plugin = %id, ?failure, "plugin failed to load");
         }
         for warning in plugin.warnings() {
             tracing::warn!(plugin = %id, "{warning}");
@@ -143,27 +538,45 @@ fn report(host: &PluginHost) {
     }
 }
 
-/// The engine form of a plugin's rule. Plugin files need a plugin directory, which only
-/// installed (external) plugins have; they arrive with M6.
+/// The engine form of a plugin's rule, resolving plugin files relative to `loaded.plugin_root`
+/// with symlink containment checks (FR-PLUG-012).
 fn plugin_rule(loaded: &LoadedRule) -> Result<Rule, String> {
-    let no_files = |file: &mitmora_plugin_api::ResourcePath| {
-        format!("`{file}`: only installed plugins can provide files")
+    let resolve_file = |file: &mitmora_plugin_api::ResourcePath| -> Result<PathBuf, String> {
+        let Some(root) = &loaded.plugin_root else {
+            return Err(format!(
+                "`{file}`: only installed plugins can provide files"
+            ));
+        };
+        resolve_plugin_path(root, file)
     };
     let kind = match &loaded.rule.action {
-        RuleAction::MapLocal { file, .. } => return Err(no_files(file)),
+        RuleAction::MapLocal { url, file } => RuleKind::MapLocal {
+            url: url.clone(),
+            path: resolve_file(file)?,
+        },
         RuleAction::MapRemote { url, replacement } => RuleKind::MapRemote {
             url: url.clone(),
             replacement: replacement.clone(),
         },
         RuleAction::ModifyHeaders {
-            file: Some(file), ..
-        }
-        | RuleAction::ModifyBody {
-            file: Some(file), ..
-        } => return Err(no_files(file)),
+            name,
+            value: _,
+            file: Some(file),
+        } => RuleKind::ModifyHeaders {
+            name: name.clone(),
+            value: Some(Replacement::File(resolve_file(file)?)),
+        },
         RuleAction::ModifyHeaders { name, value, .. } => RuleKind::ModifyHeaders {
             name: name.clone(),
             value: value.as_ref().map(|value| literal(value)),
+        },
+        RuleAction::ModifyBody {
+            pattern,
+            replacement: _,
+            file: Some(file),
+        } => RuleKind::ModifyBody {
+            pattern: pattern.clone(),
+            replacement: Replacement::File(resolve_file(file)?),
         },
         RuleAction::ModifyBody {
             pattern,

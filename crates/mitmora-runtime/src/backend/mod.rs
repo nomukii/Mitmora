@@ -5,12 +5,14 @@ pub(crate) mod flows;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use async_trait::async_trait;
-use mitmora_plugin_api::{ExtensionPointName, PluginId, RawExtension};
-use mitmora_plugins::BusEvent;
+use mitmora_plugin_api::{ExtensionPointName, PluginId, PluginUpdate, RawExtension};
+use mitmora_plugins::{
+    BusEvent, InstallPreview, LoadedKeymap, LoadedLocale, LoadedTheme, PluginLogEntry,
+};
 use mitmora_proxy::{ModeSpec, Options, RunningServer};
 use tokio::sync::broadcast;
 
@@ -519,21 +521,7 @@ impl EventService for Runtime {
 
 impl PluginService for Runtime {
     fn plugins(&self) -> Vec<PluginSummary> {
-        self.plugin_host
-            .plugins()
-            .iter()
-            .map(|plugin| {
-                let desc = plugin.descriptor();
-                PluginSummary {
-                    id: desc.id().clone(),
-                    name: desc.name().to_owned(),
-                    version: desc.version().to_string(),
-                    description: desc.description().unwrap_or_default().to_owned(),
-                    status: plugin.status().clone(),
-                    warnings: plugin.warnings().to_vec(),
-                }
-            })
-            .collect()
+        self.plugins.summaries()
     }
 
     fn extensions(&self, point: &str) -> Result<Vec<(PluginId, RawExtension)>, ServiceError> {
@@ -544,9 +532,70 @@ impl PluginService for Runtime {
     }
 
     fn extensions_by_name(&self, point: &ExtensionPointName) -> Vec<(PluginId, RawExtension)> {
-        self.plugin_host
-            .extensions(point)
-            .map(|(id, ext)| (id.clone(), ext.clone()))
-            .collect()
+        self.plugins.extensions(point)
+    }
+
+    fn plugin_locales(&self) -> Vec<LoadedLocale> {
+        self.plugins.locales()
+    }
+
+    fn plugin_themes(&self) -> Vec<LoadedTheme> {
+        self.plugins.themes()
+    }
+
+    fn plugin_keymaps(&self) -> Vec<LoadedKeymap> {
+        self.plugins.keymaps()
+    }
+
+    fn plugin_logs(&self, id: &PluginId) -> Vec<PluginLogEntry> {
+        self.plugins.logs(id)
+    }
+
+    fn clear_plugin_logs(&self, id: &PluginId) {
+        self.plugins.clear_logs(id);
+    }
+
+    fn set_plugin_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), ServiceError> {
+        self.plugins.set_enabled(id, enabled)
+    }
+
+    fn set_plugin_order(&self, order: Vec<PluginId>) {
+        self.plugins.set_order(order);
+    }
+
+    fn inspect_plugin_archive(&self, path: &Path) -> Result<InstallPreview, ServiceError> {
+        self.plugins.inspect_archive(path)
+    }
+
+    fn install_plugin_archive(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
+        self.plugins.install_archive(path)
+    }
+
+    fn install_plugin_dir(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
+        self.plugins.install_dir(path)
+    }
+
+    fn add_dev_plugin_dir(&self, path: PathBuf) -> Result<(), ServiceError> {
+        self.plugins.add_dev_dir(path)
+    }
+
+    fn uninstall_plugin(&self, id: &PluginId) -> Result<bool, ServiceError> {
+        self.plugins.uninstall(id)
+    }
+
+    fn reload_plugins(&self) {
+        self.plugins.reload();
+    }
+
+    fn plugin_repositories(&self) -> Vec<String> {
+        self.plugins.repositories()
+    }
+
+    fn set_plugin_repositories(&self, urls: Vec<String>) {
+        self.plugins.set_repositories(urls);
+    }
+
+    fn check_plugin_updates(&self) -> Vec<PluginUpdate> {
+        self.plugins.check_updates()
     }
 }

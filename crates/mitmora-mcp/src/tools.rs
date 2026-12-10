@@ -226,7 +226,15 @@ impl MitmoraMcpHandler {
         // Expose plugin-contributed `mitmora.mcpTool` declarations (FR-PLUG-009).
         if let Ok(exts) = self.runtime.extensions("mitmora.mcpTool") {
             for (plugin_id, ext) in exts {
-                if let Some(name) = ext.get("name").and_then(Value::as_str) {
+                let is_ro = ext.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
+                if self.read_only && !is_ro {
+                    continue;
+                }
+                let tool_name = ext
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| ext.get("id").and_then(Value::as_str));
+                if let Some(name) = tool_name {
                     let desc = ext
                         .get("description")
                         .and_then(Value::as_str)
@@ -236,11 +244,14 @@ impl MitmoraMcpHandler {
                         .and_then(Value::as_object)
                         .cloned()
                         .unwrap_or_else(|| schema_obj(json!({})));
-                    tools.push(Tool::new(
-                        format!("{plugin_id}.{name}"),
-                        desc.to_owned(),
-                        Arc::new(schema),
-                    ));
+                    tools.push(
+                        Tool::new(
+                            format!("{plugin_id}.{name}"),
+                            desc.to_owned(),
+                            Arc::new(schema),
+                        )
+                        .annotate(ToolAnnotations::new().read_only(is_ro)),
+                    );
                 }
             }
         }
@@ -439,10 +450,39 @@ impl MitmoraMcpHandler {
                 let updated = self.runtime.set_option(opt_name, values, true)?;
                 to_json_value(updated)
             }
-            other => Err(ServiceError::new(
-                "unknown_tool",
-                format!("unknown MCP tool `{other}`"),
-            )),
+            other => {
+                if let Ok(exts) = self.runtime.extensions("mitmora.mcpTool") {
+                    for (plugin_id, ext) in exts {
+                        let tool_name = ext
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .or_else(|| ext.get("id").and_then(Value::as_str));
+                        let Some(tool_name) = tool_name else {
+                            continue;
+                        };
+                        if format!("{plugin_id}.{tool_name}") == other {
+                            let is_ro =
+                                ext.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
+                            if self.read_only && !is_ro {
+                                return Err(ServiceError::new(
+                                    "read_only_mode",
+                                    format!("tool `{other}` is disabled in read-only mode"),
+                                ));
+                            }
+                            let handler_id =
+                                ext.get("id").and_then(Value::as_str).unwrap_or(tool_name);
+                            return self
+                                .runtime
+                                .call_plugin_extension(&plugin_id, "mcpTool", handler_id, &args)
+                                .await;
+                        }
+                    }
+                }
+                Err(ServiceError::new(
+                    "unknown_tool",
+                    format!("unknown MCP tool `{other}`"),
+                ))
+            }
         }
     }
 }

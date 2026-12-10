@@ -141,7 +141,10 @@ fn main() -> anyhow::Result<()> {
     let mut plugins = mitmora_ui::builtin_plugins();
     plugins.push(Arc::new(McpPlugin));
 
-    let ca = match default_data_dir() {
+    let data_dir = default_data_dir();
+    let plugins_dir = data_dir.as_ref().map(|d| d.join("plugins"));
+    let plugin_data_dir = data_dir.as_ref().map(|d| d.join("plugin-data"));
+    let ca = match data_dir {
         Some(dir) => CaSource::Directory {
             dir,
             import_from: mitmproxy_dir(),
@@ -151,9 +154,12 @@ fn main() -> anyhow::Result<()> {
 
     let runtime = Arc::new(Runtime::build(RuntimeConfig {
         plugins,
+        plugins_dir,
+        plugin_data_dir,
         ca,
         ..RuntimeConfig::default()
     })?);
+    let _bus_bridge = runtime.spawn_plugin_event_bridge();
     tokio_rt.block_on(runtime.start_managed_modes());
 
     let mcp = Arc::new(DesktopMcpController::new(

@@ -19,7 +19,59 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// Run the proxy without a user interface and print flows (like mitmdump).
-    Run(RunArgs),
+    Run(Box<RunArgs>),
+    /// Pack, inspect, install, uninstall, list or invoke external Mitmora plugins (FR-PLUG-010/015).
+    Plugin(PluginArgs),
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct PluginArgs {
+    /// Directory for Mitmora data (plugins live under `<data-dir>/plugins`).
+    #[arg(long, value_name = "DIR", global = true)]
+    pub(crate) data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: PluginAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum PluginAction {
+    /// Pack a validated plugin directory into a `.mitmora-plugin` zip archive.
+    Pack {
+        /// Source plugin directory containing `plugin.json`.
+        source: PathBuf,
+        /// Output `.mitmora-plugin` archive path.
+        output: PathBuf,
+    },
+    /// Show permissions, match filters and dependencies of a `.mitmora-plugin` archive.
+    Inspect {
+        /// Path to the `.mitmora-plugin` archive.
+        archive: PathBuf,
+    },
+    /// Install a plugin from a `.mitmora-plugin` archive or local directory.
+    Install {
+        /// Archive file or plugin directory.
+        source: PathBuf,
+    },
+    /// Uninstall an external plugin and delete its private storage.
+    Uninstall {
+        /// Plugin identifier (e.g. `com.example.rewrite`).
+        id: String,
+    },
+    /// List installed external plugins.
+    List,
+    /// Run a `mitmora.cliCommand` extension exported by a script plugin.
+    Exec {
+        /// Plugin directory to load (optional; uses installed plugins when omitted).
+        #[arg(long = "plugin", value_name = "DIR")]
+        plugin_dirs: Vec<PathBuf>,
+        /// Plugin identifier.
+        plugin_id: String,
+        /// Command extension id.
+        command_id: String,
+        /// Optional JSON payload passed to the command handler.
+        #[arg(default_value = "{}")]
+        args_json: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -102,6 +154,10 @@ pub(crate) struct RunArgs {
     /// Fixed bearer access token for the MCP server (generated randomly by default).
     #[arg(long, value_name = "TOKEN")]
     mcp_token: Option<String>,
+    /// Load an external plugin directory in development mode with live hot reload (FR-PLUG-015).
+    /// May be repeated.
+    #[arg(long = "plugin", value_name = "DIR")]
+    plugin: Vec<PathBuf>,
     /// Disable bearer token authentication for the MCP server (unsafe; local trusted use only).
     #[arg(long)]
     mcp_no_token: bool,
@@ -115,6 +171,8 @@ pub(crate) struct Settings {
     pub(crate) dump: DumpOptions,
     /// The `--data-dir` override.
     pub(crate) data_dir: Option<PathBuf>,
+    /// Development plugin directories passed via `--plugin <dir>`.
+    pub(crate) dev_plugins: Vec<PathBuf>,
     /// MCP server configuration when `--mcp` is set.
     pub(crate) mcp: Option<McpConfig>,
 }
@@ -183,6 +241,7 @@ impl RunArgs {
             rules,
             dump,
             data_dir: self.data_dir,
+            dev_plugins: self.plugin,
             mcp,
         })
     }
@@ -227,8 +286,10 @@ mod tests {
     fn settings(args: &[&str]) -> anyhow::Result<Settings> {
         let mut argv = vec!["mitmora", "run"];
         argv.extend_from_slice(args);
-        let Command::Run(run) = Cli::try_parse_from(argv)?.command;
-        run.into_settings()
+        let Command::Run(run) = Cli::try_parse_from(argv)?.command else {
+            bail!("expected run subcommand");
+        };
+        (*run).into_settings()
     }
 
     #[test]

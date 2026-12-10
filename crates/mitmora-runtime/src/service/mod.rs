@@ -26,9 +26,14 @@ pub use mitmora_filter::{ErrorKind as FilterErrorKind, ParseError as FilterParse
 pub use mitmora_formats::ExportFormat;
 pub use mitmora_plugin_api::{
     Action, ActionGroup, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, Descriptor, ExtensionPointName,
-    LocalId, PluginId, RawExtension, Shortcut, Text,
+    FlowAccess, HostPattern, KeymapDecl, KeymapFile, LocalId, LocaleDecl, Permissions, PluginId,
+    PluginKind, PluginUpdate, RawExtension, RepositoryIndex, RepositoryPlugin, Shortcut, Text,
+    TextTone, ThemeDecl, UiNode,
 };
-pub use mitmora_plugins::{BusEvent, MessageBus, PluginStatus};
+pub use mitmora_plugins::{
+    BusEvent, InstallPreview, LoadedKeymap, LoadedLocale, LoadedTheme, MessageBus, PluginLogEntry,
+    PluginLogLevel, PluginStatus, ScriptLimits,
+};
 
 /// Error returned by service operations, carrying a stable `snake_case` code for UI i18n
 /// (ARCHITECTURE.md §8).
