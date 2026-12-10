@@ -1,7 +1,7 @@
 {
   "gzip_json": {
     "method": "GET",
-    "url": "https://example.com/api/items?q=%E4%B8%AD&page=2",
+    "url": "https://mitmora.com/api/items?q=%E4%B8%AD&page=2",
     "request_body": "",
     "status": 200,
     "response_body": "7b226974656d73223a5b312c322c335d2c226e616d65223a22e4b8ad227d",
@@ -9,7 +9,7 @@
   },
   "form_post": {
     "method": "POST",
-    "url": "https://example.com/submit",
+    "url": "https://mitmora.com/submit",
     "request_body": "6e616d653d612b62266e3d31",
     "status": 302,
     "response_body": "",
@@ -17,7 +17,7 @@
   },
   "binary_image": {
     "method": "GET",
-    "url": "https://example.com/logo.png",
+    "url": "https://mitmora.com/logo.png",
     "request_body": "",
     "status": 200,
     "response_body": "89504e470d0a1a0a0000000d49484452",
@@ -25,7 +25,7 @@
   },
   "failed": {
     "method": "GET",
-    "url": "https://example.com/down",
+    "url": "https://mitmora.com/down",
     "request_body": "",
     "status": null,
     "response_body": null,

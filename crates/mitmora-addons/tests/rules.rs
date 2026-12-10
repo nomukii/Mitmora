@@ -115,11 +115,11 @@ async fn modify_headers_replaces_and_removes_headers_on_both_sides() {
         &[
             "/User-Agent/mitmora-test",
             "/~s/Server/",
-            "|~u example|X-Tab|a\\tb",
+            "|~u mitmora|X-Tab|a\\tb",
             &file_rule,
         ],
     )]);
-    let mut flow = flow("http://example.com/");
+    let mut flow = flow("http://mitmora.com/");
     flow.request.headers.append("user-agent", "curl");
     flow.request.headers.append("User-Agent", "again");
     request(&rules, &mut flow).await;
@@ -143,7 +143,7 @@ async fn modify_headers_replaces_and_removes_headers_on_both_sides() {
 #[tokio::test]
 async fn modify_body_rewrites_decoded_bodies() {
     let rules = rules(&[("modify_body", &["/~q/secret/hidden", "/~s/a.b/[\\n]"])]);
-    let mut flow = flow("http://example.com/");
+    let mut flow = flow("http://mitmora.com/");
     flow.request.set_body("my secret, your secret");
     request(&rules, &mut flow).await;
     assert_eq!(flow.request.body.as_bytes(), b"my hidden, your hidden");
@@ -165,16 +165,16 @@ async fn modify_body_rewrites_decoded_bodies() {
 async fn map_remote_rewrites_the_url_and_host() {
     let rules = rules(&[(
         "map_remote",
-        &[r"|^https?://api\.example\.com/v1/(\w+)|http://localhost:8000/\g<1>.json"],
+        &[r"|^https?://api\.mitmora\.com/v1/(\w+)|http://localhost:8000/\g<1>.json"],
     )]);
-    let mut api = flow("https://api.example.com/v1/users?page=2");
+    let mut api = flow("https://api.mitmora.com/v1/users?page=2");
     request(&rules, &mut api).await;
     assert_eq!(api.request.url(), "http://localhost:8000/users.json?page=2");
     assert_eq!(api.request.headers.get_str("host"), Some("localhost:8000"));
 
-    let mut other = flow("https://example.org/v1/users");
+    let mut other = flow("https://mitmora.org/v1/users");
     request(&rules, &mut other).await;
-    assert_eq!(other.request.url(), "https://example.org/v1/users");
+    assert_eq!(other.request.url(), "https://mitmora.org/v1/users");
 }
 
 #[tokio::test]
@@ -184,7 +184,7 @@ async fn map_local_serves_files_and_directories() {
     std::fs::write(dir.join("site/app.js"), "console.log(1)").unwrap();
     std::fs::write(dir.join("site/docs/index.html"), "<h1>docs</h1>").unwrap();
     std::fs::write(dir.join("user.json"), "{}").unwrap();
-    let site = format!("|example.com/static|{}", dir.join("site").display());
+    let site = format!("|mitmora.com/static|{}", dir.join("site").display());
     let user = format!("|~u /api/user|.|{}", dir.join("user.json").display());
     let rules = rules(&[("map_local", &[site.as_str(), user.as_str()])]);
 
@@ -193,30 +193,30 @@ async fn map_local_serves_files_and_directories() {
         request(&rules, &mut flow).await;
         flow.response
     };
-    let app = serve("http://example.com/static/app.js?v=3").await.unwrap();
+    let app = serve("http://mitmora.com/static/app.js?v=3").await.unwrap();
     assert_eq!(
         (app.status_code, app.body.as_bytes()),
         (200, &b"console.log(1)"[..])
     );
     assert_eq!(app.headers.get_str("content-type"), Some("text/javascript"));
-    let docs = serve("http://example.com/static/docs/").await.unwrap();
+    let docs = serve("http://mitmora.com/static/docs/").await.unwrap();
     assert_eq!(docs.body.as_bytes(), b"<h1>docs</h1>");
-    let user = serve("http://example.com/api/user/7").await.unwrap();
+    let user = serve("http://mitmora.com/api/user/7").await.unwrap();
     assert_eq!(
         user.headers.get_str("content-type"),
         Some("application/json")
     );
-    let missing = serve("http://example.com/static/missing.css")
+    let missing = serve("http://mitmora.com/static/missing.css")
         .await
         .unwrap();
     assert_eq!(missing.status_code, 404);
     assert!(
-        serve("http://example.com/static/../user.json")
+        serve("http://mitmora.com/static/../user.json")
             .await
             .is_none(),
         "paths leaving the directory have no candidates and go to the server, as in mitmproxy"
     );
-    assert!(serve("http://example.com/other").await.is_none());
+    assert!(serve("http://mitmora.com/other").await.is_none());
 }
 
 #[tokio::test]
@@ -224,12 +224,12 @@ async fn block_list_answers_or_kills() {
     let rules = rules(&[(
         "block_list",
         &[
-            "/~d ads.example/404",
-            "/~d tracker.example/444",
-            "/~d ads.example & ~u gif/410",
+            "/~d ads.mitmora/404",
+            "/~d tracker.mitmora/444",
+            "/~d ads.mitmora & ~u gif/410",
         ],
     )]);
-    let mut ad = flow("http://ads.example/banner.png");
+    let mut ad = flow("http://ads.mitmora/banner.png");
     request(&rules, &mut ad).await;
     let response = ad.response.unwrap();
     assert_eq!(response.status_code, 404);
@@ -241,7 +241,7 @@ async fn block_list_answers_or_kills() {
             .starts_with("Mitmora ")
     );
 
-    let mut gif = flow("http://ads.example/pixel.gif");
+    let mut gif = flow("http://ads.mitmora/pixel.gif");
     request(&rules, &mut gif).await;
     assert_eq!(
         gif.response.unwrap().status_code,
@@ -249,11 +249,11 @@ async fn block_list_answers_or_kills() {
         "the last matching rule wins"
     );
 
-    let mut tracker = flow("http://tracker.example/");
+    let mut tracker = flow("http://tracker.mitmora/");
     request(&rules, &mut tracker).await;
     assert!(tracker.is_killed() && tracker.response.is_none());
 
-    let mut fine = flow("http://example.com/");
+    let mut fine = flow("http://mitmora.com/");
     request(&rules, &mut fine).await;
     assert!(fine.response.is_none() && fine.error.is_none());
 }
@@ -261,7 +261,7 @@ async fn block_list_answers_or_kills() {
 #[tokio::test]
 async fn anticache_and_anticomp_adjust_request_headers() {
     let rules = rules(&[("anticache", &["true"]), ("anticomp", &["on"])]);
-    let mut flow = flow("http://example.com/");
+    let mut flow = flow("http://mitmora.com/");
     for (name, value) in [
         ("If-None-Match", "\"etag\""),
         ("If-Modified-Since", "yesterday"),
@@ -277,11 +277,11 @@ async fn anticache_and_anticomp_adjust_request_headers() {
 
 #[tokio::test]
 async fn sticky_cookies_follow_matching_requests() {
-    let rules = rules(&[("stickycookie", &["~d example.com"])]);
-    let mut login = flow("http://www.example.com/login");
+    let rules = rules(&[("stickycookie", &["~d mitmora.com"])]);
+    let mut login = flow("http://www.mitmora.com/login");
     let headers: Headers = [
         ("Set-Cookie", "session=abc; Path=/; HttpOnly"),
-        ("Set-Cookie", "theme=dark; Domain=example.com; Path=/app"),
+        ("Set-Cookie", "theme=dark; Domain=mitmora.com; Path=/app"),
         ("Set-Cookie", "evil=1; Domain=other.com"),
     ]
     .into_iter()
@@ -296,19 +296,19 @@ async fn sticky_cookies_follow_matching_requests() {
         flow.request.headers.get_str("cookie").map(str::to_owned)
     };
     assert_eq!(
-        cookie("http://www.example.com/app/x").await.as_deref(),
+        cookie("http://www.mitmora.com/app/x").await.as_deref(),
         Some("session=abc; theme=dark")
     );
     assert_eq!(
-        cookie("http://www.example.com/").await.as_deref(),
+        cookie("http://www.mitmora.com/").await.as_deref(),
         Some("session=abc")
     );
     assert_eq!(
-        cookie("http://api.example.com/app").await.as_deref(),
+        cookie("http://api.mitmora.com/app").await.as_deref(),
         Some("theme=dark")
     );
     assert_eq!(
-        cookie("http://www.example.com:8080/").await.as_deref(),
+        cookie("http://www.mitmora.com:8080/").await.as_deref(),
         Some("client=1"),
         "another port"
     );
@@ -318,14 +318,14 @@ async fn sticky_cookies_follow_matching_requests() {
         "not selected by the filter"
     );
 
-    let mut logout = flow("http://www.example.com/logout");
+    let mut logout = flow("http://www.mitmora.com/logout");
     let expire: Headers = [("Set-Cookie", "session=; Max-Age=0")]
         .into_iter()
         .collect();
     request(&rules, &mut logout).await;
     respond(&rules, &mut logout, Response::new(200, expire, "")).await;
     assert_eq!(
-        cookie("http://www.example.com/").await.as_deref(),
+        cookie("http://www.mitmora.com/").await.as_deref(),
         Some("client=1")
     );
 }
@@ -353,7 +353,7 @@ async fn rules_given_as_values_run_after_option_rules_without_escapes() {
     ] {
         rules.add_rule(added).unwrap();
     }
-    let mut flow = flow("http://example.com/");
+    let mut flow = flow("http://mitmora.com/");
     request(&rules, &mut flow).await;
     let values: Vec<&[u8]> = flow.request.headers.get_all("x-order").collect();
     assert_eq!(values, [&b"option"[..], b"pack\\n"]);

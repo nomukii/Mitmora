@@ -169,7 +169,7 @@ async fn refused_tunnels_are_reported_to_the_client() {
     let mut client = Client::connect(&outer).await;
 
     client
-        .send(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+        .send(b"CONNECT mitmora.com:443 HTTP/1.1\r\nHost: mitmora.com:443\r\n\r\n")
         .await;
 
     let response = client.response("CONNECT").await;

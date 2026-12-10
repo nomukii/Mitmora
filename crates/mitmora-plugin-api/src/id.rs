@@ -229,7 +229,7 @@ mod tests {
         for valid in ["rewrite", "com.mitmora.rewrite", "my-org.2fa"] {
             assert!(valid.parse::<PluginId>().is_ok(), "{valid}");
         }
-        for invalid in ["", "Com.example", "a..b", ".a", "a.", "a_b", "-a", "a b"] {
+        for invalid in ["", "Com.mitmora", "a..b", ".a", "a.", "a_b", "-a", "a b"] {
             assert!(invalid.parse::<PluginId>().is_err(), "{invalid}");
         }
         let error = "Bad".parse::<PluginId>().unwrap_err();

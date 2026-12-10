@@ -157,17 +157,17 @@ mod tests {
 
     #[test]
     fn absolute_form_becomes_origin_form() {
-        let request = prepare(b"GET http://example.com:81/x HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
-        assert_eq!((request.host.as_str(), request.port), ("example.com", 81));
+        let request = prepare(b"GET http://mitmora.com:81/x HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
+        assert_eq!((request.host.as_str(), request.port), ("mitmora.com", 81));
         assert!(request.authority.is_empty());
         assert_eq!(&request.path[..], b"/x");
     }
 
     #[test]
     fn origin_form_uses_host_header() {
-        let request = prepare(b"GET /x HTTP/1.1\r\nHost: example.com\r\n\r\n").unwrap();
-        assert_eq!((request.host.as_str(), request.port), ("example.com", 80));
-        assert_eq!(request.url(), "http://example.com/x");
+        let request = prepare(b"GET /x HTTP/1.1\r\nHost: mitmora.com\r\n\r\n").unwrap();
+        assert_eq!((request.host.as_str(), request.port), ("mitmora.com", 80));
+        assert_eq!(request.url(), "http://mitmora.com/x");
     }
 
     #[test]
@@ -185,21 +185,21 @@ mod tests {
 
     #[test]
     fn connect_keeps_its_authority() {
-        let request = prepare(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n").unwrap();
-        assert_eq!((request.host.as_str(), request.port), ("example.com", 443));
-        assert_eq!(&request.authority[..], b"example.com:443");
+        let request = prepare(b"CONNECT mitmora.com:443 HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!((request.host.as_str(), request.port), ("mitmora.com", 443));
+        assert_eq!(&request.authority[..], b"mitmora.com:443");
     }
 
     #[test]
     fn tunneled_requests_go_to_the_tunnel_destination() {
         let destination = Destination {
-            address: ("example.com".to_owned(), 8443),
-            server_name: Some(ServerName::try_from("example.com").unwrap()),
+            address: ("mitmora.com".to_owned(), 8443),
+            server_name: Some(ServerName::try_from("mitmora.com").unwrap()),
         };
         let tunneled = |head: &[u8]| prepare_request(head, &Options::default(), Some(&destination));
 
         let request = tunneled(b"GET /x HTTP/1.1\r\nHost: other\r\n\r\n").unwrap();
-        assert_eq!(request.url(), "https://example.com:8443/x");
+        assert_eq!(request.url(), "https://mitmora.com:8443/x");
 
         let failure = tunneled(b"GET http://a/ HTTP/1.1\r\n\r\n").unwrap_err();
         assert_eq!(

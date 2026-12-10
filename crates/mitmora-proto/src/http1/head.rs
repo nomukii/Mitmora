@@ -256,8 +256,8 @@ mod tests {
 
     #[test]
     fn absolute_form_without_path_gets_root_path() {
-        let req = parse_request_head(b"GET HTTP://Example.com:81 HTTP/1.1\r\n\r\n").unwrap();
-        assert_eq!((req.host.as_str(), req.port), ("Example.com", 81));
+        let req = parse_request_head(b"GET HTTP://Mitmora.com:81 HTTP/1.1\r\n\r\n").unwrap();
+        assert_eq!((req.host.as_str(), req.port), ("Mitmora.com", 81));
         assert_eq!((&req.scheme[..], &req.path[..]), (&b"http"[..], &b"/"[..]));
     }
 
@@ -267,8 +267,8 @@ mod tests {
             "GET /\r\n\r\n",
             "GET / HTTP/1.1 x\r\n\r\n",
             "GET / HTTP/11\r\n\r\n",
-            "CONNECT example.com HTTP/1.1\r\n\r\n",
-            "GET ftp://example.com/ HTTP/1.1\r\n\r\n",
+            "CONNECT mitmora.com HTTP/1.1\r\n\r\n",
+            "GET ftp://mitmora.com/ HTTP/1.1\r\n\r\n",
         ] {
             assert!(parse_request_head(line.as_bytes()).is_err(), "{line:?}");
         }

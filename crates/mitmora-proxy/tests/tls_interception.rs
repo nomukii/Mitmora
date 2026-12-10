@@ -153,7 +153,7 @@ async fn allow_hosts_pass_through_everything_else() {
     let server_ca = authority("test server CA");
     let upstream = Upstream::start_tls(Arc::new(|_| ok("direct")), &server_ca).await;
     let options = Options {
-        allow_hosts: vec![r"example\.com".to_owned()],
+        allow_hosts: vec![r"mitmora\.com".to_owned()],
         ..Options::default()
     };
     let proxy = InterceptingProxy::start(options, vec![], RootCertStore::empty()).await;
@@ -206,7 +206,7 @@ async fn plain_http_inside_a_tunnel_is_proxied() {
 
     let mut client = Client::tunnel(&proxy, &format!("127.0.0.1:{}", upstream.port)).await;
     client
-        .send(b"GET /inside HTTP/1.1\r\nHost: example.com\r\n\r\n")
+        .send(b"GET /inside HTTP/1.1\r\nHost: mitmora.com\r\n\r\n")
         .await;
     let response = client.response("GET").await;
 

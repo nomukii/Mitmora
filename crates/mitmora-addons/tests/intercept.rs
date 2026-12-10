@@ -36,21 +36,21 @@ async fn intercepted(intercept: &Intercept, host: &str) -> bool {
 
 #[tokio::test]
 async fn matching_flows_are_intercepted_while_active() {
-    let intercept = Intercept::new(Some(Filter::parse("~d example.com").unwrap()));
+    let intercept = Intercept::new(Some(Filter::parse("~d mitmora.com").unwrap()));
     assert!(intercept.is_active(), "a filter turns interception on");
-    assert_eq!(intercept.filter().as_deref(), Some("~d example.com"));
-    assert!(intercepted(&intercept, "example.com").await);
+    assert_eq!(intercept.filter().as_deref(), Some("~d mitmora.com"));
+    assert!(intercepted(&intercept, "mitmora.com").await);
     assert!(!intercepted(&intercept, "other.test").await);
 
     intercept.set_active(false);
-    assert!(!intercepted(&intercept, "example.com").await);
+    assert!(!intercepted(&intercept, "mitmora.com").await);
     intercept.set_active(true);
-    assert!(intercepted(&intercept, "example.com").await);
+    assert!(intercepted(&intercept, "mitmora.com").await);
 
     intercept.set_filter(None);
     assert!(!intercept.is_active());
-    assert!(!intercepted(&intercept, "example.com").await);
-    let mut killed = flow("example.com");
+    assert!(!intercepted(&intercept, "mitmora.com").await);
+    let mut killed = flow("mitmora.com");
     killed.kill(0.0);
     Intercept::new(Some(Filter::parse("~all").unwrap()))
         .response(&mut killed)
@@ -61,7 +61,7 @@ async fn matching_flows_are_intercepted_while_active() {
 #[tokio::test]
 async fn replayed_flows_are_not_intercepted() {
     let intercept = Intercept::new(Some(Filter::parse("~all").unwrap()));
-    let mut replayed = flow("example.com");
+    let mut replayed = flow("mitmora.com");
     replayed.start_replay(1.0);
     intercept.request(&mut replayed).await;
     assert!(!replayed.intercepted);

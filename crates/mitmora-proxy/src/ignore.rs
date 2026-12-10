@@ -76,20 +76,20 @@ mod tests {
 
     #[test]
     fn without_patterns_everything_is_intercepted() {
-        assert!(!filter(&[], &[]).ignores(["example.com:443"]));
+        assert!(!filter(&[], &[]).ignores(["mitmora.com:443"]));
     }
 
     #[test]
     fn ignore_hosts_search_any_destination_case_insensitively() {
-        let filter = filter(&[r"^example\.com:443$"], &[]);
-        assert!(filter.ignores(["10.0.0.1:443", "EXAMPLE.com:443"]));
-        assert!(!filter.ignores(["example.com:8443"]));
+        let filter = filter(&[r"^mitmora\.com:443$"], &[]);
+        assert!(filter.ignores(["10.0.0.1:443", "MITMORA.com:443"]));
+        assert!(!filter.ignores(["mitmora.com:8443"]));
     }
 
     #[test]
     fn allow_hosts_ignore_everything_else() {
-        let filter = filter(&[], &["example"]);
-        assert!(!filter.ignores(["api.example.com:443"]));
+        let filter = filter(&[], &["mitmora"]);
+        assert!(!filter.ignores(["api.mitmora.com:443"]));
         assert!(filter.ignores(["other.org:443"]));
     }
 
@@ -100,8 +100,8 @@ mod tests {
             ..Options::default()
         };
         let filter = HostFilter::new(&options).unwrap();
-        assert!(filter.forces_tcp(["10.0.0.1", "MAIL.example.com"]));
-        assert!(!filter.forces_tcp(["example.com"]));
+        assert!(filter.forces_tcp(["10.0.0.1", "MAIL.mitmora.com"]));
+        assert!(!filter.forces_tcp(["mitmora.com"]));
         assert!(!filter.is_active());
     }
 

@@ -206,7 +206,7 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `type` 为 `mapLocal`/`mapRemote`/`modifyHeaders`/`modifyBody`/`block` 及各自字段，含义同 mitmproxy 对应选项，
   但值是普通 JSON 字符串（没有反斜杠转义），文件是插件内路径）；其余扩展先保留 JSON，等实现它们的里程碑定下格式。
   `match` 过滤表达式的语法由宿主（`mitmora-plugins`）用 `mitmora-filter` 校验。
-- `Permissions`：`flows`（none/read/write）、`storage`、`fetch`（主机名或 `*.example.com`）、`clipboard`、
+- `Permissions`：`flows`（none/read/write）、`storage`、`fetch`（主机名或 `*.mitmora.com`）、`clipboard`、
   `notifications`，默认全部拒绝，只有脚本插件可以申请。
 
 ### L2 `mitmora-proxy`（代理引擎）

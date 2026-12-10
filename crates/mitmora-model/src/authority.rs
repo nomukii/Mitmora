@@ -175,10 +175,10 @@ mod tests {
 
     #[test]
     fn parses_host_with_and_without_port() {
-        assert_eq!(parse("example.com"), Ok(("example.com".into(), None)));
+        assert_eq!(parse("mitmora.com"), Ok(("mitmora.com".into(), None)));
         assert_eq!(
-            parse("example.com:8080"),
-            Ok(("example.com".into(), Some(8080)))
+            parse("mitmora.com:8080"),
+            Ok(("mitmora.com".into(), Some(8080)))
         );
         assert_eq!(parse("127.0.0.1:80"), Ok(("127.0.0.1".into(), Some(80))));
     }
@@ -215,12 +215,12 @@ mod tests {
 
     #[test]
     fn parses_absolute_urls() {
-        let parts = parse_url("HTTPS://user:pw@Example.COM:8443/a/b?q=1#frag").unwrap();
+        let parts = parse_url("HTTPS://user:pw@Mitmora.COM:8443/a/b?q=1#frag").unwrap();
         assert_eq!(
             parts,
             UrlParts {
                 scheme: "https".into(),
-                host: "example.com".into(),
+                host: "mitmora.com".into(),
                 port: 8443,
                 path: "/a/b?q=1".into(),
             }

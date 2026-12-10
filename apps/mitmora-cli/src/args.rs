@@ -414,7 +414,7 @@ mod tests {
             "/X-A/1",
             "--anticomp",
             "--stickycookie",
-            "~d example.com",
+            "~d mitmora.com",
         ])
         .unwrap();
         let rules = &settings.rules;
@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(rules.map_remote, ["/a/b", "/c/d"]);
         assert_eq!(rules.modify_headers, ["/X-A/1"]);
         assert!(rules.anticomp && !rules.anticache);
-        assert_eq!(rules.stickycookie.as_deref(), Some("~d example.com"));
+        assert_eq!(rules.stickycookie.as_deref(), Some("~d mitmora.com"));
     }
 
     #[test]

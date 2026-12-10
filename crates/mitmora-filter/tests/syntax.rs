@@ -20,14 +20,14 @@ use mitmora_model::{
 fn flow() -> HttpFlow {
     let peer = SocketAddr::from((Ipv4Addr::LOCALHOST, 50000));
     let request = Request {
-        host: "example.com".into(),
+        host: "mitmora.com".into(),
         port: 80,
         method: Bytes::from_static(b"GET"),
         scheme: Bytes::from_static(b"http"),
         authority: Bytes::new(),
         path: Bytes::from_static(b"/a b"),
         http_version: Bytes::from_static(b"HTTP/1.1"),
-        headers: [("Host", "example.com"), ("X-Token", "abc")]
+        headers: [("Host", "mitmora.com"), ("X-Token", "abc")]
             .into_iter()
             .collect(),
         body: Body::Empty,
@@ -36,7 +36,7 @@ fn flow() -> HttpFlow {
         timestamp_start: None,
         timestamp_end: None,
     };
-    let server = ServerConn::new(Some(("example.com".into(), 80)));
+    let server = ServerConn::new(Some(("mitmora.com".into(), 80)));
     let mut flow = HttpFlow::new(ClientConn::new(peer, peer, 0.0), server, request, 0.0);
     let headers: Headers = [("Content-Encoding", "x-upper")].into_iter().collect();
     flow.response = Some(Response::new(200, headers, "HELLO"));
@@ -150,7 +150,7 @@ fn header_lines_end_before_their_crlf() {
 
 #[test]
 fn regexes_are_case_insensitive_and_unicode_aware() {
-    assert!(matches("~d EXAMPLE") && matches("~m get"));
+    assert!(matches("~d MITMORA") && matches("~m get"));
     let mut flow = flow();
     flow.request.body = Body::Bytes(Bytes::from("名字"));
     let one_character = Filter::parse("~bq '^.字$'").unwrap();

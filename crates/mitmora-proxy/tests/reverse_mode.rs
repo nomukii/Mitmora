@@ -54,7 +54,7 @@ async fn requests_go_to_the_target_with_its_host() {
 
     for _ in 0..2 {
         client
-            .send(b"GET /api HTTP/1.1\r\nHost: public.example\r\n\r\n")
+            .send(b"GET /api HTTP/1.1\r\nHost: public.mitmora\r\n\r\n")
             .await;
         assert_eq!(client.response("GET").await.body.as_bytes(), b"backend");
     }

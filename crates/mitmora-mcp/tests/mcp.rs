@@ -50,10 +50,10 @@ async fn rejects_a_non_loopback_listener_and_hides_the_token_in_debug() {
     let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let config = McpConfig {
         listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
-        token: Some("example-secret".into()),
+        token: Some("mitmora-secret".into()),
         ..McpConfig::default()
     };
-    assert!(!format!("{config:?}").contains("example-secret"));
+    assert!(!format!("{config:?}").contains("mitmora-secret"));
     assert!(matches!(
         start_server(runtime, config).await,
         Err(mitmora_mcp::Error::NonLoopback(_))
@@ -102,7 +102,7 @@ async fn rmcp_client_lists_and_calls_tools_and_security_guards_reject_bad_reques
     let bad_origin = http
         .post(&url)
         .header("Authorization", "Bearer test-secret-token")
-        .header("Origin", "https://evil.example")
+        .header("Origin", "https://evil.mitmora")
         .header("Content-Type", "application/json")
         .body("{}")
         .send()

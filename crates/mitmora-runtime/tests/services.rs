@@ -44,7 +44,7 @@ fn sample_http_flow(host: &str, path: &str, status: u16, resp_body: &'static str
 fn mitm_file_import_is_atomic_and_adds_snapshots_without_replacing_live_ids() {
     let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
     let mut events = runtime.subscribe();
-    let flow = sample_http_flow("example.test", "/capture", 200, "captured");
+    let flow = sample_http_flow("mitmora.test", "/capture", 200, "captured");
     let id = flow.id();
     runtime.store().upsert(flow);
     let mut bytes = Vec::new();
@@ -76,8 +76,8 @@ async fn flow_service_covers_filter_search_edit_revert_diff_export_and_contentvi
     let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
     let mut events = runtime.subscribe();
 
-    let f1 = sample_http_flow("api.example.com", "/v1/a", 200, r#"{"ok":true}"#);
-    let f2 = sample_http_flow("cdn.example.com", "/v1/b", 404, r#"{"ok":false}"#);
+    let f1 = sample_http_flow("api.mitmora.com", "/v1/a", 200, r#"{"ok":true}"#);
+    let f2 = sample_http_flow("cdn.mitmora.com", "/v1/b", 404, r#"{"ok":false}"#);
     let id1 = f1.id();
     let id2 = f2.id();
     runtime.store().upsert(f1);
@@ -87,7 +87,7 @@ async fn flow_service_covers_filter_search_edit_revert_diff_export_and_contentvi
     assert_eq!(runtime.count(Some("~c 404")).unwrap(), 1);
     assert_eq!(
         runtime
-            .list(Some("~d api.example.com"), 0, 10)
+            .list(Some("~d api.mitmora.com"), 0, 10)
             .unwrap()
             .len(),
         1
@@ -95,7 +95,7 @@ async fn flow_service_covers_filter_search_edit_revert_diff_export_and_contentvi
     assert!(runtime.list(Some("~invalid"), 0, 10).is_err());
 
     assert_eq!(runtime.search("hello", 10).len(), 2);
-    assert_eq!(runtime.search("cdn.example", 10), vec![id2]);
+    assert_eq!(runtime.search("cdn.mitmora", 10), vec![id2]);
 
     runtime.set_mark(id1, ":star:".into()).unwrap();
     runtime.set_comment(id1, "important".into()).unwrap();
@@ -103,7 +103,7 @@ async fn flow_service_covers_filter_search_edit_revert_diff_export_and_contentvi
     assert!(matches!(events.try_recv(), Ok(BusEvent::FlowUpdated(_))));
 
     let curl = runtime.export_flow(id1, ExportFormat::Curl).unwrap();
-    assert!(curl.contains("https://api.example.com/v1/a"));
+    assert!(curl.contains("https://api.mitmora.com/v1/a"));
 
     let (view_id, view) = runtime
         .render_content(None, br#"{"ok":true}"#, Some("application/json"), None)
@@ -155,11 +155,11 @@ async fn option_mode_system_and_plugin_services_work_together() {
 
     // Non-restricted options like intercept can be changed via MCP.
     runtime
-        .set_option("intercept", vec!["~d example.com".into()], true)
+        .set_option("intercept", vec!["~d mitmora.com".into()], true)
         .unwrap();
     assert_eq!(
         runtime.intercept_filter().as_deref(),
-        Some("~d example.com")
+        Some("~d mitmora.com")
     );
 
     // One-click ignore appends an exact regex pattern.
@@ -188,7 +188,7 @@ async fn option_mode_system_and_plugin_services_work_together() {
 #[tokio::test]
 async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
     let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
-    let mut gzipped = sample_http_flow("api.example.com", "/v1/a", 200, "");
+    let mut gzipped = sample_http_flow("api.mitmora.com", "/v1/a", 200, "");
     if let Flow::Http(http) = &mut gzipped
         && let Some(response) = http.response.as_mut()
     {
@@ -196,7 +196,7 @@ async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
         let body = mitmora_proto::encoding::encode(br#"{"ok":true}"#, "gzip").unwrap();
         response.set_body(Bytes::from(body));
     }
-    let plain = sample_http_flow("cdn.example.com", "/v1/b", 404, r#"{"ok":false}"#);
+    let plain = sample_http_flow("cdn.mitmora.com", "/v1/b", 404, r#"{"ok":false}"#);
     let ids = [gzipped.id(), plain.id(), mitmora_model::FlowId::new()];
     runtime.store().upsert(gzipped);
     runtime.store().upsert(plain);
@@ -207,7 +207,7 @@ async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
     let har: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let entries = har["log"]["entries"].as_array().unwrap();
     assert_eq!(entries[0]["response"]["content"]["text"], r#"{"ok":true}"#);
-    assert_eq!(entries[1]["request"]["url"], "https://cdn.example.com/v1/b");
+    assert_eq!(entries[1]["request"]["url"], "https://cdn.mitmora.com/v1/b");
 
     let mut events = runtime.subscribe();
     let summary = runtime.import_har(&path).unwrap();
@@ -218,7 +218,7 @@ async fn har_export_writes_decoded_http_flows_and_import_adds_them_back() {
     assert_eq!(added, 2, "imported flows are announced to the UI and MCP");
     assert_eq!(runtime.count(None).unwrap(), 4);
     assert_eq!(
-        runtime.count(Some("~d cdn.example.com & ~c 404")).unwrap(),
+        runtime.count(Some("~d cdn.mitmora.com & ~c 404")).unwrap(),
         2
     );
 }

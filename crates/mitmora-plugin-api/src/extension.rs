@@ -97,7 +97,7 @@ pub struct FlowHook {
     pub id: LocalId,
     /// The stages to be called at.
     pub hooks: Vec<HookName>,
-    /// A mitmproxy filter expression (such as `~d example.com & ~m POST`); `~all` matches
+    /// A mitmproxy filter expression (such as `~d mitmora.com & ~m POST`); `~all` matches
     /// every flow.
     #[serde(rename = "match")]
     pub filter: String,

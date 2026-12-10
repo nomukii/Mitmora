@@ -295,9 +295,9 @@ mod tests {
 
     #[test]
     fn host_headers_get_the_server_port_unless_they_have_one() {
-        assert!(has_port("example.com:8080"));
+        assert!(has_port("mitmora.com:8080"));
         assert!(has_port("[::1]:80"));
-        assert!(!has_port("example.com"));
+        assert!(!has_port("mitmora.com"));
         assert!(!has_port("[::1]"));
     }
 }

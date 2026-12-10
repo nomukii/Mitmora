@@ -7,14 +7,14 @@ use mitmora_model::{Body, ClientConn, Headers, HttpFlow, Request, Response, Serv
 fn sample_flow() -> HttpFlow {
     let addr = SocketAddr::from(([127, 0, 0, 1], 50000));
     let mut headers = Headers::new();
-    headers.append("Host", "api.example.com");
+    headers.append("Host", "api.mitmora.com");
     headers.append("Accept-Encoding", "gzip, br");
     headers.append("Content-Type", "application/json");
     headers.append("X-Token", "abc 123");
     headers.append("Content-Length", "13");
 
     let request = Request {
-        host: "api.example.com".into(),
+        host: "api.mitmora.com".into(),
         port: 443,
         method: Bytes::from_static(b"POST"),
         scheme: Bytes::from_static(b"https"),
@@ -30,7 +30,7 @@ fn sample_flow() -> HttpFlow {
     };
     let mut flow = HttpFlow::new(
         ClientConn::new(addr, addr, 1.0),
-        ServerConn::new(Some(("api.example.com".into(), 443))),
+        ServerConn::new(Some(("api.mitmora.com".into(), 443))),
         request,
         1.0,
     );
@@ -46,7 +46,7 @@ fn exports_curl_command() {
     let out = export(ExportFormat::Curl, &flow, None, None).expect("curl export");
     insta::assert_snapshot!(
         out,
-        @r#"curl --compressed -H 'Content-Type: application/json' -H 'X-Token: abc 123' -X POST 'https://api.example.com/v1/items?a=1' -d '{"name":"ok"}'"#
+        @r#"curl --compressed -H 'Content-Type: application/json' -H 'X-Token: abc 123' -X POST 'https://api.mitmora.com/v1/items?a=1' -d '{"name":"ok"}'"#
     );
 }
 
@@ -54,7 +54,7 @@ fn exports_curl_command() {
 fn exports_raw_http_preserving_header_case_and_order() {
     let flow = sample_flow();
     let out = export(ExportFormat::RawHttp, &flow, None, None).expect("raw http export");
-    assert!(out.starts_with("POST /v1/items?a=1 HTTP/1.1\r\nHost: api.example.com\r\n"));
+    assert!(out.starts_with("POST /v1/items?a=1 HTTP/1.1\r\nHost: api.mitmora.com\r\n"));
     assert!(out.contains("\r\n\r\n{\"name\":\"ok\"}\r\n\r\nHTTP/1.1 201 Created\r\n"));
     assert!(out.ends_with("{\"id\":7}"));
 }
@@ -64,7 +64,7 @@ fn exports_fetch_and_python_requests() {
     let flow = sample_flow();
     let js = export(ExportFormat::Fetch, &flow, None, None).expect("fetch export");
     insta::assert_snapshot!(js, @r#"
-    fetch("https://api.example.com/v1/items?a=1", {
+    fetch("https://api.mitmora.com/v1/items?a=1", {
       method: "POST",
       headers: {
         "Accept-Encoding": "gzip, br",
@@ -81,7 +81,7 @@ fn exports_fetch_and_python_requests() {
 
     response = requests.request(
         "POST",
-        "https://api.example.com/v1/items?a=1",
+        "https://api.mitmora.com/v1/items?a=1",
         headers={
             "Accept-Encoding": "gzip, br",
             "Content-Type": "application/json",

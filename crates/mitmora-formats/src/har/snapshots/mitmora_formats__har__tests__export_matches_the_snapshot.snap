@@ -27,7 +27,7 @@ expression: har
           "headers": [
             {
               "name": "Host",
-              "value": "api.example.com"
+              "value": "api.mitmora.com"
             },
             {
               "name": "Cookie",
@@ -69,7 +69,7 @@ expression: har
               "value": "2"
             }
           ],
-          "url": "https://api.example.com/v1/items?q=%E4%B8%AD+1&page=2"
+          "url": "https://api.mitmora.com/v1/items?q=%E4%B8%AD+1&page=2"
         },
         "response": {
           "bodySize": 8,

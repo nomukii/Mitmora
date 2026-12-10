@@ -76,14 +76,14 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
     let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
 
     let f1 = make_http_flow(
-        "api.example.com",
+        "api.mitmora.com",
         "/v1/users?page=2&limit=10",
         200,
         "application/json",
         r#"{"ok":true}"#,
     );
     let f2 = make_http_flow(
-        "cdn.example.com",
+        "cdn.mitmora.com",
         "/app.js",
         500,
         "application/javascript",
@@ -148,11 +148,11 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
         vm.last_exported
             .as_deref()
             .unwrap()
-            .contains("https://cdn.example.com/app.js")
+            .contains("https://cdn.mitmora.com/app.js")
     );
 
     // One-click ignore on TLS failure (FR-TLS-006).
-    vm.ignore_tls_failure("pinned.example.com", 443);
+    vm.ignore_tls_failure("pinned.mitmora.com", 443);
     let ignore_opt = runtime.get_option("ignore_hosts").unwrap();
     assert!(ignore_opt.value.display_text().contains("pinned"));
 
@@ -199,7 +199,7 @@ fn performance_filters_and_sorts_100k_flows() {
     let rows: Vec<FlowRow> = (0..count)
         .map(|i| {
             let is_err = i % 20 == 0;
-            let host = format!("svc-{}.example.com", i % 50);
+            let host = format!("svc-{}.mitmora.com", i % 50);
             let path = format!("/api/v1/item/{i}");
             let search_haystack = format!("{host}{path}");
             FlowRow {

@@ -53,8 +53,8 @@ pub enum FlowAccess {
     Write,
 }
 
-/// A host name such as `api.example.com`, or `*.example.com` for every subdomain (but not
-/// `example.com` itself). Matched case-insensitively.
+/// A host name such as `api.mitmora.com`, or `*.mitmora.com` for every subdomain (but not
+/// `mitmora.com` itself). Matched case-insensitively.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct HostPattern {
@@ -100,8 +100,8 @@ impl std::str::FromStr for HostPattern {
             })
         } else {
             Err(format!(
-                "invalid host `{value}`: use a host name such as `api.example.com`, or \
-                 `*.example.com` for its subdomains"
+                "invalid host `{value}`: use a host name such as `api.mitmora.com`, or \
+                 `*.mitmora.com` for its subdomains"
             ))
         }
     }
@@ -150,17 +150,17 @@ mod tests {
 
     #[test]
     fn exact_hosts_match_only_themselves() {
-        let api = pattern("API.example.com");
-        assert!(api.matches("api.example.com") && api.matches("Api.Example.Com."));
-        assert!(!api.matches("x.api.example.com") && !api.matches("example.com"));
+        let api = pattern("API.mitmora.com");
+        assert!(api.matches("api.mitmora.com") && api.matches("Api.Mitmora.Com."));
+        assert!(!api.matches("x.api.mitmora.com") && !api.matches("mitmora.com"));
     }
 
     #[test]
     fn wildcards_match_subdomains_only() {
-        let any = pattern("*.example.com");
-        assert!(any.matches("a.example.com") && any.matches("a.b.example.com"));
-        assert!(!any.matches("example.com") && !any.matches("badexample.com"));
-        assert!(!any.matches(".example.com") && any.matches("ä.example.com"));
+        let any = pattern("*.mitmora.com");
+        assert!(any.matches("a.mitmora.com") && any.matches("a.b.mitmora.com"));
+        assert!(!any.matches("mitmora.com") && !any.matches("badmitmora.com"));
+        assert!(!any.matches(".mitmora.com") && any.matches("ä.mitmora.com"));
     }
 
     #[test]
@@ -177,17 +177,17 @@ mod tests {
         ] {
             assert!(invalid.parse::<HostPattern>().is_err(), "{invalid}");
         }
-        assert_eq!(pattern("*.Example.com").to_string(), "*.example.com");
+        assert_eq!(pattern("*.Mitmora.com").to_string(), "*.mitmora.com");
     }
 
     #[test]
     fn everything_is_denied_by_default() {
         let none: Permissions = serde_json::from_str("{}").unwrap();
-        assert!(none.is_empty() && !none.may_fetch("example.com"));
+        assert!(none.is_empty() && !none.may_fetch("mitmora.com"));
         let some: Permissions =
-            serde_json::from_str(r#"{"flows": "write", "fetch": ["*.example.com"]}"#).unwrap();
+            serde_json::from_str(r#"{"flows": "write", "fetch": ["*.mitmora.com"]}"#).unwrap();
         assert_eq!(some.flows, FlowAccess::Write);
-        assert!(some.may_fetch("api.example.com"));
+        assert!(some.may_fetch("api.mitmora.com"));
         assert!(serde_json::from_str::<Permissions>(r#"{"files": true}"#).is_err());
     }
 }

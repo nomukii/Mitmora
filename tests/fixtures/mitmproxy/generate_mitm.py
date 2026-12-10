@@ -27,7 +27,7 @@ def connections(transport="tcp"):
         transport_protocol=transport,
     )
     server = connection.Server(
-        address=("example.test", 443),
+        address=("mitmora.test", 443),
         peername=("192.0.2.1", 443),
         timestamp_start=TIME,
         transport_protocol=transport,
@@ -39,7 +39,7 @@ def http_flow(path):
     flow = http.HTTPFlow(*connections())
     flow.request = http.Request.make(
         "POST",
-        f"https://example.test{path}",
+        f"https://mitmora.test{path}",
         b"\x00\xff\x01",
         [(b"X-Test", b"\xff"), (b"x-Test", b"two")],
     )
@@ -53,7 +53,7 @@ def flows():
     flow = http_flow("/compressed?q=%FF")
     tls = flow.server_conn
     tls.tls = True
-    tls.sni = "example.test"
+    tls.sni = "mitmora.test"
     tls.tls_version = "TLSv1.3"
     tls.alpn = b"h2"
     tls.alpn_offers = [b"h2", b"http/1.1"]

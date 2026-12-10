@@ -33,7 +33,7 @@ def make_flow(method, url, req_headers, req_body, status, resp_headers, resp_bod
     client = connection.Client(
         peername=("127.0.0.1", 50000), sockname=("127.0.0.1", 8080), timestamp_start=T0
     )
-    server = connection.Server(address=("example.com", 443))
+    server = connection.Server(address=("mitmora.com", 443))
     server.peername = ("93.184.216.34", 443)
     flow = http.HTTPFlow(client, server)
     flow.request = http.Request.make(method, url, req_body, req_headers)
@@ -50,8 +50,8 @@ def flows():
     json_body = b'{"items":[1,2,3],"name":"\xe4\xb8\xad"}'
     yield "gzip_json", make_flow(
         "GET",
-        "https://example.com/api/items?q=%E4%B8%AD&page=2",
-        {"Host": "example.com", "Cookie": "sid=abc; theme=dark"},
+        "https://mitmora.com/api/items?q=%E4%B8%AD&page=2",
+        {"Host": "mitmora.com", "Cookie": "sid=abc; theme=dark"},
         b"",
         200,
         {
@@ -65,8 +65,8 @@ def flows():
     form = b"name=a+b&n=1"
     yield "form_post", make_flow(
         "POST",
-        "https://example.com/submit",
-        {"Host": "example.com", "Content-Type": "application/x-www-form-urlencoded"},
+        "https://mitmora.com/submit",
+        {"Host": "mitmora.com", "Content-Type": "application/x-www-form-urlencoded"},
         form,
         302,
         {"Location": "/done"},
@@ -75,15 +75,15 @@ def flows():
     png = bytes.fromhex("89504e470d0a1a0a0000000d49484452")
     yield "binary_image", make_flow(
         "GET",
-        "https://example.com/logo.png",
-        {"Host": "example.com"},
+        "https://mitmora.com/logo.png",
+        {"Host": "mitmora.com"},
         b"",
         200,
         {"Content-Type": "image/png"},
         png,
     ), png
     failed = make_flow(
-        "GET", "https://example.com/down", {"Host": "example.com"}, b"", None, {}, b""
+        "GET", "https://mitmora.com/down", {"Host": "mitmora.com"}, b"", None, {}, b""
     )
     failed.error = Error("Server connection failed")
     yield "failed", failed, None

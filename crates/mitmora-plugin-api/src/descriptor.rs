@@ -15,7 +15,7 @@
 //!   "permissions": { "flows": "write" },
 //!   "extensions": {
 //!     "mitmora.flowHook": [
-//!       { "id": "fake", "hooks": ["response"], "match": "~d api.example.com" }
+//!       { "id": "fake", "hooks": ["response"], "match": "~d api.mitmora.com" }
 //!     ]
 //!   }
 //! }

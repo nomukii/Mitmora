@@ -153,7 +153,7 @@ fn sample_flows() -> Vec<HttpFlow> {
     let gzipped = gzip.finish().unwrap();
     vec![
         flow(
-            ("GET", "https://example.com/api?q=%E4%B8%AD", b""),
+            ("GET", "https://mitmora.com/api?q=%E4%B8%AD", b""),
             (
                 200,
                 &[
@@ -164,11 +164,11 @@ fn sample_flows() -> Vec<HttpFlow> {
             ),
         ),
         flow(
-            ("POST", "https://example.com/submit", b"name=a+b&n=1"),
+            ("POST", "https://mitmora.com/submit", b"name=a+b&n=1"),
             (302, &[("Location", "/done")], b""),
         ),
         flow(
-            ("PUT", "https://example.com/upload", &[0, 159, 146, 150]),
+            ("PUT", "https://mitmora.com/upload", &[0, 159, 146, 150]),
             (
                 200,
                 &[("Content-Type", "image/png")],
@@ -201,12 +201,12 @@ fn flow(
         timestamp_end: Some(T0 + 0.01),
     };
     request.set_url(url).unwrap();
-    request.headers.append("Host", "example.com");
+    request.headers.append("Host", "mitmora.com");
     if !body.is_empty() {
         request.set_body(Bytes::copy_from_slice(body));
     }
     let client = SocketAddr::from(([127, 0, 0, 1], 50000));
-    let server = ServerConn::new(Some(("example.com".into(), 443)));
+    let server = ServerConn::new(Some(("mitmora.com".into(), 443)));
     let mut flow = HttpFlow::new(ClientConn::new(client, client, T0), server, request, T0);
     let mut response_headers = Headers::new();
     for (name, value) in headers {

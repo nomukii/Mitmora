@@ -206,9 +206,9 @@ mod tests {
         ipv6.extend_from_slice(&Ipv6Addr::LOCALHOST.octets());
         ipv6.extend_from_slice(b"\x00\x50");
         assert_eq!(parse_connect(&ipv6).unwrap().unwrap().host, "::1");
-        let domain = parse_connect(b"\x05\x01\x00\x03\x0bexample.com\x01\xbb").unwrap();
+        let domain = parse_connect(b"\x05\x01\x00\x03\x0bmitmora.com\x01\xbb").unwrap();
         let request = domain.unwrap();
-        assert_eq!((request.host.as_str(), request.port), ("example.com", 443));
+        assert_eq!((request.host.as_str(), request.port), ("mitmora.com", 443));
         assert_eq!(parse_connect(b"\x05\x01\x00\x03\x0bexample").unwrap(), None);
         assert_eq!(parse_connect(b"\x05\x01\x00\x01").unwrap(), None);
     }

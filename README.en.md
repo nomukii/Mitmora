@@ -33,8 +33,8 @@ cargo run -p mitmora-cli -- run --mcp                   # also enable embedded M
 cargo run -p mitmora-cli -- run -w capture.mitm         # save completed flows to a new mitmproxy file
 cargo run -p mitmora-cli -- run -r capture.mitm         # read and print the file offline, then exit
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # other port, also print headers
-curl -x http://127.0.0.1:8080 http://example.com/
-curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
+curl -x http://127.0.0.1:8080 http://mitmora.com/
+curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://mitmora.com/
 ```
 
 Visit `http://mitmora.local/` through the proxy to open the CA certificate download page (`.pem` / `.cer`; `mitm.it` also works as a silent alias).
@@ -69,16 +69,16 @@ Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data
 Proxy modes use mitmproxy's `--mode` syntax and can be repeated to run several side by side (one
 listening port each): `-m regular` (default, port 8080), `-m socks5` (default port 1080),
 `-m upstream:http://127.0.0.1:10809` (everything goes through another proxy; authenticate with
-`--set upstream_auth=user:password`), `-m reverse:https://example.com@8443` (reverse proxy),
+`--set upstream_auth=user:password`), `-m reverse:https://mitmora.com@8443` (reverse proxy),
 `-m regular@8081 -m socks5@127.0.0.1:1081`.
 
 Rewrite rules use mitmproxy's syntax (`/` may be any separator; the filter is optional):
 
 ```powershell
-mitmora run --map-local "|example.com/static|D:\site" `
-  -M "|^https://api\.example\.com/|http://localhost:3000/" `
+mitmora run --map-local "|mitmora.com/static|D:\site" `
+  -M "|^https://api\.mitmora\.com/|http://localhost:3000/" `
   -H "/~q/X-Debug/1" -B "/~s/foo/bar" `
-  --set "block_list=/~d ads.example/404" --anticache --anticomp --stickycookie "~d example.com"
+  --set "block_list=/~d ads.mitmora.com/404" --anticache --anticomp --stickycookie "~d mitmora.com"
 ```
 
 ## Building from source

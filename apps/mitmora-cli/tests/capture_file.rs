@@ -26,7 +26,7 @@ fn reads_and_writes_mitmproxy_files_offline() {
         String::from_utf8_lossy(&output.stderr)
     );
     let output = String::from_utf8(output.stdout).unwrap();
-    assert!(output.contains("example.test/compressed"));
+    assert!(output.contains("mitmora.test/compressed"));
     assert!(output.contains("DNS"));
     assert!(!data_dir.exists());
     let data = std::fs::read(&target).unwrap();

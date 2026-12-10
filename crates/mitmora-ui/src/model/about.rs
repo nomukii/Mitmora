@@ -186,8 +186,8 @@ mod tests {
         page.state = UpdateState::Finished(available(&good));
         assert_eq!(page.release_url(), Some(good.as_str()));
         for bad in [
-            "https://evil.example/releases/tag/v1.1.0".to_owned(),
-            format!("{PROJECT_URL}.evil.example/releases/tag/v1"),
+            "https://evil.mitmora/releases/tag/v1.1.0".to_owned(),
+            format!("{PROJECT_URL}.evil.mitmora/releases/tag/v1"),
             format!("{PROJECT_URL}/issues/1"),
             format!("{PROJECT_URL}/releases/"),
         ] {

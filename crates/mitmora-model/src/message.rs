@@ -276,7 +276,7 @@ mod tests {
 
     fn request() -> Request {
         Request {
-            host: "example.com".into(),
+            host: "mitmora.com".into(),
             port: 8080,
             method: Bytes::from_static(b"GET"),
             scheme: Bytes::from_static(b"http"),
@@ -304,7 +304,7 @@ mod tests {
         );
 
         let mut h2 = self::request();
-        h2.authority = Bytes::from_static(b"example.com:8080");
+        h2.authority = Bytes::from_static(b"mitmora.com:8080");
         h2.headers.remove("host");
         h2.set_url("http://other.test:81/").unwrap();
         assert_eq!(&h2.authority[..], b"other.test:81");
@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn url_uses_host_and_non_default_port() {
-        assert_eq!(request().url(), "http://example.com:8080/a?b=1");
+        assert_eq!(request().url(), "http://mitmora.com:8080/a?b=1");
         assert_eq!(request().pretty_url(), "http://alias.test/a?b=1");
     }
 
@@ -361,10 +361,10 @@ mod tests {
             "bad:port",
             "used as it is, like mitmproxy"
         );
-        assert_eq!(host(""), "example.com");
+        assert_eq!(host(""), "mitmora.com");
         let mut no_header = request();
         no_header.headers.remove("host");
-        assert_eq!(no_header.pretty_host(), "example.com");
+        assert_eq!(no_header.pretty_host(), "mitmora.com");
     }
 
     #[test]

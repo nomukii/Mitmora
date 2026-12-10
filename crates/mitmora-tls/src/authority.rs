@@ -308,9 +308,9 @@ mod tests {
     fn issued_certificate_is_signed_by_the_ca_and_names_the_host() {
         let ca = CertificateAuthority::generate("Mitmora").unwrap();
         let spec = LeafSpec {
-            common_name: Some("example.com".into()),
+            common_name: Some("mitmora.com".into()),
             alt_names: vec![
-                AltName::from_host("example.com"),
+                AltName::from_host("mitmora.com"),
                 AltName::from_host("127.0.0.1"),
             ],
             organization: None,
@@ -327,7 +327,7 @@ mod tests {
             .unwrap()
             .value
             .general_names;
-        assert!(matches!(names[0], GeneralName::DNSName("example.com")));
+        assert!(matches!(names[0], GeneralName::DNSName("mitmora.com")));
         assert!(matches!(names[1], GeneralName::IPAddress(&[127, 0, 0, 1])));
         assert_ne!(
             ca.issue(&spec).unwrap().cert[0],

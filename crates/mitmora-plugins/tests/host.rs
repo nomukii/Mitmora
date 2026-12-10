@@ -114,7 +114,7 @@ async fn hooks_run_in_load_order_for_matching_flows_at_their_stages() {
             list.join(",")
         )
     };
-    let app = hooks(&[hook("app", r#""request""#, "~d example")]);
+    let app = hooks(&[hook("app", r#""request""#, "~d mitmora")]);
     let lib = hooks(&[
         hook("lib", r#""request", "response""#, "~all"),
         hook("unimplemented", r#""request""#, "~all"),
@@ -129,7 +129,7 @@ async fn hooks_run_in_load_order_for_matching_flows_at_their_stages() {
         .build();
     let addon = host.flow_hooks();
 
-    let mut matching = flow("example.com");
+    let mut matching = flow("mitmora.com");
     addon.request(&mut matching).await;
     let tags: Vec<&[u8]> = matching.request.headers.get_all("x-hook").collect();
     assert_eq!(

@@ -60,7 +60,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-MODE-002 | 同时运行多个模式实例（如常规代理 + WireGuard），每个可单独启停 | P0 | M4 |
 | FR-MODE-003 | 上游代理（upstream）：所有流量转发到上游 HTTP 代理，支持上游认证 | P0 | M4 |
 | FR-MODE-004 | 自动链式上游：启用系统代理前若已存在系统代理（如 `127.0.0.1:10809`），可选择把它作为上游，避免断网 | P1 | M7 |
-| FR-MODE-005 | 反向代理（reverse）：`reverse:https://example.com` | P1 | M4 |
+| FR-MODE-005 | 反向代理（reverse）：`reverse:https://mitmora.com` | P1 | M4 |
 | FR-MODE-006 | SOCKS5 代理 | P1 | M4 |
 | FR-MODE-007 | WireGuard 模式：复用 mitmproxy_rs；界面显示客户端配置二维码 | P0 | M8 |
 | FR-MODE-008 | WireGuard 绑定地址选择：列出本机局域网地址（带默认网关的排前），默认只监听选中地址；监听所有网卡时提示“开着全局 VPN 时手机可能收不到回应” | P0 | M8 |

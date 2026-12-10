@@ -174,12 +174,12 @@ mod tests {
         assert!(is_loopback_host("127.0.0.1:8000"));
         assert!(is_loopback_host("localhost:8000"));
         assert!(is_loopback_host("[::1]:8000"));
-        assert!(!is_loopback_host("evil.example:8000"));
+        assert!(!is_loopback_host("evil.mitmora:8000"));
         assert!(!is_loopback_host("127.0.0.1.evil.com"));
 
         assert!(is_loopback_origin("http://127.0.0.1:8000"));
         assert!(is_loopback_origin("http://localhost:3000"));
-        assert!(!is_loopback_origin("https://evil.example"));
+        assert!(!is_loopback_origin("https://evil.mitmora"));
         assert!(!is_loopback_origin("null"));
     }
 

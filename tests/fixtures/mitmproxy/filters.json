@@ -8,20 +8,20 @@
     50000
    ],
    "server": [
-    "example.com",
+    "mitmora.com",
     80
    ],
    "request": {
     "method": "GET",
     "scheme": "http",
-    "host": "example.com",
+    "host": "mitmora.com",
     "port": 80,
     "path": "/index.html?q=1",
     "http_version": "HTTP/1.1",
     "headers": [
      [
       "Host",
-      "example.com"
+      "mitmora.com"
      ],
      [
       "User-Agent",
@@ -470,14 +470,14 @@
    ]
   },
   {
-   "expression": "example",
+   "expression": "mitmora",
    "valid": true,
    "matches": [
     "html"
    ]
   },
   {
-   "expression": "~u example.com",
+   "expression": "~u mitmora.com",
    "valid": true,
    "matches": [
     "html"
@@ -513,7 +513,7 @@
    ]
   },
   {
-   "expression": "~d example.com",
+   "expression": "~d mitmora.com",
    "valid": true,
    "matches": [
     "html"
@@ -586,7 +586,7 @@
    ]
   },
   {
-   "expression": "~h 'host: example.com'",
+   "expression": "~h 'host: mitmora.com'",
    "valid": true,
    "matches": [
     "html"
@@ -814,7 +814,7 @@
    ]
   },
   {
-   "expression": "~dst example.com:80",
+   "expression": "~dst mitmora.com:80",
    "valid": true,
    "matches": [
     "html"
@@ -992,7 +992,7 @@
    ]
   },
   {
-   "expression": "~m GET ~d example",
+   "expression": "~m GET ~d mitmora",
    "valid": true,
    "matches": [
     "html"
@@ -1035,7 +1035,7 @@
    "matches": []
   },
   {
-   "expression": "(~d example | ~d cdn) & ~s",
+   "expression": "(~d mitmora | ~d cdn) & ~s",
    "valid": true,
    "matches": [
     "html",
@@ -1062,7 +1062,7 @@
    ]
   },
   {
-   "expression": "~u \"example\\.com\"",
+   "expression": "~u \"mitmora\\.com\"",
    "valid": true,
    "matches": [
     "html"

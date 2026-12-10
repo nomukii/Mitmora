@@ -85,8 +85,8 @@ proptest! {
 
 #[test]
 fn proxy_request_head_snapshot() {
-    let raw = b"POST http://example.com:8080/api?q=1 HTTP/1.1\r\n\
-        Host: example.com:8080\r\n\
+    let raw = b"POST http://mitmora.com:8080/api?q=1 HTTP/1.1\r\n\
+        Host: mitmora.com:8080\r\n\
         Content-Length: 4\r\n\
         X-Folded: a\r\n b\r\n\r\nbody";
     let HeadScan::Complete { start, end } = scan_head(raw, 1024).unwrap() else {

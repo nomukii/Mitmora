@@ -9,8 +9,8 @@
 //! - `Max-Age` takes precedence over `Expires`, and dates are parsed with the RFC 6265
 //!   algorithm;
 //! - a `Domain` attribute matches the domain and its subdomains, with or without a leading
-//!   dot (mitmproxy uses `http.cookiejar` rules, under which `Domain=example.com` does not
-//!   match `www.example.com`).
+//!   dot (mitmproxy uses `http.cookiejar` rules, under which `Domain=mitmora.com` does not
+//!   match `www.mitmora.com`).
 
 use std::net::IpAddr;
 use std::sync::Mutex;
@@ -282,14 +282,14 @@ mod tests {
 
     #[test]
     fn domains_match_themselves_and_subdomains() {
-        assert!(domain_match("example.com", "example.com"));
-        assert!(domain_match("www.Example.com", ".example.com"));
-        assert!(domain_match("a.b.example.com", "example.com"));
-        assert!(!domain_match("badexample.com", "example.com"));
-        assert!(!domain_match("example.com", "www.example.com"));
+        assert!(domain_match("mitmora.com", "mitmora.com"));
+        assert!(domain_match("www.Mitmora.com", ".mitmora.com"));
+        assert!(domain_match("a.b.mitmora.com", "mitmora.com"));
+        assert!(!domain_match("badmitmora.com", "mitmora.com"));
+        assert!(!domain_match("mitmora.com", "www.mitmora.com"));
         assert!(!domain_match("1.2.3.4", "2.3.4"));
         assert!(domain_match("1.2.3.4", "1.2.3.4"));
-        assert!(!domain_match("中example.com", "example.com"));
+        assert!(!domain_match("中mitmora.com", "mitmora.com"));
     }
 
     #[test]
@@ -297,11 +297,11 @@ mod tests {
         fn parse(field: &str) -> Option<SetCookie<'_>> {
             SetCookie::parse(field, 1000.0)
         }
-        let cookie = parse("id = a=b ; DOMAIN=.Example.com; path=/x; Max-Age=0").unwrap();
+        let cookie = parse("id = a=b ; DOMAIN=.Mitmora.com; path=/x; Max-Age=0").unwrap();
         assert_eq!((cookie.name, cookie.value), ("id", "a=b"));
         assert_eq!(
             (cookie.domain, cookie.path),
-            (Some("Example.com"), Some("/x"))
+            (Some("Mitmora.com"), Some("/x"))
         );
         assert!(cookie.expired);
         let expired = "s=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT";

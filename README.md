@@ -27,8 +27,8 @@ cargo run -p mitmora-cli -- run --mcp                   # 同时开启内置 MCP
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # 换端口，同时打印头部
 cargo run -p mitmora-cli -- run -w capture.mitm         # 抓包并逐条写入新文件
 cargo run -p mitmora-cli -- run -r capture.mitm         # 离线读取并打印，随后退出
-curl -x http://127.0.0.1:8080 http://example.com/
-curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
+curl -x http://127.0.0.1:8080 http://mitmora.com/
+curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://mitmora.com/
 ```
 
 浏览器或手机经代理访问 `http://mitmora.local/` 可打开证书下载页下载 `.pem`/`.cer` 根证书（同时静默兼容 `mitm.it`）。
@@ -59,15 +59,15 @@ Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION
 代理模式与 mitmproxy 的 `--mode` 写法相同，可重复以同时运行多个（每个模式一个监听端口）：
 `-m regular`（默认，8080）、`-m socks5`（默认 1080）、`-m upstream:http://127.0.0.1:10809`
 （所有流量经上游代理，认证用 `--set upstream_auth=用户:密码`）、
-`-m reverse:https://example.com@8443`（反向代理）、`-m regular@8081 -m socks5@127.0.0.1:1081`。
+`-m reverse:https://mitmora.com@8443`（反向代理）、`-m regular@8081 -m socks5@127.0.0.1:1081`。
 
 改写规则与 mitmproxy 写法相同（`/` 可换成任意分隔符，过滤表达式可省略）：
 
 ```powershell
-mitmora run --map-local "|example.com/static|D:\site" `
-  -M "|^https://api\.example\.com/|http://localhost:3000/" `
+mitmora run --map-local "|mitmora.com/static|D:\site" `
+  -M "|^https://api\.mitmora\.com/|http://localhost:3000/" `
   -H "/~q/X-Debug/1" -B "/~s/foo/bar" `
-  --set "block_list=/~d ads.example/404" --anticache --anticomp --stickycookie "~d example.com"
+  --set "block_list=/~d ads.mitmora.com/404" --anticache --anticomp --stickycookie "~d mitmora.com"
 ```
 
 ## 从源码构建

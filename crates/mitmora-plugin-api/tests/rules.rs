@@ -30,20 +30,20 @@ fn issues(rules: Value) -> Vec<String> {
 #[test]
 fn a_rule_pack_is_a_resource_plugin_with_typed_rules() {
     let descriptor = pack(json!([
-        { "id": "user", "type": "mapLocal", "match": "~d api.example.com",
+        { "id": "user", "type": "mapLocal", "match": "~d api.mitmora.com",
           "url": "/user$", "file": "responses/user.json" },
         { "id": "staging", "type": "mapRemote", "url": "^https://api\\.", "replacement": "https://staging." },
         { "id": "debug", "type": "modifyHeaders", "name": "X-Debug", "value": "1" },
         { "id": "strip", "type": "modifyHeaders", "name": "Server" },
         { "id": "body", "type": "modifyBody", "pattern": "a.b", "file": "body.txt" },
-        { "id": "ads", "type": "block", "match": "~d ads.example.com", "status": 444 },
+        { "id": "ads", "type": "block", "match": "~d ads.mitmora.com", "status": 444 },
     ]))
     .unwrap();
     assert_eq!(descriptor.kind(), PluginKind::Resource);
     let rules = descriptor.rules();
     assert_eq!(rules.len(), 6);
     assert_eq!(rules[0].id.as_str(), "user");
-    assert_eq!(rules[0].filter.as_deref(), Some("~d api.example.com"));
+    assert_eq!(rules[0].filter.as_deref(), Some("~d api.mitmora.com"));
     let RuleAction::MapLocal { url, file } = &rules[0].action else {
         panic!("{:?}", rules[0].action);
     };

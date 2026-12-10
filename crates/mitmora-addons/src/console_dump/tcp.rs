@@ -47,7 +47,7 @@ mod tests {
     fn tcp_flow() -> TcpFlow {
         let http = flow(None);
         let mut flow = TcpFlow::new(http.client_conn, http.server_conn, 0.0);
-        flow.server_conn.address = Some(("example.com".into(), 25));
+        flow.server_conn.address = Some(("mitmora.com".into(), 25));
         flow
     }
 
@@ -61,7 +61,7 @@ mod tests {
         });
         assert_eq!(
             dump(3).format_tcp_message(&flow),
-            ["127.0.0.1:59519 -> tcp -> example.com:25", "    EHLO x"]
+            ["127.0.0.1:59519 -> tcp -> mitmora.com:25", "    EHLO x"]
         );
         assert_eq!(dump(1).format_tcp_message(&flow).len(), 1);
     }
@@ -75,7 +75,7 @@ mod tests {
         });
         assert_eq!(
             dump(1).format_tcp_error(&flow),
-            ["Error in TCP connection to example.com:25: connection reset"]
+            ["Error in TCP connection to mitmora.com:25: connection reset"]
         );
     }
 }

@@ -37,16 +37,16 @@ fn request(method: &str, url: &str) -> Request {
 fn sample_flow() -> HttpFlow {
     let mut request = request(
         "POST",
-        "https://api.example.com/v1/items?q=%E4%B8%AD+1&page=2",
+        "https://api.mitmora.com/v1/items?q=%E4%B8%AD+1&page=2",
     );
-    request.headers.append("Host", "api.example.com");
+    request.headers.append("Host", "api.mitmora.com");
     request.headers.append("Cookie", "sid=abc; theme=dark");
     request
         .headers
         .append("Content-Type", "application/x-www-form-urlencoded");
     request.set_body(Bytes::from_static(b"name=a+b&n=1"));
 
-    let mut server = ServerConn::new(Some(("api.example.com".into(), 443)));
+    let mut server = ServerConn::new(Some(("api.mitmora.com".into(), 443)));
     server.peername = Some(SocketAddr::from(([93, 184, 216, 34], 443)));
     server.timestamp_start = Some(T0 - 0.050);
     server.timestamp_tcp_setup = Some(T0 - 0.020);
@@ -217,10 +217,10 @@ fn import_tolerates_files_from_other_tools() {
             "time": 50,
             "request": {
                 "method": "GET",
-                "url": "https://cdn.example.com/a.png",
+                "url": "https://cdn.mitmora.com/a.png",
                 "httpVersion": "http/2.0",
                 "headers": [
-                    {"name": ":authority", "value": "cdn.example.com"},
+                    {"name": ":authority", "value": "cdn.mitmora.com"},
                     {"name": ":method", "value": "GET"},
                     ["accept", "image/*"]
                 ]
@@ -251,7 +251,7 @@ fn import_tolerates_files_from_other_tools() {
         .collect();
     assert_eq!(names, [b"accept".to_vec()]);
     assert!(flow.request.is_http2());
-    assert_eq!(flow.request.pretty_host(), "cdn.example.com");
+    assert_eq!(flow.request.pretty_host(), "cdn.mitmora.com");
     let response = flow.response.as_ref().unwrap();
     assert_eq!(response.body.as_bytes(), [0x89, 0x50, 0x4e]);
     assert!(!response.headers.contains("content-encoding"));

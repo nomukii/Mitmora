@@ -1,6 +1,6 @@
 //! mitmproxy flow filter expressions for Mitmora (layer L1, FR-VIEW-005).
 //!
-//! Parses expressions such as `~d example.com & !~c 200` and matches flows. Syntax errors carry
+//! Parses expressions such as `~d mitmora.com & !~c 200` and matches flows. Syntax errors carry
 //! their position. Used by the flow list, rules, plugin `match` declarations and MCP.
 //!
 //! Behaviour ported from mitmproxy `flowfilter.py` (v12.2.3, MIT); the compatibility tests

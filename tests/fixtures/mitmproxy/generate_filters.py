@@ -24,11 +24,11 @@ FLOWS = [
     {
         "name": "html",
         "client": ["127.0.0.1", 50000],
-        "server": ["example.com", 80],
+        "server": ["mitmora.com", 80],
         "request": {
-            "method": "GET", "scheme": "http", "host": "example.com", "port": 80,
+            "method": "GET", "scheme": "http", "host": "mitmora.com", "port": 80,
             "path": "/index.html?q=1", "http_version": "HTTP/1.1",
-            "headers": [["Host", "example.com"], ["User-Agent", "curl/8.0"]],
+            "headers": [["Host", "mitmora.com"], ["User-Agent", "curl/8.0"]],
             "content": "",
         },
         "response": {
@@ -152,11 +152,11 @@ EXPRESSIONS = [
     # Status codes.
     "~c 200", "~c 404", "~c 0201", "~c 99999999999999999999", "~c 200x",
     # URLs, domains, methods.
-    "example", "~u example.com", "~u ^https://", "~u \\.js$", "~u /v1/users$", "~u 'q=1'",
-    "~d example.com", "~d ^cdn\\.test$", "~d 10\\.1\\.1\\.1", "~d API.TEST", "~d down",
+    "mitmora", "~u mitmora.com", "~u ^https://", "~u \\.js$", "~u /v1/users$", "~u 'q=1'",
+    "~d mitmora.com", "~d ^cdn\\.test$", "~d 10\\.1\\.1\\.1", "~d API.TEST", "~d down",
     "~m GET", "~m ^p", "~m put", "~m '^(GET|POST)$'",
     # Headers and content types.
-    "~h 'host: example.com'", "~h ^server", "~hq user-agent", "~hs nginx", "~hq nginx",
+    "~h 'host: mitmora.com'", "~h ^server", "~hq user-agent", "~hs nginx", "~hq nginx",
     "~h 'content-type: image'", "~t json", "~tq json", "~ts json", "~t html", "~ts octet",
     "~tq octet", "~t '^image/png$'",
     # Bodies and messages.
@@ -164,7 +164,7 @@ EXPRESSIONS = [
     "~b 张三", "~bq '\\x00\\x01'", "~b EHLO", "~bq EHLO", "~bs EHLO", "~bs ready",
     "~b 'world</html>$'", "~b ''", "~bq ''",
     # Addresses.
-    "~src 127.0.0.1", "~src ^::1:", "~src :50000$", "~dst example.com:80",
+    "~src 127.0.0.1", "~src ^::1:", "~src :50000$", "~dst mitmora.com:80",
     "~dst mail", "~dst ':25$'",
     # Marker, comment, metadata.
     "~marker star", "~marker ^$", "~comment user", "~comment '^second'", "~meta .*",
@@ -172,10 +172,10 @@ EXPRESSIONS = [
     # Operators.
     "!~s", "!!~q", "! ~e", "~q & ~e", "~q | ~tcp", "~s & !~c 200", "~d test & ~m GET | ~tcp",
     "~d test & (~m GET | ~tcp)", "~q | ~s ~e", "~h host ~c 200", "!(~s)", "(~d a & ~m p)",
-    "~m GET ~d example", "foo bar", "~d a&~q", "a|b", "&x", "~q & &x", "a!b",
-    "(~d example | ~d cdn) & ~s", "~tcp & ~b ready", "~http & !~websocket",
+    "~m GET ~d mitmora", "foo bar", "~d a&~q", "a|b", "&x", "~q & &x", "a!b",
+    "(~d mitmora | ~d cdn) & ~s", "~tcp & ~b ready", "~http & !~websocket",
     # Quoting.
-    "~u \"example\\.com\"", "~u 'index\\.html'", "~d \"API\\.TEST\"", "~b \"hello\\tworld\"",
+    "~u \"mitmora\\.com\"", "~u 'index\\.html'", "~d \"API\\.TEST\"", "~b \"hello\\tworld\"",
     "~b 'hello world'", "~h \"agent: curl\"", "~u '\\\\.js'",
     # Rejected by mitmproxy.
     "", " ", "~", "~xx", "~h", "~c", "~c abc", "~dfoo", "~c200", "~d (a)", "~u a)", "(~q",

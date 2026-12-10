@@ -46,14 +46,14 @@ fn issues(changes: Value) -> Vec<String> {
 #[test]
 fn a_script_plugin_with_a_flow_hook_is_read_completely() {
     let plugin = parse(json!({
-        "author": { "name": "Jane", "url": "https://example.com" },
+        "author": { "name": "Jane", "url": "https://mitmora.com" },
         "description": "Fakes API answers",
         "main": "dist/index.js",
-        "permissions": { "flows": "write", "fetch": ["api.example.com"] },
+        "permissions": { "flows": "write", "fetch": ["api.mitmora.com"] },
         "depends": [{ "id": "com.mitmora.base", "version": ">=2", "optional": true }],
         "extensions": {
             "mitmora.flowHook": [
-                { "id": "fake", "hooks": ["requestHeaders", "response"], "match": "~d example.com" }
+                { "id": "fake", "hooks": ["requestHeaders", "response"], "match": "~d mitmora.com" }
             ]
         },
         "actions": [
@@ -73,7 +73,7 @@ fn a_script_plugin_with_a_flow_hook_is_read_completely() {
     assert!(plugin.depends()[0].optional);
     let hook = &plugin.flow_hooks()[0];
     assert_eq!(hook.hooks, [HookName::RequestHeaders, HookName::Response]);
-    assert_eq!(hook.filter, "~d example.com");
+    assert_eq!(hook.filter, "~d mitmora.com");
     let shortcut = plugin.actions()[0].shortcut.as_ref().unwrap();
     assert_eq!(shortcut.to_string(), "Ctrl+Alt+F");
     assert!(plugin.check_compatibility(&API_VERSION).is_ok());
@@ -92,7 +92,7 @@ fn plugins_without_a_script_are_resource_plugins() {
 
 #[test]
 fn malformed_values_report_their_line_and_column() {
-    let json = "{\n  \"id\": \"Com.Example\",\n  \"name\": \"x\"\n}";
+    let json = "{\n  \"id\": \"Com.Mitmora\",\n  \"name\": \"x\"\n}";
     let Err(Error::Syntax {
         line,
         column,
@@ -103,7 +103,7 @@ fn malformed_values_report_their_line_and_column() {
     };
     assert_eq!((line, column), (2, 21));
     assert!(
-        message.starts_with("invalid plugin id `Com.Example`"),
+        message.starts_with("invalid plugin id `Com.Mitmora`"),
         "{message}"
     );
 

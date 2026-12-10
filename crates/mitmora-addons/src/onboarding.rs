@@ -188,7 +188,7 @@ mod tests {
         addon.request(&mut legacy).await;
         assert_eq!(legacy.response.as_ref().unwrap().status_code, 200);
 
-        let mut other = make_flow("example.com", "/");
+        let mut other = make_flow("mitmora.com", "/");
         addon.request(&mut other).await;
         assert!(other.response.is_none());
     }

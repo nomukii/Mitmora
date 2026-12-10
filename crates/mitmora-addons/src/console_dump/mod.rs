@@ -353,14 +353,14 @@ mod tests {
     pub(super) fn flow(response: Option<Response>) -> HttpFlow {
         let peer: SocketAddr = "127.0.0.1:59519".parse().unwrap();
         let request = mitmora_model::Request {
-            host: "example.com".into(),
+            host: "mitmora.com".into(),
             port: 80,
             method: "GET".into(),
             scheme: "http".into(),
             authority: "".into(),
             path: "/".into(),
             http_version: "HTTP/1.1".into(),
-            headers: [("Host", "example.com")].into_iter().collect(),
+            headers: [("Host", "mitmora.com")].into_iter().collect(),
             body: Default::default(),
             trailers: None,
             stream: false,
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "127.0.0.1:59519: GET http://example.com/",
+                "127.0.0.1:59519: GET http://mitmora.com/",
                 "              << 304 Not Modified 0b"
             ]
         );
@@ -409,8 +409,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "127.0.0.1:59519: GET http://example.com/",
-                "    Host: example.com",
+                "127.0.0.1:59519: GET http://mitmora.com/",
+                "    Host: mitmora.com",
                 " << boom\u{fffd}[2J"
             ]
         );

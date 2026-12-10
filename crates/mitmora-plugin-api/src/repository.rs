@@ -119,14 +119,14 @@ mod tests {
                     "name": "API Mock",
                     "version": "1.2.0",
                     "apiVersion": "^1",
-                    "downloadUrl": "https://example.com/mock-1.2.0.mitmora-plugin"
+                    "downloadUrl": "https://mitmora.com/mock-1.2.0.mitmora-plugin"
                 },
                 {
                     "id": "com.mitmora.future",
                     "name": "Future",
                     "version": "2.0.0",
                     "apiVersion": "^2",
-                    "downloadUrl": "https://example.com/future.mitmora-plugin"
+                    "downloadUrl": "https://mitmora.com/future.mitmora-plugin"
                 }
             ]
         }"#;

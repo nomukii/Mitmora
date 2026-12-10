@@ -104,9 +104,9 @@ mod tests {
             name: "ignore_hosts".into(),
         });
         bus.publish(BusEvent::TlsHandshakeFailed {
-            host: "pinned.example.com".into(),
+            host: "pinned.mitmora.com".into(),
             port: 443,
-            sni: Some("pinned.example.com".into()),
+            sni: Some("pinned.mitmora.com".into()),
             error: "certificate unknown".into(),
             timestamp: 1.0,
         });
@@ -121,7 +121,7 @@ mod tests {
         ));
         assert!(matches!(
             rx1.try_recv(),
-            Ok(BusEvent::TlsHandshakeFailed { host, port: 443, .. }) if host == "pinned.example.com"
+            Ok(BusEvent::TlsHandshakeFailed { host, port: 443, .. }) if host == "pinned.mitmora.com"
         ));
     }
 }

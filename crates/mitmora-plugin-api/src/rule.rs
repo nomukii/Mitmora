@@ -3,12 +3,12 @@
 //!
 //! ```json
 //! "mitmora.rule": [
-//!   { "id": "mock-user", "type": "mapLocal", "match": "~d api.example.com",
+//!   { "id": "mock-user", "type": "mapLocal", "match": "~d api.mitmora.com",
 //!     "url": "/user$", "file": "responses/user.json" },
 //!   { "id": "staging", "type": "mapRemote",
-//!     "url": "^https://api\\.example\\.com/", "replacement": "https://staging.example.com/" },
+//!     "url": "^https://api\\.mitmora\\.com/", "replacement": "https://staging.mitmora.com/" },
 //!   { "id": "debug", "type": "modifyHeaders", "name": "X-Debug", "value": "1" },
-//!   { "id": "no-ads", "type": "block", "match": "~d ads.example.com", "status": 404 }
+//!   { "id": "no-ads", "type": "block", "match": "~d ads.mitmora.com", "status": 404 }
 //! ]
 //! ```
 //!

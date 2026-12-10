@@ -74,7 +74,7 @@ async fn plain_http_through_socks_is_recorded() {
 
     for _ in 0..2 {
         client
-            .send(b"GET /socks HTTP/1.1\r\nHost: example.com\r\n\r\n")
+            .send(b"GET /socks HTTP/1.1\r\nHost: mitmora.com\r\n\r\n")
             .await;
         let response = client.response("GET").await;
         assert_eq!(response.body.as_bytes(), b"via socks");

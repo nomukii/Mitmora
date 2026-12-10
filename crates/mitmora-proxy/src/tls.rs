@@ -76,14 +76,14 @@ mod tests {
         let hello = ClientHello {
             legacy_version: 0x0303,
             cipher_suites: vec![0x1301, 0x1a1a],
-            server_name: Some("example.com".to_owned()),
+            server_name: Some("mitmora.com".to_owned()),
             alpn_protocols: vec![b"h2".to_vec()],
             supported_versions: vec![0x0304],
         };
         let info = offered(&hello);
         assert_eq!(info.cipher_list, ["TLS13_AES_128_GCM_SHA256", "0x1a1a"]);
         assert_eq!(info.alpn_offers, [Bytes::from_static(b"h2")]);
-        assert_eq!(info.sni.as_deref(), Some("example.com"));
+        assert_eq!(info.sni.as_deref(), Some("mitmora.com"));
         assert!(!info.established());
     }
 }

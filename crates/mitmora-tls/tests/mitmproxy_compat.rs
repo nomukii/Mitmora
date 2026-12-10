@@ -37,8 +37,8 @@ fn certificates_issued_by_a_mitmproxy_ca_are_trusted_by_its_clients() {
     let ca = load_fixture();
     let issued = ca
         .issue(&LeafSpec {
-            common_name: Some("example.com".into()),
-            alt_names: vec![AltName::from_host("example.com")],
+            common_name: Some("mitmora.com".into()),
+            alt_names: vec![AltName::from_host("mitmora.com")],
             organization: None,
         })
         .unwrap();
@@ -49,11 +49,11 @@ fn certificates_issued_by_a_mitmproxy_ca_are_trusted_by_its_clients() {
     let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
         .build()
         .unwrap();
-    let name = ServerName::try_from("example.com").unwrap();
+    let name = ServerName::try_from("mitmora.com").unwrap();
     verifier
         .verify_server_cert(&issued.cert[0], &[], &name, &[], UnixTime::now())
         .unwrap();
-    let other = ServerName::try_from("other.example").unwrap();
+    let other = ServerName::try_from("other.mitmora").unwrap();
     assert!(
         verifier
             .verify_server_cert(&issued.cert[0], &[], &other, &[], UnixTime::now())

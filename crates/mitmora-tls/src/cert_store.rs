@@ -90,30 +90,30 @@ mod tests {
     #[test]
     fn certificates_are_cached_per_spec() {
         let store = CertStore::new(CertificateAuthority::generate("test").unwrap());
-        let first = store.certificate(&spec("a.example")).unwrap();
+        let first = store.certificate(&spec("a.mitmora")).unwrap();
         assert!(Arc::ptr_eq(
             &first,
-            &store.certificate(&spec("a.example")).unwrap()
+            &store.certificate(&spec("a.mitmora")).unwrap()
         ));
         assert!(!Arc::ptr_eq(
             &first,
-            &store.certificate(&spec("b.example")).unwrap()
+            &store.certificate(&spec("b.mitmora")).unwrap()
         ));
     }
 
     #[test]
     fn oldest_certificates_are_evicted_beyond_capacity() {
         let store = CertStore::new(CertificateAuthority::generate("test").unwrap());
-        let first = store.certificate(&spec("host0.example")).unwrap();
+        let first = store.certificate(&spec("host0.mitmora")).unwrap();
         for index in 1..=CAPACITY {
             store
-                .certificate(&spec(&format!("host{index}.example")))
+                .certificate(&spec(&format!("host{index}.mitmora")))
                 .unwrap();
         }
         assert_eq!(store.lock().entries.len(), CAPACITY);
         assert!(!Arc::ptr_eq(
             &first,
-            &store.certificate(&spec("host0.example")).unwrap()
+            &store.certificate(&spec("host0.mitmora")).unwrap()
         ));
     }
 }

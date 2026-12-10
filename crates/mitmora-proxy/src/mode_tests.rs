@@ -18,14 +18,14 @@ fn server(spec: &str, default_scheme: Scheme) -> (Scheme, String, u16) {
 
 #[test]
 fn specs_split_into_mode_data_and_listen_address() {
-    let spec = parse("reverse:https://example.com/@127.0.0.1:443");
+    let spec = parse("reverse:https://mitmora.com/@127.0.0.1:443");
     assert_eq!(
         spec.to_string(),
-        "reverse:https://example.com/@127.0.0.1:443"
+        "reverse:https://mitmora.com/@127.0.0.1:443"
     );
     let server = ServerSpec {
         scheme: Scheme::Https,
-        host: "example.com".into(),
+        host: "mitmora.com".into(),
         port: 443,
     };
     assert_eq!(spec.mode(), &Mode::Reverse(server));
@@ -47,7 +47,7 @@ fn invalid_specs_are_rejected_with_mitmproxy_messages() {
     assert_eq!(error("regular:configuration"), "mode takes no arguments");
     assert_eq!(error("dns:invalid"), "mode takes no arguments");
     assert_eq!(
-        error("upstream:dns://example.com"),
+        error("upstream:dns://mitmora.com"),
         "invalid upstream proxy scheme"
     );
     assert_eq!(
@@ -109,15 +109,15 @@ fn server_specs_parse_like_mitmproxy() {
     let https = Scheme::Https;
     let host = |name: &str| name.to_owned();
     assert_eq!(
-        server("example.com", https),
-        (https, host("example.com"), 443)
+        server("mitmora.com", https),
+        (https, host("mitmora.com"), 443)
     );
     assert_eq!(
-        server("http://example.com", https),
-        (Scheme::Http, host("example.com"), 80)
+        server("http://mitmora.com", https),
+        (Scheme::Http, host("mitmora.com"), 80)
     );
-    let smtp = server("smtp.example.com:25", Scheme::Tcp);
-    assert_eq!(smtp, (Scheme::Tcp, host("smtp.example.com"), 25));
+    let smtp = server("smtp.mitmora.com:25", Scheme::Tcp);
+    assert_eq!(smtp, (Scheme::Tcp, host("smtp.mitmora.com"), 25));
     assert_eq!(
         server("http://127.0.0.1", https),
         (Scheme::Http, host("127.0.0.1"), 80)
@@ -145,14 +145,14 @@ fn invalid_server_specs_are_rejected() {
             .to_string()
     };
     assert_eq!(error(":"), "Invalid server specification: :");
-    assert_eq!(error("ftp://example.com"), "Invalid server scheme: ftp");
+    assert_eq!(error("ftp://mitmora.com"), "Invalid server scheme: ftp");
     assert_eq!(error("$$$"), "Invalid hostname: $$$");
-    assert_eq!(error("example.com:999999"), "Invalid port: 999999");
+    assert_eq!(error("mitmora.com:999999"), "Invalid port: 999999");
     assert_eq!(
-        error("example.com/path"),
-        "Invalid server specification: example.com/path"
+        error("mitmora.com/path"),
+        "Invalid server specification: mitmora.com/path"
     );
     assert_eq!(error("[::1"), "Invalid server specification: [::1");
-    let tcp = ServerSpec::parse("example.com", Scheme::Tcp).unwrap_err();
+    let tcp = ServerSpec::parse("mitmora.com", Scheme::Tcp).unwrap_err();
     assert_eq!(tcp, ModeError::PortMissing);
 }

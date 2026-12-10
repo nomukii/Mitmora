@@ -245,7 +245,7 @@ mod tests {
     fn flow() -> HttpFlow {
         let peer = "127.0.0.1:1".parse().unwrap();
         let request = Request {
-            host: "example.com".into(),
+            host: "mitmora.com".into(),
             port: 80,
             method: Bytes::from_static(b"GET"),
             scheme: Bytes::from_static(b"http"),
@@ -259,7 +259,7 @@ mod tests {
             timestamp_start: None,
             timestamp_end: None,
         };
-        let server = ServerConn::new(Some(("example.com".into(), 80)));
+        let server = ServerConn::new(Some(("mitmora.com".into(), 80)));
         HttpFlow::new(ClientConn::new(peer, peer, 0.0), server, request, 0.0)
     }
 
