@@ -13,6 +13,7 @@ cargo-fuzz = true
 bytes = "1"
 libfuzzer-sys = "0.4"
 mitmora-filter = { path = "../crates/mitmora-filter" }
+mitmora-formats = { path = "../crates/mitmora-formats" }
 mitmora-model = { path = "../crates/mitmora-model" }
 mitmora-proto = { path = "../crates/mitmora-proto" }
 mitmora-tls = { path = "../crates/mitmora-tls" }
@@ -57,6 +58,13 @@ bench = false
 [[bin]]
 name = "filter_parse"
 path = "fuzz_targets/filter_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tnetstring"
+path = "fuzz_targets/tnetstring.rs"
 test = false
 doc = false
 bench = false

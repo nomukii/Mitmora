@@ -3181,6 +3181,7 @@ dependencies = [
  "mitmora-mcp",
  "mitmora-runtime",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -3234,6 +3235,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "flate2",
+ "hickory-proto",
  "insta",
  "mitmora-model",
  "serde",
@@ -3246,6 +3248,7 @@ dependencies = [
 name = "mitmora-mcp"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "http",
  "http-body-util",
@@ -3278,7 +3281,6 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.101.0",
  "winreg",

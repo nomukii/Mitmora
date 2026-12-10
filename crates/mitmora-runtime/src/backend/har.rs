@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::fs::{self, File};
-use std::io::BufWriter;
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use mitmora_formats::har::{BodyReader, HarWriter, from_har};
@@ -11,7 +11,7 @@ use mitmora_model::{Body, Flow, FlowId, Headers};
 use mitmora_store::FlowStore;
 
 use crate::recorder::publish_store_events;
-use crate::service::{HarImportSummary, ServiceError};
+use crate::service::{FlowFileImportSummary, ServiceError};
 use mitmora_plugins::MessageBus;
 
 /// Largest decoded body written to a HAR file. A body that decodes to more (or does not
@@ -67,8 +67,20 @@ pub(crate) fn export(
 }
 
 fn write(store: &FlowStore, ids: &[FlowId], path: &Path) -> std::io::Result<usize> {
+    let mut output = BufWriter::new(File::create(path)?);
+    let count = write_flows(store, ids, &mut output)?;
+    output.flush()?;
+    output.get_ref().sync_all()?;
+    Ok(count)
+}
+
+pub(crate) fn write_flows(
+    store: &FlowStore,
+    ids: &[FlowId],
+    output: &mut dyn Write,
+) -> std::io::Result<usize> {
     let bodies = StoreBodies(store);
-    let mut writer = HarWriter::new(BufWriter::new(File::create(path)?), CREATOR)?;
+    let mut writer = HarWriter::new(output, CREATOR)?;
     for id in ids {
         if let Some(flow) = store.get(*id)
             && let Flow::Http(http) = flow.as_ref()
@@ -76,10 +88,7 @@ fn write(store: &FlowStore, ids: &[FlowId], path: &Path) -> std::io::Result<usiz
             writer.add(http, &bodies)?;
         }
     }
-    let (out, count) = writer.finish()?;
-    out.into_inner()
-        .map_err(std::io::IntoInnerError::into_error)?
-        .sync_all()?;
+    let (_, count) = writer.finish()?;
     Ok(count)
 }
 
@@ -94,11 +103,16 @@ pub(crate) fn import(
     store: &FlowStore,
     bus: &MessageBus,
     path: &Path,
-) -> Result<HarImportSummary, ServiceError> {
-    let read_failed = |error: std::io::Error| {
+) -> Result<FlowFileImportSummary, ServiceError> {
+    let mut input = File::open(path).map_err(|error| {
         ServiceError::new("har_read_failed", format!("{}: {error}", path.display()))
-    };
-    let size = fs::metadata(path).map_err(read_failed)?.len();
+    })?;
+    let size = input
+        .metadata()
+        .map_err(|error| {
+            ServiceError::new("har_read_failed", format!("{}: {error}", path.display()))
+        })?
+        .len();
     if size > MAX_IMPORT_FILE {
         return Err(ServiceError::new(
             "har_too_large",
@@ -108,14 +122,32 @@ pub(crate) fn import(
             ),
         ));
     }
-    let data = fs::read(path).map_err(read_failed)?;
+    read_flows(store, bus, &mut input)
+}
+
+pub(crate) fn read_flows(
+    store: &FlowStore,
+    bus: &MessageBus,
+    input: &mut dyn Read,
+) -> Result<FlowFileImportSummary, ServiceError> {
+    let mut data = Vec::new();
+    let size = input
+        .take(MAX_IMPORT_FILE + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| ServiceError::new("har_read_failed", error.to_string()))?;
+    if size as u64 > MAX_IMPORT_FILE {
+        return Err(ServiceError::new(
+            "har_too_large",
+            "HAR files must be at most 512 MiB",
+        ));
+    }
     let import =
         from_har(&data).map_err(|error| ServiceError::new("har_invalid", error.to_string()))?;
     let imported = import.flows.len();
     for flow in import.flows {
         publish_store_events(bus, store.upsert_with_events(Flow::Http(flow)));
     }
-    Ok(HarImportSummary {
+    Ok(FlowFileImportSummary {
         imported,
         skipped: import.skipped,
     })

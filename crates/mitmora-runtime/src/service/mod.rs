@@ -10,7 +10,8 @@ mod options;
 mod system;
 
 pub use flows::{
-    ContentViewInfo, FlowDiff, FlowPatch, FlowService, HarImportSummary, HeaderDiff, MessagePatch,
+    ContentViewInfo, FlowDiff, FlowFileFormat, FlowFileImportSummary, FlowPatch, FlowService,
+    HeaderDiff, MessagePatch,
 };
 pub use modes::{ModeService, ModeState, ModeStatus};
 pub use options::{

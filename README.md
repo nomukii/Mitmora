@@ -25,6 +25,8 @@ cargo run -p mitmora-desktop                            # 启动原生 egui 桌�
 cargo run -p mitmora-cli -- run                         # 无界面运行，监听 127.0.0.1:8080 并打印流量摘要
 cargo run -p mitmora-cli -- run --mcp                   # 同时开启内置 MCP 服务器（默认 127.0.0.1:8000/mcp，带访问令牌）
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # 换端口，同时打印头部
+cargo run -p mitmora-cli -- run -w capture.mitm         # 抓包并逐条写入新文件
+cargo run -p mitmora-cli -- run -r capture.mitm         # 离线读取并打印，随后退出
 curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
 ```
@@ -33,14 +35,18 @@ curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.p
 
 MCP 服务器选项（桌面版可在「设置 → MCP 服务器」一键开关并复制客户端接入 JSON）：
 `--mcp`、`--mcp-port PORT`（默认 8000，仅监听 `127.0.0.1`）、`--mcp-read-only`（只读模式）、
-`--mcp-token TOKEN`（默认随机生成）、`--mcp-no-token`（关闭令牌，仅限受信任本机环境）。
+`--mcp-token TOKEN`（默认随机生成）、`--mcp-show-config`（输出客户端配置）、
+`--mcp-no-token`（关闭令牌，仅限受信任本机环境）。
 
-外部插件（资源插件与 QuickJS 沙箱脚本插件，桌面版可在「设置 → 插件」与「设置 → 外观」管理）：
+外部插件（资源插件与 QuickJS 沙箱脚本插件，桌面版可在侧栏「插件」页与「设置 → 外观」管理）：
 - 开发模式热重载：`mitmora run --plugin plugins/examples/api-rewrite`
 - 打包 / 预览权限 / 安装 / 卸载 / 列出：`mitmora plugin pack <目录> <输出.mitmora-plugin>`、`inspect`、`install`、`uninstall`、`list`、`exec`
 - TypeScript 类型定义与示例插件位于 `plugins/sdk/` 与 `plugins/examples/`（接口改写脚本、日语语言包、Sunset Dark 主题）。
+- 官方插件仓库：<https://github.com/nomukii/Mitmora-Plugins>，已内置在桌面版的仓库列表中。
 
-HTTPS：首次启动在数据目录（安装版和便携版都是 `%APPDATA%\Mitmora`，CLI 可用 `--data-dir` 指定；早期便携版 exe 同目录 `mitmora-data\` 里的数据会在首次启动时复制过来）生成与 mitmproxy
+桌面版侧栏的「关于」页显示版本号，点击「检查更新」时才会查询 GitHub 的正式版本，不会自动下载或安装。
+
+HTTPS：首次启动在数据目录（安装版和便携版都是 `%APPDATA%\Mitmora`，CLI 可用 `--data-dir` 指定）生成与 mitmproxy
 格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer` 及 `.p12`）；如果 `~/.mitmproxy` 里已有
 mitmproxy 的 CA，会复制过来继续用（原文件不动）。桌面版可在「设置 → 系统集成」一键安装/卸载当前用户根证书、开关系统代理（自动记录原设置并在异常退出时恢复，检测到已有上游代理时支持一键串联）及重新打开首次使用引导；命令行可用 `mitmora cert status|path|export|install|uninstall` 与 `mitmora selftest`。
 Windows 自带的 curl 对没有吊销信息的 CA 会报 `CERT_TRUST_REVOCATION_STATUS_UNKNOWN`，需加 `--ssl-no-revoke`。
@@ -79,6 +85,8 @@ cargo xtask checksums target/dist
 ```
 
 ## 文档
+
+- [使用指南](docs/user-guide.md)
 
 - [需求](docs/REQUIREMENTS.md)
 - [架构](docs/ARCHITECTURE.md)

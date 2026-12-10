@@ -179,8 +179,10 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 
 ### L1 `mitmora-formats`
 
-- `mitm`：tnetstring 编解码 + 流量结构与 mitmproxy 字典格式互转（`FLOW_FORMAT_VERSION` 对齐 12.x）
-  + 旧版本升级链（按需移植 `io/compat.py`）。
+- `mitm`：按条读写 mitmproxy 12.x 的 tnetstring 格式（`FLOW_FORMAT_VERSION = 21`），保留原始 HTTP
+  包体、头部、WebSocket 消息和连接信息，并转换 TCP、UDP 和 DNS 流量。mitmproxy 的 DNS 记录只存一轮
+  请求与响应。包含多轮或无法解析包的 DNS 会话用 UDP 记录保存所有数据报。导入生成历史快照。
+  对照夹具由 `tests/fixtures/mitmproxy/generate_mitm.py` 双向验证。
 - `har`：HAR 1.2 导入/导出。`to_har(flows, creator, &dyn BodyReader)` / `from_har(bytes) -> HarImport { flows, skipped }`；
   包体解码与读取落盘包体由上层实现 `BodyReader`（本 crate 不做 IO）。与 mitmproxy 的差异见模块文档；
   对照夹具由 `tests/fixtures/mitmproxy/generate_har.py` 用真实 mitmproxy 生成，双向验证。
@@ -390,6 +392,8 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 - 工具与 mitmproxy-MCP `addon.py` 对齐（REQUIREMENTS FR-MCP-002），每个工具是 `FlowService` 等服务
   接口上的一层薄包装；只读模式只注册查询工具；`set_option` 使用 `OptionService` 的禁止名单。
 - 桌面版和 CLI 都可以开启；界面里的操作和 MCP 的操作走同一个服务层，结果互相可见。
+- `export_flows` 和 `import_flows` 支持 `mitm` 和 `har`。文件通过 `data_base64` 传输，单文件解码
+  上限 16 MiB。导出可按流量 ID 选择或按过滤表达式筛选。导入会写入当前会话，仅在可写模式开放。
 - 本身是一个内置插件（ADR-0010，由 apps 注册）：除自带工具外，把所有插件的 `mitmora.mcpTool`/`mcpPrompt`/
   `mcpResource` 扩展暴露给 MCP 客户端。
 
@@ -397,6 +401,7 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
 
 - `mitmora-cli`（`mitmora.exe`）：`clap` 解析命令行，初始化 `tracing`，构建 runtime，按参数启动
   MCP，前台运行直到 Ctrl+C，退出时恢复系统代理。子命令：`run`、`cert`、`selftest`、`redirector`（内部用）。
+  `run -r` 离线读取，并可用 `--mcp` 提供已导入的会话。`run -w` 将完成的记录逐条写入新的 `.mitm` 文件。
 - `mitmora-desktop`（`Mitmora.exe`；Cargo 二进制名为 `mitmora-desktop`，避免非 snake_case 的 crate 名，
   打包时改名）：初始化日志，构建 runtime，按设置启动 MCP，从 `mitmora-platform` 取字体路径和单实例锁，
   调用 `mitmora-ui` 打开窗口；托盘、关闭到托盘。**不实现任何业务逻辑**。
@@ -483,7 +488,7 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 
 - **配置**：`config.toml` 存数据目录；只保存与默认值不同的选项；规则（map_local 等）分文件存储。
 - **数据目录**：便携版和安装版都是 `%APPDATA%\Mitmora\`（非 Windows 为 `~/.mitmora`）；
-  CLI 可用 `--data-dir` 覆盖。早期便携版 exe 同目录的 `mitmora-data\` 首次启动时复制过来一次（见 PACKAGING.md §1）。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
+  CLI 可用 `--data-dir` 覆盖。目录内：`config.toml`、`mitmproxy-ca*.pem`、`wireguard.conf`、`logs/`、
   `sessions/`、`bin/`（释放的驱动）、`proxy-restore.json`。
 - **错误展示**：服务层错误带稳定的错误码（`snake_case` 字符串）和可本地化的消息参数，界面按错误码翻译。
 - **国际化**：后端不产出界面文案，只产出错误码和参数；界面（`mitmora-ui`）负责翻译。CLI 输出用英文。

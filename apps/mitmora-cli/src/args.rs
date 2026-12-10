@@ -169,6 +169,12 @@ pub(crate) struct RunArgs {
     /// ~/.mitmora elsewhere).
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
+    /// Read a mitmproxy flow file offline. With --mcp, keep the imported session available.
+    #[arg(short = 'r', long = "read-file", value_name = "FILE")]
+    read_file: Option<PathBuf>,
+    /// Save completed flows to a new mitmproxy flow file as they finish.
+    #[arg(short = 'w', long = "write-file", value_name = "FILE")]
+    write_file: Option<PathBuf>,
     /// Set an option, e.g. `--set body_size_limit=10m`. May be repeated; list options such as
     /// `ignore_hosts` collect every value.
     #[arg(short = 's', long = "set", value_name = "OPTION=VALUE")]
@@ -185,6 +191,9 @@ pub(crate) struct RunArgs {
     /// Enable the embedded MCP Streamable HTTP server on 127.0.0.1 (FR-MCP-001).
     #[arg(long)]
     mcp: bool,
+    /// Print the MCP client configuration once, including the bearer token when enabled.
+    #[arg(long, requires = "mcp")]
+    mcp_show_config: bool,
     /// Port for the MCP server (default 8000; always binds to 127.0.0.1).
     #[arg(long, default_value_t = 8000, value_name = "PORT")]
     mcp_port: u16,
@@ -211,10 +220,13 @@ pub(crate) struct Settings {
     pub(crate) dump: DumpOptions,
     /// The `--data-dir` override.
     pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) read_file: Option<PathBuf>,
+    pub(crate) write_file: Option<PathBuf>,
     /// Development plugin directories passed via `--plugin <dir>`.
     pub(crate) dev_plugins: Vec<PathBuf>,
     /// MCP server configuration when `--mcp` is set.
     pub(crate) mcp: Option<McpConfig>,
+    pub(crate) mcp_show_config: bool,
 }
 
 impl RunArgs {
@@ -281,8 +293,11 @@ impl RunArgs {
             rules,
             dump,
             data_dir: self.data_dir,
+            read_file: self.read_file,
+            write_file: self.write_file,
             dev_plugins: self.plugin,
             mcp,
+            mcp_show_config: self.mcp_show_config,
         })
     }
 }

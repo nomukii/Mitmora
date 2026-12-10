@@ -8,7 +8,8 @@ mod args;
 mod output;
 mod paths;
 
-use std::io::Write as _;
+use std::fs::File;
+use std::io::{BufReader, Seek as _, Write as _};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,9 +18,10 @@ use anyhow::Context as _;
 use clap::Parser as _;
 use mitmora_mcp::McpPlugin;
 use mitmora_runtime::{
-    CaSource, ConsoleConfig, DataPaths, ModeService, PluginId, PluginService, Runtime,
-    RuntimeConfig, SystemService, default_cert_trust, inspect_archive, install_from_archive,
-    install_from_dir, pack_plugin, run_selftest, uninstall_plugin,
+    CaSource, ConsoleConfig, ConsoleDump, DataPaths, FlowFileFormat, FlowRecording, FlowService,
+    ModeService, PluginId, PluginService, Runtime, RuntimeConfig, SystemService,
+    default_cert_trust, inspect_archive, install_from_archive, install_from_dir, pack_plugin,
+    read_mitm_flow, run_selftest, uninstall_plugin,
 };
 
 use crate::args::{
@@ -40,6 +42,37 @@ async fn main() -> anyhow::Result<()> {
 
 async fn run(args: RunArgs) -> anyhow::Result<()> {
     let settings = args.into_settings()?;
+    let mut input = settings
+        .read_file
+        .as_ref()
+        .map(|path| {
+            File::open(path)
+                .map(BufReader::new)
+                .with_context(|| format!("cannot open capture {}", path.display()))
+        })
+        .transpose()?;
+    let recording = settings
+        .write_file
+        .as_ref()
+        .map(|path| {
+            FlowRecording::create(path)
+                .map(Arc::new)
+                .with_context(|| format!("cannot create capture {}", path.display()))
+        })
+        .transpose()?;
+    if let Some(input) = &mut input {
+        let console = ConsoleDump::new(settings.dump, output::flow_output());
+        while let Some(flow) = read_mitm_flow(input).context("cannot read capture")? {
+            console.echo_saved(&flow);
+            if let Some(recording) = &recording {
+                recording.add(&flow).context("cannot write capture")?;
+            }
+        }
+        if settings.mcp.is_none() {
+            return finish_recording(recording.as_deref());
+        }
+        input.rewind().context("cannot rewind capture")?;
+    }
     let console = (settings.dump.flow_detail > 0).then(|| ConsoleConfig {
         options: settings.dump,
         output: output::flow_output(),
@@ -59,15 +92,20 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             import_from: paths::mitmproxy_dir(),
         },
         console,
+        recording: recording.clone(),
         ..RuntimeConfig::default()
     };
     let runtime = Arc::new(Runtime::build(config)?);
     let _bus_bridge = runtime.spawn_plugin_event_bridge();
     let _dev_watcher = runtime.spawn_dev_plugin_watcher(Duration::from_millis(300));
-    for spec in &runtime.options().mode {
-        if let Err(err) = runtime.start_mode(spec).await {
-            runtime.stop_all_modes().await;
-            return Err(err.into());
+    if let Some(mut input) = input {
+        runtime.read_flow_file(FlowFileFormat::Mitm, &mut input)?;
+    } else {
+        for spec in &runtime.options().mode {
+            if let Err(err) = runtime.start_mode(spec).await {
+                runtime.stop_all_modes().await;
+                return Err(err.into());
+            }
         }
     }
     let mcp = match settings.mcp {
@@ -82,9 +120,12 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
             tracing::info!(
                 endpoint = %server.endpoint_url(),
                 read_only = server.is_read_only(),
-                token = server.token().unwrap_or("<disabled>"),
                 "MCP server ready"
             );
+            if settings.mcp_show_config {
+                writeln!(std::io::stdout(), "{}", server.client_config_json())
+                    .context("cannot print MCP client configuration")?;
+            }
             Some(server)
         }
         None => None,
@@ -97,7 +138,15 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         mcp.shutdown().await;
     }
     runtime.stop_all_modes().await;
+    finish_recording(recording.as_deref())?;
     quit
+}
+
+fn finish_recording(recording: Option<&FlowRecording>) -> anyhow::Result<()> {
+    if let Some(recording) = recording {
+        recording.finish().context("cannot finish capture")?;
+    }
+    Ok(())
 }
 
 async fn handle_plugin(args: PluginArgs) -> anyhow::Result<()> {

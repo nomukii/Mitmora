@@ -1,13 +1,15 @@
 //! Streamable HTTP MCP server backed by `rmcp` and `hyper` (FR-MCP-001, NFR-SEC-001).
 
 use std::convert::Infallible;
+use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Body as _;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -23,8 +25,11 @@ use crate::security::{client_config_json, generate_token, validate_request};
 use crate::tools::MitmoraMcpHandler;
 use crate::{Error, MCP_ENDPOINT_PATH};
 
+// The file tools carry at most 16 MiB decoded. Allow for Base64 expansion and JSON framing.
+const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
+
 /// Configuration for the embedded MCP server.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct McpConfig {
     /// Listen address; defaults to `127.0.0.1:8000` (FR-MCP-001).
     pub listen_addr: SocketAddr,
@@ -47,14 +52,32 @@ impl Default for McpConfig {
     }
 }
 
+impl fmt::Debug for McpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpConfig")
+            .field("listen_addr", &self.listen_addr)
+            .field("read_only", &self.read_only)
+            .field("require_token", &self.require_token)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Handle to a running MCP Streamable HTTP server.
-#[derive(Debug)]
 pub struct RunningMcpServer {
     local_addr: SocketAddr,
     token: Option<String>,
     read_only: bool,
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
+}
+
+impl fmt::Debug for RunningMcpServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunningMcpServer")
+            .field("local_addr", &self.local_addr)
+            .field("read_only", &self.read_only)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RunningMcpServer {
@@ -95,6 +118,9 @@ pub async fn start_server(
     runtime: Arc<Runtime>,
     config: McpConfig,
 ) -> Result<RunningMcpServer, Error> {
+    if !config.listen_addr.ip().is_loopback() {
+        return Err(Error::NonLoopback(config.listen_addr));
+    }
     let token = if config.require_token {
         Some(config.token.unwrap_or_else(generate_token))
     } else {
@@ -191,7 +217,12 @@ async fn handle_http(
     if let Err(rejection) = validate_request(request.headers(), expected_token.as_deref()) {
         return text_response(rejection.status, rejection.message);
     }
-    mcp_service.handle(request).await
+    if request.body().size_hint().lower() > MAX_REQUEST_BYTES as u64 {
+        return text_response(StatusCode::PAYLOAD_TOO_LARGE, "MCP request exceeds 24 MiB");
+    }
+    mcp_service
+        .handle(request.map(|body| Limited::new(body, MAX_REQUEST_BYTES)))
+        .await
 }
 
 fn text_response(status: StatusCode, body: &'static str) -> Response<BoxBody<Bytes, Infallible>> {

@@ -23,8 +23,8 @@ jobs:
     name: release (windows-x64)
     runs-on: windows-latest
     env:
-      SIGNING_ENABLED: ${{ secrets.SIGNING_ENABLED }}
       GH_TOKEN: ${{ github.token }}
+      DOTNET_ROLL_FORWARD: Major
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,10 +37,53 @@ jobs:
 
       - name: verify tag matches workspace version
         shell: pwsh
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "push") { "${{ github.ref_name }}" } else { "${{ inputs.tag }}" }
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { $env:RELEASE_TAG_INPUT }
           if ($tag) {
             cargo xtask verify-version $tag
+          }
+
+      - name: install installer compilers
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.11.zip'
+          $directory = Join-Path $env:RUNNER_TEMP 'mitmora-nsis'
+          Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1') {
+            throw 'NSIS archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $directory 'nsis-3.11')
+          $wix = Join-Path $env:RUNNER_TEMP 'mitmora-wix'
+          dotnet tool install wix --version 4.0.6 --tool-path $wix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $wix
+
+      - name: enable optional code signing
+        shell: pwsh
+        env:
+          MITMORA_SIGN_PFX: ${{ secrets.MITMORA_SIGN_PFX }}
+          MITMORA_SIGN_PASSWORD: ${{ secrets.MITMORA_SIGN_PASSWORD }}
+        run: |
+          if (!$env:MITMORA_SIGN_PFX) { return }
+          $pfx = Join-Path $env:RUNNER_TEMP 'mitmora-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MITMORA_SIGN_PFX))
+            $password = ConvertTo-SecureString $env:MITMORA_SIGN_PASSWORD -AsPlainText -Force
+            $imported = Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation Cert:\CurrentUser\My
+            $cert = @($imported | Where-Object HasPrivateKey)
+            if ($cert.Count -ne 1) { throw 'The signing PFX must contain one private key' }
+            $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+            $tool = Get-ChildItem -LiteralPath $kits -Directory | Sort-Object Name -Descending |
+              ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
+              Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+            if (!$tool) { throw 'Windows SDK SignTool is required when signing is configured' }
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "MITMORA_SIGN_THUMBPRINT=$($cert[0].Thumbprint)"
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "MITMORA_SIGNTOOL=$tool"
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force }
           }
 
       - name: build portable executable
@@ -49,7 +92,7 @@ jobs:
       - name: build cli archive
         run: cargo xtask dist cli
 
-      - name: build windows installer (NSIS)
+      - name: build Windows installers (NSIS and MSI)
         run: cargo xtask dist installers
 
       - name: smoke test release artifacts
@@ -61,24 +104,15 @@ jobs:
       - name: generate draft release notes
         shell: pwsh
         run: |
-          $notes = @(
-            "## Mitmora ${{ github.ref_name }}"
-            ""
-            "> Note: unsigned Windows build. SmartScreen may prompt on first run."
-            ""
-            "### Artifacts"
-            "- Portable single-file executable (`Mitmora_*_x64-portable.exe`)"
-            "- Per-user Windows installer (`Mitmora_*_x64-setup.exe`)"
-            "- Headless CLI archive (`mitmora-cli_*_x86_64-pc-windows-msvc.zip`)"
-            "- Checksums (`SHA256SUMS.txt`)"
-          ) -join "`n"
-          Set-Content -Path target/dist/RELEASE_NOTES.md -Value $notes -Encoding utf8NoBOM
+          $notes = Get-Content -LiteralPath docs/release-notes-1.0.md -Raw
+          $buildStatus = if ($env:MITMORA_SIGN_THUMBPRINT) { '本次 Windows 产物已签名。' } else { '本次 Windows 产物为未签名构建，首次启动可能出现 SmartScreen 提示。' }
+          Set-Content -LiteralPath target/dist/RELEASE_NOTES.md -Value "$notes`n$buildStatus" -Encoding utf8NoBOM
 
       - name: upload draft release
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:GITHUB_REF_NAME
           $pre = if ($tag -like "*-*") { @("--prerelease") } else { @() }
           $files = Get-ChildItem -Path target/dist -File |
             Where-Object { $_.Name -ne "RELEASE_NOTES.md" } |

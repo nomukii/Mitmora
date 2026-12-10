@@ -121,6 +121,7 @@ pub(crate) struct PluginManagerConfig {
     pub(crate) bundled_extras: Vec<Arc<dyn BuiltinPlugin>>,
     pub(crate) plugins_dir: Option<PathBuf>,
     pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) official_repository: Option<String>,
     pub(crate) dev_dirs: Vec<PathBuf>,
     pub(crate) script_limits: ScriptLimits,
     pub(crate) bus: MessageBus,
@@ -143,6 +144,7 @@ pub(crate) struct PluginManager {
     live_addon: Arc<FlowHookAddon>,
     plugins_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
+    official_repository: Option<String>,
     script_limits: ScriptLimits,
     bus: MessageBus,
     fetcher: Arc<RuntimePluginFetcher>,
@@ -187,6 +189,7 @@ impl PluginManager {
 
         Self {
             bundled,
+            official_repository: cfg.official_repository,
             rule_options: cfg.rule_options,
             rules_hook,
             live_addon,
@@ -421,7 +424,11 @@ impl PluginManager {
     }
 
     pub(crate) fn check_updates(&self) -> Vec<PluginUpdate> {
-        let repos = self.repositories();
+        let repos = self.official_repository.iter().cloned().chain(
+            self.repositories()
+                .into_iter()
+                .filter(|url| Some(url) != self.official_repository.as_ref()),
+        );
         let installed: Vec<(PluginId, mitmora_plugin_api::Version)> = self
             .host()
             .plugins()
@@ -449,6 +456,15 @@ impl PluginManager {
             }
         }
         updates
+    }
+
+    pub(crate) fn official_repository(&self) -> Option<&str> {
+        self.official_repository.as_deref()
+    }
+
+    /// HTTP client shared by repository checks and the application update check.
+    pub(crate) fn fetcher(&self) -> &RuntimePluginFetcher {
+        &self.fetcher
     }
 
     pub(crate) fn dev_dirs(&self) -> Vec<PathBuf> {

@@ -9,7 +9,7 @@ use mitmora_plugins::{BusEvent, MessageBus};
 use mitmora_proxy::{Addon, TlsFailedData};
 use mitmora_store::{FlowStore, StoreEvent};
 
-use crate::service::TlsFailureRecord;
+use crate::{FlowRecording, service::TlsFailureRecord};
 
 /// Maximum number of recent TLS client handshake failures kept in memory.
 const MAX_TLS_FAILURES: usize = 64;
@@ -76,6 +76,7 @@ pub(crate) struct StoreRecorder {
     store: Arc<FlowStore>,
     bus: MessageBus,
     tls_failures: Arc<TlsFailureLog>,
+    recording: Option<Arc<FlowRecording>>,
 }
 
 impl StoreRecorder {
@@ -88,16 +89,20 @@ impl StoreRecorder {
             store,
             bus,
             tls_failures,
+            recording: None,
         }
     }
 
-    fn record_http(&self, flow: &HttpFlow) {
-        let events = self.store.upsert_with_events(Flow::Http(flow.clone()));
-        publish_store_events(&self.bus, events);
+    pub(crate) fn with_recording(mut self, recording: Option<Arc<FlowRecording>>) -> Self {
+        self.recording = recording;
+        self
     }
 
-    fn record_tcp(&self, flow: &TcpFlow) {
-        let events = self.store.upsert_with_events(Flow::Tcp(flow.clone()));
+    fn record(&self, flow: Flow, finished: bool) {
+        if let Some(recording) = self.recording.as_ref().filter(|_| finished) {
+            recording.record(&self.store, &flow);
+        }
+        let events = self.store.upsert_with_events(flow);
         publish_store_events(&self.bus, events);
     }
 }
@@ -128,43 +133,43 @@ impl Addon for StoreRecorder {
     }
 
     async fn request_headers(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), false);
     }
 
     async fn request(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), false);
     }
 
     async fn response(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), flow.websocket.is_none());
     }
 
     async fn error(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), true);
     }
 
     async fn websocket_message(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), false);
     }
 
     async fn websocket_end(&self, flow: &mut HttpFlow) {
-        self.record_http(flow);
+        self.record(Flow::Http(flow.clone()), true);
     }
 
     async fn tcp_start(&self, flow: &mut TcpFlow) {
-        self.record_tcp(flow);
+        self.record(Flow::Tcp(flow.clone()), false);
     }
 
     async fn tcp_message(&self, flow: &mut TcpFlow) {
-        self.record_tcp(flow);
+        self.record(Flow::Tcp(flow.clone()), false);
     }
 
     async fn tcp_end(&self, flow: &mut TcpFlow) {
-        self.record_tcp(flow);
+        self.record(Flow::Tcp(flow.clone()), true);
     }
 
     async fn tcp_error(&self, flow: &mut TcpFlow) {
-        self.record_tcp(flow);
+        self.record(Flow::Tcp(flow.clone()), true);
     }
 }
 
@@ -198,5 +203,48 @@ mod tests {
         assert_eq!(store.len(), 1);
         let stored = store.get(flow.id).unwrap();
         assert!(matches!(&*stored, Flow::Tcp(tcp) if tcp.messages.len() == 1));
+    }
+
+    #[tokio::test]
+    async fn recording_keeps_completed_flows_after_the_store_evicts_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capture.mitm");
+        let recording = Arc::new(FlowRecording::create(&path).unwrap());
+        let store = Arc::new(FlowStore::new(StoreLimits {
+            max_flows: 1,
+            ..StoreLimits::default()
+        }));
+        let recorder = StoreRecorder::new(
+            Arc::clone(&store),
+            MessageBus::new(),
+            Arc::new(TlsFailureLog::default()),
+        )
+        .with_recording(Some(Arc::clone(&recording)));
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        let mut ids = Vec::new();
+        for payload in ["first", "second"] {
+            let client = ClientConn::new(address, address, 0.0);
+            let mut flow = TcpFlow::new(client, ServerConn::new(None), 0.0);
+            ids.push(flow.id);
+            recorder.tcp_start(&mut flow).await;
+            flow.messages.push(TcpMessage {
+                from_client: true,
+                content: payload.into(),
+                timestamp: 0.0,
+            });
+            recorder.tcp_message(&mut flow).await;
+            flow.live = false;
+            recorder.tcp_end(&mut flow).await;
+        }
+        assert_eq!(store.len(), 1);
+        recording.finish().unwrap();
+        let data = std::fs::read(path).unwrap();
+        let mut input = data.as_slice();
+        for id in ids {
+            let flow = crate::read_mitm_flow(&mut input).unwrap().unwrap();
+            assert_eq!(flow.id(), id);
+            assert!(matches!(flow, Flow::Tcp(flow) if flow.messages.len() == 1));
+        }
+        assert!(crate::read_mitm_flow(&mut input).unwrap().is_none());
     }
 }

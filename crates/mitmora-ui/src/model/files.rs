@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use mitmora_model::FlowId;
-use mitmora_runtime::{FlowService, HarImportSummary, ServiceError};
+use mitmora_runtime::{FlowFileImportSummary, FlowService, ServiceError};
 use tokio::sync::oneshot;
 
 use crate::model::AppViewModel;
@@ -63,7 +63,7 @@ enum Pending {
 #[derive(Debug)]
 enum Outcome {
     Exported(Result<usize, ServiceError>),
-    Imported(Vec<Result<HarImportSummary, ServiceError>>),
+    Imported(Vec<Result<FlowFileImportSummary, ServiceError>>),
 }
 
 /// Callback reporting the paths picked in a file dialog (empty when cancelled).
@@ -234,7 +234,10 @@ impl AppViewModel {
         self.status_toast = Some(toast);
     }
 
-    fn import_toast(&mut self, results: Vec<Result<HarImportSummary, ServiceError>>) -> String {
+    fn import_toast(
+        &mut self,
+        results: Vec<Result<FlowFileImportSummary, ServiceError>>,
+    ) -> String {
         let (mut imported, mut skipped, mut failure) = (0, 0, None);
         for result in results {
             match result {

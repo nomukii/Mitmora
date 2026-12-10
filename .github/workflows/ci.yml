@@ -56,6 +56,26 @@ jobs:
           name: lcov
           path: lcov.info
 
+  benchmark:
+    if: github.event_name == 'push'
+    continue-on-error: true
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo xtask fetch-capture-helper
+      - name: record release-mode timings
+        shell: pwsh
+        run: |
+          cargo xtask bench 2>&1 | Tee-Object -FilePath target/benchmarks.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: benchmarks
+          path: target/benchmarks.log
+
   deny:
     runs-on: ubuntu-latest
     steps:

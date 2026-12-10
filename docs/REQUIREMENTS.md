@@ -161,7 +161,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-SYS-005 | 列出局域网地址（排除回环、链路本地；带默认路由的排前） | P0 | M7 |
 | FR-SYS-006 | ~~WebView2 缺失时自动退回系统浏览器打开界面~~（已废弃：原生界面不依赖 WebView2，ADR-0009） | — | — |
 | FR-SYS-007 | 开机自启 | P2 | — |
-| FR-SYS-008 | 数据目录：便携版与安装版都存放在 `%APPDATA%\Mitmora`；早期便携版 exe 同目录 `mitmora-data\` 的数据首次启动时复制过来（不覆盖已有文件、不删除原目录） | P0 | M7 |
+| FR-SYS-008 | 数据目录：便携版与安装版均使用 `%APPDATA%\Mitmora` | P0 | M7 |
 
 ### 5.9 MCP 服务器（FR-MCP）
 
@@ -194,6 +194,8 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-UI-004 | 键盘快捷键（清空、暂停记录、拦截开关、搜索） | P1 | M5 |
 | FR-UI-005 | 新手引导：证书安装、系统代理、手机抓包三步 | P1 | M7 |
 | FR-UI-006 | 现代化原生界面（egui，ADR-0009）：统一主题（配色、圆角、间距、字号）、图标，不使用框架默认皮肤；中文用系统字体渲染，支持中文输入法 | P0 | M5 |
+| FR-UI-007 | 侧栏导航：上方抓包流量、抓包方式、插件；下方语言、主题、关于、设置。只用图标，名称在悬停提示与无障碍标签里；MCP 只在设置页 | P0 | M10 |
+| FR-UI-008 | 「关于」页：显示版本与项目地址；用户点击时才查询 GitHub 最新正式版本（忽略草稿与预发布），区分检查中、已是最新、暂无正式版、有新版本（打开项目自己的发布页）、失败可重试；不自动下载或安装 | P1 | M10 |
 
 ### 5.12 插件系统（FR-PLUG，ADR-0010）
 
@@ -214,7 +216,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-PLUG-011 | 资源插件：语言包（Fluent `.ftl`，可覆盖核心和其他插件的文案）、主题（设计令牌 JSON）、快捷键方案 | P0 | M5/M6 |
 | FR-PLUG-012 | 规则包：一组拦截/改写规则 + 内嵌的响应文件打成资源插件，安装后即可对指定域名的接口生效，无需写代码 | P0 | M4/M6 |
 | FR-PLUG-013 | 插件管理页：列表、启用/禁用、排序、设置、权限查看、插件日志 | P0 | M6 |
-| FR-PLUG-014 | 插件仓库：支持添加自定义仓库 URL（JSON 索引）；检查更新需用户手动触发或开启 | P1 | M6 |
+| FR-PLUG-014 | 插件仓库：内置官方仓库（列表第一行，不可移除，不写入用户配置），支持添加自定义仓库 URL（JSON 索引）；检查更新需用户手动触发或开启 | P1 | M6 |
 | FR-PLUG-015 | 开发体验：TypeScript 类型定义、插件模板、示例插件、开发模式热重载（`mitmora run --plugin <目录>`） | P1 | M6 |
 | FR-PLUG-016 | 插件签名与官方插件市场 | P2 | — |
 
@@ -224,7 +226,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | --- | --- |
 | CA 文件 | 读写 `mitmproxy-ca.pem`（PEM 私钥+证书）、`mitmproxy-ca-cert.pem/.cer/.p12`、`mitmproxy-dhparam.pem` 可忽略 |
 | WireGuard 密钥 | 读写 mitmproxy 的 `wireguard.conf`（JSON：`server_key`、`client_key`） |
-| 流量文件 | tnetstring，`FLOW_FORMAT_VERSION` 与 mitmproxy 12.x 一致；读取时支持其兼容升级链覆盖的版本（至少 12.x 生成的文件） |
+| 流量文件 | tnetstring，读写 mitmproxy 12.x 的 `FLOW_FORMAT_VERSION = 21` |
 | 过滤语法 | `mitmproxy/flowfilter.py` 中的全部表达式 |
 | 选项名 | 同名同义：`listen_host`、`listen_port`、`mode`、`ignore_hosts`、`allow_hosts`、`ssl_insecure`、`upstream_cert`、`http2`、`websocket`、`rawtcp`、`tcp_hosts`、`show_ignored_hosts`、`stream_large_bodies`、`body_size_limit`、`anticache`、`anticomp`、`showhost`、`map_local`、`map_remote`、`modify_headers`、`modify_body`、`block_list`、`intercept` 等 |
 | 模式规格 | 与 `mitmproxy/proxy/mode_specs.py` 一致 |
@@ -235,7 +237,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 
 - NFR-PERF-001：本机回环测试下，代理转发小请求的额外延迟 p50 < 1 ms、p99 < 5 ms。
 - NFR-PERF-002：支持 ≥ 2000 并发连接不报错。
-- NFR-PERF-003：吞吐：大文件下载经代理 ≥ 直连的 80%（流式模式下）。
+- NFR-PERF-003：吞吐：本机回环下，大文件经代理流式下载 ≥ 理想 TCP 中继（两个套接字之间直接拷贝字节）的 80%。经代理时每个字节要多走一次回环协议栈，任何用户态代理都只有直连的一半左右，所以直连速度只记录作参考。
 - NFR-PERF-004：界面在 10 万条流量时，列表滚动保持 60 fps 级流畅，过滤 < 500 ms。
 - NFR-PERF-005：启动到可用 < 1 s（不含首次生成 CA），空闲 CPU ≈ 0。
 - NFR-PERF-006：内存可控：默认最多保留 5 万条流量或包体总量 1 GB（可配置），超出按最旧淘汰。

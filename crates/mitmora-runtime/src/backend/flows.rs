@@ -13,7 +13,7 @@ use mitmora_plugins::BusEvent;
 
 use crate::Runtime;
 use crate::service::{
-    ContentViewInfo, ContentViewOutput, FlowDiff, FlowPatch, FlowService, HarImportSummary,
+    ContentViewInfo, ContentViewOutput, FlowDiff, FlowFileImportSummary, FlowPatch, FlowService,
     HeaderDiff, MessagePatch, ServiceError,
 };
 
@@ -28,6 +28,17 @@ impl ContentDecoder for ProtoDecoder {
         mitmora_proto::encoding::decode(body, encoding, MAX_DECODED_BYTES)
             .ok()
             .map(std::borrow::Cow::Owned)
+    }
+}
+
+fn edit_rejection(runtime: &Runtime, id: FlowId) -> ServiceError {
+    if runtime.store.get(id).is_some() {
+        ServiceError::new(
+            "flow_body_budget",
+            "The edited flow and its undo snapshot exceed the flow store body budget",
+        )
+    } else {
+        ServiceError::flow_not_found(id)
     }
 }
 
@@ -365,8 +376,32 @@ impl FlowService for Runtime {
         super::har::export(&self.store, ids, path)
     }
 
-    fn import_har(&self, path: &std::path::Path) -> Result<HarImportSummary, ServiceError> {
+    fn import_har(&self, path: &std::path::Path) -> Result<FlowFileImportSummary, ServiceError> {
         super::har::import(&self.store, &self.bus, path)
+    }
+
+    fn write_flow_file(
+        &self,
+        ids: &[FlowId],
+        format: crate::FlowFileFormat,
+        output: &mut dyn std::io::Write,
+    ) -> Result<usize, ServiceError> {
+        match format {
+            crate::FlowFileFormat::Mitm => crate::flow_file::write(&self.store, ids, output),
+            crate::FlowFileFormat::Har => super::har::write_flows(&self.store, ids, output),
+        }
+        .map_err(|error| ServiceError::new("flow_file_write_failed", error.to_string()))
+    }
+
+    fn read_flow_file(
+        &self,
+        format: crate::FlowFileFormat,
+        input: &mut dyn std::io::Read,
+    ) -> Result<FlowFileImportSummary, ServiceError> {
+        match format {
+            crate::FlowFileFormat::Mitm => crate::flow_file::read(&self.store, &self.bus, input),
+            crate::FlowFileFormat::Har => super::har::read_flows(&self.store, &self.bus, input),
+        }
     }
 
     fn diff_flows(&self, left: FlowId, right: FlowId) -> Result<FlowDiff, ServiceError> {
@@ -420,36 +455,34 @@ impl FlowService for Runtime {
     }
 
     fn set_mark(&self, id: FlowId, mark: String) -> Result<Arc<Flow>, ServiceError> {
-        let updated = self
+        let (updated, events) = self
             .store
-            .mutate(id, |flow| match flow {
+            .mutate_with_events(id, |flow| match flow {
                 Flow::Http(http) => http.marked = mark,
                 Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => tcp.marked = mark,
                 _ => {}
             })
-            .ok_or_else(|| ServiceError::flow_not_found(id))?;
-        self.bus
-            .publish(BusEvent::FlowUpdated(Arc::clone(&updated)));
+            .ok_or_else(|| edit_rejection(self, id))?;
+        crate::recorder::publish_store_events(&self.bus, events);
         Ok(updated)
     }
 
     fn set_comment(&self, id: FlowId, comment: String) -> Result<Arc<Flow>, ServiceError> {
-        let updated = self
+        let (updated, events) = self
             .store
-            .mutate(id, |flow| match flow {
+            .mutate_with_events(id, |flow| match flow {
                 Flow::Http(http) => http.comment = comment,
                 Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => tcp.comment = comment,
                 _ => {}
             })
-            .ok_or_else(|| ServiceError::flow_not_found(id))?;
-        self.bus
-            .publish(BusEvent::FlowUpdated(Arc::clone(&updated)));
+            .ok_or_else(|| edit_rejection(self, id))?;
+        crate::recorder::publish_store_events(&self.bus, events);
         Ok(updated)
     }
 
     fn update_flow(&self, id: FlowId, patch: FlowPatch) -> Result<Arc<Flow>, ServiceError> {
         let mut patch_err: Option<ServiceError> = None;
-        let updated = self.store.mutate(id, |flow| {
+        let updated = self.store.mutate_with_events(id, |flow| {
             if let Flow::Http(http) = flow {
                 if let Err(err) = apply_patch(http, &patch) {
                     patch_err = Some(err);
@@ -464,18 +497,17 @@ impl FlowService for Runtime {
         if let Some(err) = patch_err {
             return Err(err);
         }
-        let updated = updated.ok_or_else(|| ServiceError::flow_not_found(id))?;
-        self.bus
-            .publish(BusEvent::FlowUpdated(Arc::clone(&updated)));
+        let (updated, events) = updated.ok_or_else(|| edit_rejection(self, id))?;
+        crate::recorder::publish_store_events(&self.bus, events);
         Ok(updated)
     }
 
     fn duplicate(&self, id: FlowId) -> Result<Arc<Flow>, ServiceError> {
-        let copy = self
+        let (copy, events) = self
             .store
-            .duplicate(id)
+            .duplicate_with_events(id)
             .ok_or_else(|| ServiceError::flow_not_found(id))?;
-        self.bus.publish(BusEvent::FlowAdded(Arc::clone(&copy)));
+        crate::recorder::publish_store_events(&self.bus, events);
         Ok(copy)
     }
 

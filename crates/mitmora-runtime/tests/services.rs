@@ -3,8 +3,8 @@ use std::net::SocketAddr;
 use bytes::Bytes;
 use mitmora_model::{Body, ClientConn, Flow, Headers, HttpFlow, Request, Response, ServerConn};
 use mitmora_runtime::{
-    BusEvent, EventService, ExportFormat, FlowPatch, FlowService, MessagePatch, ModeService,
-    ModeState, OptionService, PluginService, Runtime, RuntimeConfig, SystemService,
+    BusEvent, EventService, ExportFormat, FlowFileFormat, FlowPatch, FlowService, MessagePatch,
+    ModeService, ModeState, OptionService, PluginService, Runtime, RuntimeConfig, SystemService,
 };
 
 fn sample_http_flow(host: &str, path: &str, status: u16, resp_body: &'static str) -> Flow {
@@ -38,6 +38,37 @@ fn sample_http_flow(host: &str, path: &str, status: u16, resp_body: &'static str
     resp_headers.append("Content-Type", "application/json");
     flow.response = Some(Response::new(status, resp_headers, resp_body));
     Flow::Http(flow)
+}
+
+#[test]
+fn mitm_file_import_is_atomic_and_adds_snapshots_without_replacing_live_ids() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let mut events = runtime.subscribe();
+    let flow = sample_http_flow("example.test", "/capture", 200, "captured");
+    let id = flow.id();
+    runtime.store().upsert(flow);
+    let mut bytes = Vec::new();
+    assert_eq!(
+        runtime
+            .write_flow_file(&[id], FlowFileFormat::Mitm, &mut bytes)
+            .unwrap(),
+        1
+    );
+    let mut damaged = bytes.clone();
+    damaged.extend_from_slice(b"23:broken");
+    assert!(
+        runtime
+            .read_flow_file(FlowFileFormat::Mitm, &mut damaged.as_slice())
+            .is_err()
+    );
+    assert_eq!(runtime.count(None).unwrap(), 1);
+    assert!(events.try_recv().is_err());
+    let imported = runtime
+        .read_flow_file(FlowFileFormat::Mitm, &mut bytes.as_slice())
+        .unwrap();
+    assert_eq!(imported.imported, 1);
+    assert_eq!(runtime.count(None).unwrap(), 2);
+    assert!(matches!(events.try_recv(), Ok(BusEvent::FlowAdded(flow)) if flow.id() != id));
 }
 
 #[tokio::test]

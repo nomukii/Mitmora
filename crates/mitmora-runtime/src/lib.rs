@@ -9,9 +9,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod application_update;
 mod backend;
 mod ca;
 mod capture;
+mod flow_file;
 mod intercept;
 mod plugins;
 mod recorder;
@@ -25,19 +27,26 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+pub use application_update::{ApplicationUpdate, PROJECT_URL};
 pub use capture::dns_message_summary;
+pub use flow_file::FlowRecording;
 pub use mitmora_addons::rules::Error as RuleError;
-pub use mitmora_addons::{DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules};
+pub use mitmora_addons::{
+    ConsoleDump, DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules,
+};
+/// The official registry enabled by the desktop application.
+pub const OFFICIAL_PLUGIN_REPOSITORY: &str =
+    "https://raw.githubusercontent.com/nomukii/Mitmora-Plugins/main/index.json";
 pub use mitmora_capture::CaptureProcess;
+pub use mitmora_formats::mitm::read_flow as read_mitm_flow;
 #[cfg(windows)]
 pub use mitmora_platform::show_native_window;
 pub use mitmora_platform::{
     CertTrust, CertTrustStatus, DEFAULT_PROXY_BYPASS, DataPaths, Elevation, FontDiscovery,
-    LegacyImport, ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard,
-    SingleInstanceOutcome, SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot,
-    UnsupportedCertTrust, UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust,
-    default_elevation, default_root, default_system_proxy, detect_existing_upstream, import_legacy,
-    legacy_portable_root, mitmproxy_dir, show_fatal_error,
+    ManagedSystemProxy, NetInfo, PlatformError, SingleInstanceGuard, SingleInstanceOutcome,
+    SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot, UnsupportedCertTrust,
+    UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust, default_elevation,
+    default_root, default_system_proxy, detect_existing_upstream, mitmproxy_dir, show_fatal_error,
 };
 pub use mitmora_plugins::{
     BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,
@@ -54,14 +63,14 @@ pub use crate::service::{
     Action, ActionGroup, BusEvent, CORE_ACTION_GROUPS, CORE_EXTENSION_POINTS, ContentLine,
     ContentSpan, ContentTokenKind, ContentViewInfo, ContentViewOutput, Descriptor, EventService,
     ExportFormat, ExtensionPointName, FilterErrorKind, FilterParseError, FlowAccess, FlowDiff,
-    FlowPatch, FlowService, HarImportSummary, HeaderDiff, HostPattern, InstallPreview, KeymapDecl,
-    KeymapFile, LoadedKeymap, LoadedLocale, LoadedTheme, LocalId, LocaleDecl,
-    MCP_RESTRICTED_OPTIONS, MessageBus, MessagePatch, ModeService, ModeState, ModeStatus,
-    OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue, Permissions, PluginId,
-    PluginKind, PluginLogEntry, PluginLogLevel, PluginService, PluginStatus, PluginSummary,
-    PluginUpdate, RawExtension, RepositoryIndex, RepositoryPlugin, ScriptLimits, ServiceError,
-    Shortcut, SystemProxyStatus, SystemService, Text, TextTone, ThemeDecl, TlsFailureRecord,
-    UiNode,
+    FlowFileFormat, FlowFileImportSummary, FlowPatch, FlowService, HeaderDiff, HostPattern,
+    InstallPreview, KeymapDecl, KeymapFile, LoadedKeymap, LoadedLocale, LoadedTheme, LocalId,
+    LocaleDecl, MCP_RESTRICTED_OPTIONS, MessageBus, MessagePatch, ModeService, ModeState,
+    ModeStatus, OptionGroup, OptionKind, OptionMeta, OptionService, OptionValue, Permissions,
+    PluginId, PluginKind, PluginLogEntry, PluginLogLevel, PluginService, PluginStatus,
+    PluginSummary, PluginUpdate, RawExtension, RepositoryIndex, RepositoryPlugin, ScriptLimits,
+    ServiceError, Shortcut, SystemProxyStatus, SystemService, Text, TextTone, ThemeDecl,
+    TlsFailureRecord, UiNode,
 };
 
 use crate::backend::ModeTracker;
@@ -141,6 +150,8 @@ pub struct RuntimeConfig {
     pub plugins_dir: Option<PathBuf>,
     /// Directory where external plugins store private KV data (`<dir>/<plugin_id>.kv.json`).
     pub plugin_data_dir: Option<PathBuf>,
+    /// An optional built-in plugin registry, checked only at the user's request.
+    pub official_plugin_repository: Option<String>,
     /// Additional external plugin directories loaded in-place (development mode `--plugin <dir>`).
     pub dev_plugin_dirs: Vec<PathBuf>,
     /// Resource limits enforced on every QuickJS script plugin runtime.
@@ -168,6 +179,8 @@ pub struct RuntimeConfig {
     pub onboarding_marker: Option<PathBuf>,
     /// Console output; `None` disables it.
     pub console: Option<ConsoleConfig>,
+    /// Optional recording that receives each completed flow independently of the store capacity.
+    pub recording: Option<Arc<FlowRecording>>,
 }
 
 impl Default for RuntimeConfig {
@@ -180,6 +193,7 @@ impl Default for RuntimeConfig {
             plugins: Vec::new(),
             plugins_dir: None,
             plugin_data_dir: None,
+            official_plugin_repository: None,
             dev_plugin_dirs: Vec::new(),
             script_limits: ScriptLimits::default(),
             ca: CaSource::default(),
@@ -193,6 +207,7 @@ impl Default for RuntimeConfig {
             data_dir: None,
             onboarding_marker: None,
             console: None,
+            recording: None,
         }
     }
 }
@@ -209,6 +224,7 @@ impl std::fmt::Debug for RuntimeConfig {
             .field("store_limits", &self.store_limits)
             .field("spill", &self.spill)
             .field("console", &self.console)
+            .field("recording", &self.recording.is_some())
             .finish()
     }
 }
@@ -217,6 +233,7 @@ impl std::fmt::Debug for RuntimeConfig {
 pub struct Runtime {
     proxy: Proxy,
     store: Arc<FlowStore>,
+    recording: Option<Arc<FlowRecording>>,
     interception: Interception,
     replayer: Replayer,
     plugins: Arc<PluginManager>,
@@ -252,6 +269,19 @@ impl std::fmt::Debug for Runtime {
 }
 
 impl Runtime {
+    /// Official plugin index used alongside user-configured repositories.
+    pub fn official_plugin_repository(&self) -> Option<&str> {
+        self.plugins.official_repository()
+    }
+
+    /// Checks GitHub for a newer stable application release. Call from a blocking worker.
+    pub fn check_application_update(
+        &self,
+        current: &str,
+    ) -> Result<ApplicationUpdate, ServiceError> {
+        application_update::check(self.plugins.fetcher(), current)
+    }
+
     /// Builds the engine, store, bundled plugins and built-in addons. Loads (or creates) the CA
     /// and reads the operating system's root certificates.
     pub fn build(config: RuntimeConfig) -> Result<Self, Error> {
@@ -282,6 +312,7 @@ impl Runtime {
             bundled_extras: config.plugins,
             plugins_dir: config.plugins_dir,
             data_dir: config.plugin_data_dir,
+            official_repository: config.official_plugin_repository,
             dev_dirs: config.dev_plugin_dirs,
             script_limits: config.script_limits,
             bus: bus.clone(),
@@ -289,16 +320,12 @@ impl Runtime {
         // Plugins change flows before the console and the store see them.
         let mut addons: Vec<Arc<dyn Addon>> = vec![plugins.flow_hooks()];
         if let Some(console) = config.console {
-            addons.push(Arc::new(mitmora_addons::ConsoleDump::new(
-                console.options,
-                console.output,
-            )));
+            addons.push(Arc::new(ConsoleDump::new(console.options, console.output)));
         }
-        addons.push(Arc::new(StoreRecorder::new(
-            Arc::clone(&store),
-            bus.clone(),
-            Arc::clone(&tls_failures),
-        )));
+        addons.push(Arc::new(
+            StoreRecorder::new(Arc::clone(&store), bus.clone(), Arc::clone(&tls_failures))
+                .with_recording(config.recording.clone()),
+        ));
         let initial_modes = ModeTracker::with_configured(&config.options.mode);
         let options_state = Mutex::new(config.options.clone());
         let proxy = Proxy::new(config.options, AddonChain::new(addons), tls)?;
@@ -322,6 +349,7 @@ impl Runtime {
         Ok(Self {
             proxy,
             store,
+            recording: config.recording,
             interception,
             replayer,
             plugins,

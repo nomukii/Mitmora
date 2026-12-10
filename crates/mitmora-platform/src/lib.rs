@@ -18,20 +18,22 @@ pub mod elevation;
 pub mod error;
 pub mod fonts;
 pub mod net_info;
+#[cfg(windows)]
+mod secret;
 pub mod single_instance;
 pub mod system_proxy;
 #[cfg(windows)]
 mod window;
 
 pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
-pub use data_dir::{
-    DataPaths, LegacyImport, default_root, import_legacy, legacy_portable_root, mitmproxy_dir,
-};
+pub use data_dir::{DataPaths, default_root, mitmproxy_dir};
 pub use dialog::show_fatal_error;
 pub use elevation::{Elevation, UnsupportedElevation, default_elevation};
 pub use error::PlatformError;
 pub use fonts::{FontDiscovery, SystemFonts};
 pub use net_info::{NetInfo, SystemNetInfo};
+#[cfg(windows)]
+pub use secret::restrict_new_secret;
 pub use single_instance::{SingleInstanceGuard, SingleInstanceOutcome};
 pub use system_proxy::{
     DEFAULT_PROXY_BYPASS, ManagedSystemProxy, SystemProxy, SystemProxySnapshot,

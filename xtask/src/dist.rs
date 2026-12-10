@@ -140,6 +140,7 @@ fn build_portable(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
     let dst = dist_dir.join(&out_name);
     fs::copy(&src, &dst)
         .with_context(|| format!("failed to copy {} to {}", src.display(), dst.display()))?;
+    sign_if_configured(&dst)?;
     output::info(&format!("dist portable: {}", dst.display()));
     Ok(())
 }
@@ -151,6 +152,7 @@ fn build_cli(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
     )?;
     let exe_name = bin_name("mitmora");
     let src = root.join("target").join("release").join(&exe_name);
+    sign_if_configured(&src)?;
     let archive_name = format!("mitmora-cli_{version}_{CLI_ARCHIVE_TARGET}.zip");
     let dst = dist_dir.join(&archive_name);
 
@@ -205,12 +207,15 @@ fn build_installers(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
         .join("release")
         .join("mitmora-desktop.exe");
     let cli_exe = root.join("target").join("release").join("mitmora.exe");
+    sign_if_configured(&desktop_exe)?;
+    sign_if_configured(&cli_exe)?;
     let out_file = dist_dir.join(format!("Mitmora_{version}_x64-setup.exe"));
     let script = root.join("packaging").join("installer.nsi");
 
     output::step(&format!("{} {}", makensis.display(), script.display()));
     let status = Command::new(&makensis)
         .current_dir(root)
+        .args(["/INPUTCHARSET", "UTF8"])
         .arg(format!("/DAPP_VERSION={version}"))
         .arg(format!("/DDIST_EXE={}", desktop_exe.display()))
         .arg(format!("/DDIST_CLI_EXE={}", cli_exe.display()))
@@ -221,7 +226,101 @@ fn build_installers(root: &Path, dist_dir: &Path, version: &str) -> Result<()> {
     if !status.success() {
         bail!("makensis failed with {status}");
     }
+    sign_if_configured(&out_file)?;
     output::info(&format!("dist installer: {}", out_file.display()));
+    build_msi(root, dist_dir, version, &desktop_exe, &cli_exe)?;
+    Ok(())
+}
+
+fn build_msi(
+    root: &Path,
+    dist_dir: &Path,
+    version: &str,
+    desktop: &Path,
+    cli: &Path,
+) -> Result<()> {
+    let msi_version = version
+        .split(['-', '+'])
+        .next()
+        .context("missing MSI version")?;
+    for (culture, language) in [("en-US", "1033"), ("zh-CN", "2052")] {
+        let out = dist_dir.join(format!("Mitmora_{version}_x64_{culture}.msi"));
+        let mut wix = if let Some(dll) = std::env::var_os("MITMORA_WIX_DLL") {
+            let mut command = Command::new("dotnet");
+            command.arg(dll);
+            command
+        } else {
+            Command::new("wix")
+        };
+        let status = wix
+            .current_dir(root)
+            .args(["build", "-arch", "x64", "-culture", culture])
+            .arg("-loc")
+            .arg(format!("packaging/installer.{culture}.wxl"))
+            .args([
+                "-d",
+                &format!("AppVersion={msi_version}"),
+                "-d",
+                &format!("LanguageId={language}"),
+            ])
+            .arg("-d")
+            .arg(format!("DesktopExe={}", desktop.display()))
+            .arg("-d")
+            .arg(format!("CliExe={}", cli.display()))
+            .arg("-pdbtype")
+            .arg("none")
+            .arg("-o")
+            .arg(&out)
+            .arg("packaging/installer.wxs")
+            .status()
+            .context("cannot start WiX 4; install the wix tool or set MITMORA_WIX_DLL")?;
+        if !status.success() {
+            bail!("WiX build for {culture} failed with {status}");
+        }
+        sign_if_configured(&out)?;
+        output::info(&format!("dist installer: {}", out.display()));
+    }
+    Ok(())
+}
+
+fn sign_if_configured(path: &Path) -> Result<()> {
+    let Ok(thumbprint) = std::env::var("MITMORA_SIGN_THUMBPRINT") else {
+        return Ok(());
+    };
+    if thumbprint.len() != 40 || !thumbprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("MITMORA_SIGN_THUMBPRINT must contain the certificate's 40-character thumbprint");
+    }
+    let timestamp = std::env::var("MITMORA_SIGN_TIMESTAMP")
+        .unwrap_or_else(|_| "http://timestamp.digicert.com".into());
+    let signtool = std::env::var_os("MITMORA_SIGNTOOL").unwrap_or_else(|| "signtool.exe".into());
+    let status = Command::new(&signtool)
+        .args([
+            "sign",
+            "/sha1",
+            &thumbprint,
+            "/fd",
+            "SHA256",
+            "/tr",
+            &timestamp,
+            "/td",
+            "SHA256",
+        ])
+        .arg(path)
+        .status()
+        .context("cannot start Windows SDK SignTool")?;
+    if !status.success() {
+        bail!("signing {} failed with {status}", path.display());
+    }
+    let status = Command::new(&signtool)
+        .args(["verify", "/pa", "/tw"])
+        .arg(path)
+        .status()?;
+    if !status.success() {
+        bail!(
+            "signature verification for {} failed with {status}",
+            path.display()
+        );
+    }
     Ok(())
 }
 
@@ -251,6 +350,14 @@ pub(crate) fn smoke(dir: &Path) -> Result<()> {
             checked += 1;
         } else if name.starts_with("Mitmora_") && name.ends_with("-setup.exe") {
             smoke_installer(&path)?;
+            checked += 1;
+        } else if name.starts_with("Mitmora_") && name.ends_with(".msi") {
+            let mut signature = [0; 8];
+            File::open(&path)?.read_exact(&mut signature)?;
+            if signature != [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] {
+                bail!("{} is not an MSI container", path.display());
+            }
+            output::info(&format!("smoke MSI: {}", path.display()));
             checked += 1;
         }
     }
@@ -436,6 +543,38 @@ fn run_cargo(root: &Path, args: &[&str]) -> Result<()> {
         .with_context(|| format!("failed to start `{cargo}`"))?;
     if !status.success() {
         bail!("`{cargo} {}` failed with {status}", args.join(" "));
+    }
+    Ok(())
+}
+
+pub(crate) fn bench(root: &Path) -> Result<()> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(&cargo)
+        .current_dir(root)
+        .env("MITMORA_BENCH_REPORT", "1")
+        .args([
+            "test",
+            "--release",
+            "--locked",
+            "-p",
+            "mitmora-tests",
+            "-p",
+            "mitmora-ui",
+            "--test",
+            "performance",
+            "--test",
+            "kittest",
+            "--test",
+            "view_model",
+            "performance_",
+            "--",
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .status()?;
+    if !status.success() {
+        bail!("performance tests failed with {status}");
     }
     Ok(())
 }

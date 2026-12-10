@@ -46,6 +46,21 @@ fn json_args(value: Value) -> Option<Map<String, Value>> {
 }
 
 #[tokio::test]
+async fn rejects_a_non_loopback_listener_and_hides_the_token_in_debug() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let config = McpConfig {
+        listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        token: Some("example-secret".into()),
+        ..McpConfig::default()
+    };
+    assert!(!format!("{config:?}").contains("example-secret"));
+    assert!(matches!(
+        start_server(runtime, config).await,
+        Err(mitmora_mcp::Error::NonLoopback(_))
+    ));
+}
+
+#[tokio::test]
 async fn rmcp_client_lists_and_calls_tools_and_security_guards_reject_bad_requests() {
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
@@ -128,6 +143,32 @@ async fn rmcp_client_lists_and_calls_tools_and_security_guards_reject_bad_reques
     };
     assert_eq!(http_flow.marked, ":rocket:");
 
+    for format in ["mitm", "har"] {
+        let mut export = CallToolRequestParams::new("export_flows");
+        export.arguments = json_args(json!({
+            "format": format,
+            "flow_ids": [flow_id.to_string()],
+        }));
+        let result = client.call_tool(export).await.unwrap();
+        assert_ne!(result.is_error, Some(true));
+        let payload: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(payload["count"], 1);
+
+        let mut import = CallToolRequestParams::new("import_flows");
+        import.arguments = json_args(json!({
+            "format": format,
+            "data_base64": payload["data_base64"],
+        }));
+        let result = client.call_tool(import).await.unwrap();
+        assert_ne!(result.is_error, Some(true));
+        let payload: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(payload["imported"], 1);
+        assert_eq!(payload["skipped"], 0);
+    }
+    assert_eq!(runtime.count(None).unwrap(), 3);
+
     // High-risk option must be rejected (FR-MCP-004).
     let mut opt_params = CallToolRequestParams::new("set_option");
     opt_params.arguments = json_args(json!({
@@ -167,12 +208,25 @@ async fn read_only_mode_hides_and_rejects_write_tools() {
     assert!(names.contains(&"list_flows"));
     assert!(!names.contains(&"clear_flows"));
     assert!(!names.contains(&"set_option"));
+    assert!(names.contains(&"export_flows"));
+    assert!(!names.contains(&"import_flows"));
 
     let res = client
         .call_tool(CallToolRequestParams::new("clear_flows"))
         .await
         .unwrap();
     assert_eq!(res.is_error, Some(true));
+    let mut import = CallToolRequestParams::new("import_flows");
+    import.arguments = json_args(json!({ "format": "mitm", "data_base64": "" }));
+    let res = client.call_tool(import).await.unwrap();
+    assert_eq!(res.is_error, Some(true));
+    assert!(
+        res.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("read_only_mode")
+    );
 
     client.cancel().await.unwrap();
     server.shutdown().await;

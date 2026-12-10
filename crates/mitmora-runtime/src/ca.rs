@@ -3,7 +3,7 @@
 //! Behaviour ported from mitmproxy `certs.py` (`CertStore.from_store`, `create_store`, v12.2.3,
 //! MIT): `mitmproxy-ca.pem` holds the private key and certificate, `mitmproxy-ca-cert.pem` and
 //! `mitmproxy-ca-cert.cer` the certificate alone for installing on clients. The PKCS#12 files
-//! mitmproxy also writes are not produced yet.
+//! are produced for clients that import PKCS#12.
 //!
 //! Existing files are never overwritten, and an imported mitmproxy CA is copied, never moved.
 
@@ -124,25 +124,36 @@ fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     }
 }
 
-/// Creates `path`, failing if it exists. Secret files are readable by the owner only (on Unix;
-/// on Windows the data directory is already per-user).
+/// Creates `path`, failing if it exists.
 fn write_new(path: &Path, contents: &str, secret: bool) -> Result<(), Error> {
     write_new_bytes(path, contents.as_bytes(), secret)
 }
 
 fn write_new_bytes(path: &Path, contents: &[u8], secret: bool) -> Result<(), Error> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if secret {
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    options
-        .open(path)
-        .and_then(|mut file| file.write_all(contents))
-        .map_err(|source| file_error(path, source))
+    let result = if secret {
+        write_private(path, contents)
+    } else {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(contents))
+    };
+    result.map_err(|source| file_error(path, source))
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing CA data directory"))?;
+    // The temporary file is owner-only on Unix. On Windows, explicitly remove inherited ACLs
+    // before writing even one byte, including when --data-dir points outside the user profile.
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    #[cfg(windows)]
+    mitmora_platform::restrict_new_secret(temp.path())?;
+    temp.write_all(contents)?;
+    temp.persist_noclobber(path)?;
+    Ok(())
 }
 
 fn file_error(path: &Path, source: io::Error) -> Error {

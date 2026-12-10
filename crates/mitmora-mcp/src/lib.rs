@@ -32,6 +32,9 @@ pub const MCP_ENDPOINT_PATH: &str = "/mcp";
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// The management endpoint was configured with a non-loopback IP.
+    #[error("MCP must listen on loopback, got {0}")]
+    NonLoopback(SocketAddr),
     /// Failed to bind the MCP HTTP listener.
     #[error("cannot bind MCP server to {addr}: {source}")]
     Bind {

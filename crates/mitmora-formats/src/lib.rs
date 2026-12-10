@@ -2,7 +2,7 @@
 //!
 //! Pure data transformations without file IO: "Copy as …" request/response exporters (cURL,
 //! raw HTTP, JS `fetch`, Python `requests`, FR-VIEW-010) and HAR 1.2 import/export
-//! (FR-FILE-002). mitmproxy tnetstring flow files arrive later in M9.
+//! (FR-FILE-002), and mitmproxy tnetstring flow files (FR-FILE-001).
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
@@ -10,6 +10,7 @@
 
 pub mod export;
 pub mod har;
+pub mod mitm;
 
 pub use export::{ExportFormat, export};
 

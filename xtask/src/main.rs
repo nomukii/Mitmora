@@ -18,6 +18,7 @@ const USAGE: &str = "\
 Usage: cargo xtask <command>
 
 Commands:
+  bench                   Measure local proxy and virtual list performance in release mode
   ci                      Run all local checks (fmt, layers, clippy, test, deny)
   check-layers            Check crate dependency directions (docs/ARCHITECTURE.md §4)
   verify-version <tag>    Verify Git tag matches [workspace.package].version
@@ -41,6 +42,7 @@ fn dispatch(args: Vec<String>) -> Result<()> {
     let root = workspace_root();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["bench"] => dist::bench(&root),
         ["ci"] => ci::run(&root),
         ["check-layers"] => layers::run(&root),
         ["verify-version", tag] => dist::verify_version(&root, tag),

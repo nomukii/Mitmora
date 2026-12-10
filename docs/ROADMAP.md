@@ -111,7 +111,7 @@
       SingleInstance —— FR-SYS-001/002/004/005、FR-TLS-009
 - [x] 自动链式上游（检测已有系统代理）—— FR-MODE-004
 - [x] `mitmora-desktop`：托盘、关闭到托盘、单实例激活已有窗口 —— FR-SYS-003/004
-- [x] 便携/安装两种数据目录 —— FR-SYS-008
+- [x] 便携版与安装版共用当前用户的数据目录 —— FR-SYS-008
 - [x] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
 - [x] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
 - [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包（`xtask dist/smoke/checksums`、`packaging/installer.nsi`、`.github/workflows/release.yml` 及本地便携/CLI 产物与冒烟已就绪，待推送预发布 tag 触发远端跑通）
@@ -126,16 +126,18 @@
 
 ## M9 文件格式
 
-- [ ] `mitmora-formats::mitm`：tnetstring、与 mitmproxy 12.x 格式互通；双向兼容测试（夹具由真实 mitmproxy 生成）—— FR-FILE-001
+- [x] `mitmora-formats::mitm`：tnetstring、与 mitmproxy 12.x 格式互通；用 mitmproxy 12.2.3 双向验证，12.0.0 与 12.1.0 也能读取导出夹具 —— FR-FILE-001
 - [x] HAR 1.2 导入导出（`mitmora-formats::har`，mitmproxy 12.2.3 对照夹具）、`FlowService::export_har`/`import_har`，桌面版导出范围（所选/筛选结果/全部）、文件对话框与拖放导入 —— FR-FILE-002/003
-- [ ] CLI `-r`/`-w` —— FR-CLI-004
-- [ ] MCP 导入/导出工具（依赖上面的文件格式）—— FR-MCP-002
+- [x] CLI `run -r` 离线读取、`run -w` 逐条保存已完成流量 —— FR-CLI-004
+- [x] MCP `import_flows` / `export_flows` 支持 `.mitm` 和 HAR —— FR-MCP-002
 
 ## M10 1.0 打磨与发布
 
-- [ ] 性能基准达到 NFR-PERF，记录到 `docs/benchmarks.md`
-- [ ] fuzz 各目标累计运行无崩溃；安全自查（NFR-SEC）
-- [ ] 代码签名（若有证书）、发布说明、用户文档（安装、证书、手机抓包、MCP 接入）
+- [x] [性能基准](benchmarks.md)：延迟、并发、流式吞吐（对照理想中继）、10 万行列表、CLI 启动与单条流量超预算策略 —— NFR-PERF-001~006
+- [ ] 桌面端实测：显示帧率、桌面进程启动与空闲 CPU（需要真实桌面会话，步骤见 [manual-tests.md](manual-tests.md)）
+- [x] 侧栏拆分为抓包流量、抓包方式、插件、关于、设置；「关于」页手动检查 GitHub 正式版本；插件页内置[官方插件仓库](https://github.com/nomukii/Mitmora-Plugins)
+- [x] 七个 fuzz 目标已运行并完成[安全自查](security-review.md)。
+- [x] 已接入可选的 Windows 签名与产物验证，并补齐[发布说明](release-notes-1.0.md)和[用户指南](user-guide.md)。实际签名由发布环境配置证书后执行。
 - [ ] 1.0.0 tag，GitHub Release
 
 ## 1.0 之后（候选）

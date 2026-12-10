@@ -32,6 +32,14 @@ impl fmt::Display for ConnectionId {
     }
 }
 
+impl std::str::FromStr for ConnectionId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(s).map(Self)
+    }
+}
+
 /// The connection between a client and the proxy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClientConn {

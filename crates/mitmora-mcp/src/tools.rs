@@ -1,12 +1,15 @@
 //! MCP tool definitions, plugin extension bridging and `ServerHandler` dispatch
 //! (FR-MCP-002, FR-MCP-003, FR-MCP-004, FR-PLUG-009).
 
+use std::io::{self, Write};
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use mitmora_model::{Flow, FlowId};
 use mitmora_runtime::{
-    ExportFormat, FlowPatch, FlowService, MessagePatch, ModeService, OptionService, PluginService,
-    Runtime, ServiceError,
+    ExportFormat, FlowFileFormat, FlowPatch, FlowService, MessagePatch, ModeService, OptionService,
+    PluginService, Runtime, ServiceError,
 };
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
@@ -17,6 +20,8 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Value, json};
+
+const MAX_FLOW_FILE_BYTES: usize = 16 * 1024 * 1024;
 
 /// `rmcp::ServerHandler` wired directly to the in-process Mitmora service layer.
 #[derive(Clone)]
@@ -32,6 +37,18 @@ impl MitmoraMcpHandler {
 
     fn builtin_tools(&self) -> Vec<Tool> {
         let mut tools = vec![
+            ro_tool(
+                "export_flows",
+                "Encode captured flows as a mitmproxy or HAR file and return up to 16 MiB as base64.",
+                schema_req(
+                    json!({
+                        "format": { "enum": ["mitm", "har"] },
+                        "flow_ids": { "type": "array", "items": { "type": "string" } },
+                        "filter": { "type": "string", "description": "Used when no flow_ids are supplied." }
+                    }),
+                    &["format"],
+                ),
+            ),
             ro_tool(
                 "list_flows",
                 "List captured flows matching an optional mitmproxy filter expression.",
@@ -116,6 +133,14 @@ impl MitmoraMcpHandler {
 
         if !self.read_only {
             tools.extend([
+                rw_tool(
+                    "import_flows",
+                    "Import a mitmproxy or HAR file supplied as base64 (up to 16 MiB decoded).",
+                    schema_req(json!({
+                        "format": { "enum": ["mitm", "har"] },
+                        "data_base64": { "type": "string" }
+                    }), &["format", "data_base64"]),
+                ),
                 rw_tool(
                     "mark_flow",
                     "Set or clear the marker on a flow.",
@@ -275,6 +300,7 @@ impl MitmoraMcpHandler {
                 | "delete_flow"
                 | "clear_flows"
                 | "set_option"
+                | "import_flows"
         );
         if is_write && self.read_only {
             return Err(ServiceError::new(
@@ -284,6 +310,15 @@ impl MitmoraMcpHandler {
         }
 
         match name {
+            "export_flows" | "import_flows" => {
+                let runtime = Arc::clone(&self.runtime);
+                let importing = name == "import_flows";
+                tokio::task::spawn_blocking(move || flow_file_tool(&runtime, &args, importing))
+                    .await
+                    .map_err(|error| {
+                        ServiceError::new("flow_file_task_failed", error.to_string())
+                    })?
+            }
             "list_flows" => {
                 let filter = args.get("filter").and_then(Value::as_str);
                 let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -609,6 +644,98 @@ fn parse_flow_id(args: &Value, key: &str) -> Result<FlowId, ServiceError> {
     let raw = req_str(args, key)?;
     raw.parse::<FlowId>()
         .map_err(|err| ServiceError::new("invalid_flow_id", err.to_string()))
+}
+
+fn flow_file_tool(runtime: &Runtime, args: &Value, importing: bool) -> Result<Value, ServiceError> {
+    let format = req_str(args, "format")?;
+    let kind = match format {
+        "mitm" => FlowFileFormat::Mitm,
+        "har" => FlowFileFormat::Har,
+        _ => {
+            return Err(ServiceError::new(
+                "invalid_argument",
+                "format must be 'mitm' or 'har'",
+            ));
+        }
+    };
+    if importing {
+        let data = req_str(args, "data_base64")?;
+        if data.len() > MAX_FLOW_FILE_BYTES.div_ceil(3) * 4 {
+            return Err(flow_file_limit());
+        }
+        let bytes = STANDARD.decode(data).map_err(|_| {
+            ServiceError::new("invalid_argument", "data_base64 is not valid base64")
+        })?;
+        if bytes.len() > MAX_FLOW_FILE_BYTES {
+            return Err(flow_file_limit());
+        }
+        let summary = runtime.read_flow_file(kind, &mut bytes.as_slice())?;
+        return Ok(json!({ "imported": summary.imported, "skipped": summary.skipped }));
+    }
+
+    let ids = if let Some(ids) = args.get("flow_ids") {
+        let ids = ids.as_array().ok_or_else(|| {
+            ServiceError::new("invalid_argument", "flow_ids must be an array of flow IDs")
+        })?;
+        ids.iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .and_then(|id| id.parse().ok())
+                    .ok_or_else(|| {
+                        ServiceError::new(
+                            "invalid_argument",
+                            "flow_ids must contain valid flow IDs",
+                        )
+                    })
+            })
+            .collect::<Result<Vec<FlowId>, _>>()?
+    } else {
+        let filter = args.get("filter").and_then(Value::as_str);
+        runtime
+            .list(filter, 0, usize::MAX)?
+            .iter()
+            .map(|flow| flow.id())
+            .collect()
+    };
+    let mut output = FlowFileBuffer::default();
+    let result = runtime.write_flow_file(&ids, kind, &mut output);
+    if output.exceeded {
+        return Err(flow_file_limit());
+    }
+    Ok(json!({
+        "format": format,
+        "count": result?,
+        "data_base64": STANDARD.encode(output.bytes),
+    }))
+}
+
+fn flow_file_limit() -> ServiceError {
+    ServiceError::new(
+        "flow_file_too_large",
+        "MCP flow files must be at most 16 MiB",
+    )
+}
+
+#[derive(Default)]
+struct FlowFileBuffer {
+    bytes: Vec<u8>,
+    exceeded: bool,
+}
+
+impl Write for FlowFileBuffer {
+    fn write(&mut self, chunk: &[u8]) -> io::Result<usize> {
+        if chunk.len() > MAX_FLOW_FILE_BYTES - self.bytes.len() {
+            self.exceeded = true;
+            return Err(io::Error::other("flow file exceeds MCP limit"));
+        }
+        self.bytes.extend_from_slice(chunk);
+        Ok(chunk.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn parse_patch(value: Option<&Value>) -> Result<FlowPatch, ServiceError> {

@@ -1,7 +1,7 @@
 ; Mitmora Windows NSIS Installer Script (docs/PACKAGING.md §6)
 ;
 ; Invoked by `cargo xtask dist installers`:
-;   makensis /DAPP_VERSION=0.1.0 /DDIST_EXE=...\mitmora-desktop.exe /DOUT_FILE=...\Mitmora_0.1.0_x64-setup.exe packaging\installer.nsi
+;   makensis /INPUTCHARSET UTF8 /DAPP_VERSION=0.1.0 /DDIST_EXE=...\mitmora-desktop.exe /DOUT_FILE=...\Mitmora_0.1.0_x64-setup.exe packaging\installer.nsi
 ;
 ; Design invariants:
 ; - Per-user install by default (`RequestExecutionLevel user`, no UAC required).

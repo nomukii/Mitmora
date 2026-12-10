@@ -18,9 +18,9 @@ use tokio::net::{UdpSocket, lookup_host};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::Runtime;
 use crate::recorder::publish_store_events;
 use crate::service::{ServiceError, SystemService as _};
+use crate::{FlowRecording, Runtime};
 
 const WIREGUARD_DNS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 53);
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -123,6 +123,7 @@ impl Runtime {
         let recorder = DatagramRecorder {
             store: Arc::clone(&self.store),
             bus: self.bus.clone(),
+            recording: self.recording.clone(),
         };
         let spec_text = spec.to_string();
         let task = tokio::spawn(run_capture(
@@ -228,6 +229,7 @@ fn process_info(process: Option<mitmora_capture::CapturedProcess>) -> Option<Pro
 struct DatagramRecorder {
     store: Arc<FlowStore>,
     bus: MessageBus,
+    recording: Option<Arc<FlowRecording>>,
 }
 
 impl DatagramRecorder {
@@ -329,6 +331,9 @@ impl DatagramRecorder {
         } else {
             Flow::Udp(flow.clone())
         };
+        if let Some(recording) = self.recording.as_ref().filter(|_| !flow.live) {
+            recording.record(&self.store, &snapshot);
+        }
         publish_store_events(&self.bus, self.store.upsert_with_events(snapshot));
     }
 }

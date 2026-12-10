@@ -17,9 +17,9 @@ use std::time::Duration;
 
 use mitmora_mcp::{McpConfig, McpPlugin, RunningMcpServer};
 use mitmora_runtime::{
-    CaSource, DataPaths, LegacyImport, ManagedSystemProxy, Runtime, RuntimeConfig,
-    SingleInstanceGuard, SingleInstanceOutcome, SystemService, default_cert_trust,
-    default_elevation, default_system_proxy, import_legacy, legacy_portable_root, mitmproxy_dir,
+    CaSource, DataPaths, ManagedSystemProxy, Runtime, RuntimeConfig, SingleInstanceGuard,
+    SingleInstanceOutcome, SystemService, default_cert_trust, default_elevation,
+    default_system_proxy, mitmproxy_dir,
 };
 use mitmora_ui::{
     DesktopHost, FileDialogRequest, HostCommand, McpController, McpStatus, PickedFiles,
@@ -230,26 +230,6 @@ fn restore_proxy_if_dirty() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Copies the `mitmora-data` folder that earlier portable builds kept next to the executable into
-/// the per-user data directory, once, so the CA the user already trusts keeps working.
-fn import_legacy_portable_data(root: &std::path::Path) {
-    let Some(legacy) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| legacy_portable_root(&exe))
-    else {
-        return;
-    };
-    match import_legacy(&legacy, root) {
-        Ok(LegacyImport::Copied(files)) => {
-            tracing::info!(files, from = %legacy.display(), to = %root.display(), "imported legacy portable data");
-        }
-        Ok(LegacyImport::Nothing) => {}
-        Err(error) => {
-            tracing::warn!(%error, from = %legacy.display(), "cannot import legacy portable data");
-        }
-    }
-}
-
 fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -314,9 +294,6 @@ fn run() -> anyhow::Result<()> {
     plugins.push(Arc::new(McpPlugin));
 
     let data_paths = DataPaths::resolve(None);
-    if let Some(paths) = &data_paths {
-        import_legacy_portable_data(&paths.root);
-    }
     let data_dir = data_paths.as_ref().map(|paths| paths.root.clone());
     let (ca, plugins_dir, plugin_data_dir, system_proxy, onboarding_marker) = match data_paths {
         Some(paths) => (
@@ -336,6 +313,7 @@ fn run() -> anyhow::Result<()> {
         plugins,
         plugins_dir,
         plugin_data_dir,
+        official_plugin_repository: Some(mitmora_runtime::OFFICIAL_PLUGIN_REPOSITORY.into()),
         ca,
         system_proxy,
         cert_trust: default_cert_trust(),

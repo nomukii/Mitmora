@@ -30,6 +30,8 @@ single executable.
 cargo run -p mitmora-desktop                            # launch native egui desktop UI (default 127.0.0.1:8080)
 cargo run -p mitmora-cli -- run                         # headless proxy on 127.0.0.1:8080, print flows
 cargo run -p mitmora-cli -- run --mcp                   # also enable embedded MCP server (127.0.0.1:8000/mcp with bearer token)
+cargo run -p mitmora-cli -- run -w capture.mitm         # save completed flows to a new mitmproxy file
+cargo run -p mitmora-cli -- run -r capture.mitm         # read and print the file offline, then exit
 cargo run -p mitmora-cli -- run -p 9090 --flow-detail 2 # other port, also print headers
 curl -x http://127.0.0.1:8080 http://example.com/
 curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.pem" --ssl-no-revoke https://example.com/
@@ -39,17 +41,19 @@ Visit `http://mitmora.local/` through the proxy to open the CA certificate downl
 
 MCP flags (in the desktop app, toggle MCP and copy the client config JSON under Settings → MCP Server):
 `--mcp`, `--mcp-port PORT` (default 8000, bound to `127.0.0.1`), `--mcp-read-only`,
-`--mcp-token TOKEN` (random by default), `--mcp-no-token`.
+`--mcp-token TOKEN` (random by default), `--mcp-show-config` (prints client configuration), `--mcp-no-token`.
 
-External plugins (resource packs and sandboxed QuickJS script plugins, managed under Settings → Plugins and Settings → Appearance):
+External plugins (resource packs and sandboxed QuickJS script plugins, managed on the Plugins page and under Settings → Appearance):
 - Dev mode with live hot reload: `mitmora run --plugin plugins/examples/api-rewrite`
 - Package CLI: `mitmora plugin pack <dir> <out.mitmora-plugin>`, `inspect`, `install`, `uninstall`, `list`, `exec`
 - TypeScript SDK definitions and examples live in `plugins/sdk/` and `plugins/examples/` (API rewrite script, Japanese locale pack, Sunset Dark theme).
+- Official plugin registry: <https://github.com/nomukii/Mitmora-Plugins>, built into the desktop app's repository list.
+
+The desktop About page shows the version. Updates are checked against GitHub's stable releases only when you click "Check for updates"; nothing is downloaded or installed automatically.
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
 `mitmproxy-ca-cert.pem/.cer`, and PKCS#12 `.p12` bundles) in its data directory (`%APPDATA%\Mitmora`
-for both the installer and the portable exe, or `--data-dir` for CLI; data from older portable builds in
-`<exe_dir>\mitmora-data\` is copied over once). An existing
+for both the installer and the portable exe, or `--data-dir` for CLI). An existing
 mitmproxy CA in `~/.mitmproxy` is copied and reused (the original is left in place). In the desktop
 app, Settings → System provides one-click current-user CA install/uninstall, system proxy toggle
 with crash recovery and upstream chaining detection, tray integration, and the first-run setup
@@ -93,6 +97,8 @@ cargo xtask checksums target/dist
 ```
 
 ## Documentation
+
+- [User guide (Chinese)](docs/user-guide.md)
 
 Design documents are written in Chinese:
 [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md),

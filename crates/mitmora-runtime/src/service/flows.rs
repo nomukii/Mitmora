@@ -1,5 +1,6 @@
 //! Flow inspection, editing, interception, replay, diff and export (`FlowService`).
 
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,9 +12,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::service::{ContentViewOutput, ServiceError};
 
-/// Result of importing a HAR file.
+/// Flow file formats supported by CLI and MCP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowFileFormat {
+    /// Native mitmproxy typed netstrings.
+    Mitm,
+    /// HAR 1.2.
+    Har,
+}
+
+/// Result of importing a flow file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HarImportSummary {
+pub struct FlowFileImportSummary {
     /// Flows added to the store.
     pub imported: usize,
     /// Entries that could not be read and were left out.
@@ -150,7 +160,22 @@ pub trait FlowService: Send + Sync {
     fn export_har(&self, ids: &[FlowId], path: &Path) -> Result<usize, ServiceError>;
 
     /// Adds the flows of the HAR file at `path` to the store (FR-FILE-002). Blocking.
-    fn import_har(&self, path: &Path) -> Result<HarImportSummary, ServiceError>;
+    fn import_har(&self, path: &Path) -> Result<FlowFileImportSummary, ServiceError>;
+
+    /// Writes a capture to an open stream, returning the number of flows written. Blocking.
+    fn write_flow_file(
+        &self,
+        ids: &[FlowId],
+        format: FlowFileFormat,
+        output: &mut dyn Write,
+    ) -> Result<usize, ServiceError>;
+
+    /// Loads a capture from an open stream and publishes the imported flows. Blocking.
+    fn read_flow_file(
+        &self,
+        format: FlowFileFormat,
+        input: &mut dyn Read,
+    ) -> Result<FlowFileImportSummary, ServiceError>;
 
     /// Computes a structural diff between two HTTP flows (FR-VIEW-009).
     fn diff_flows(&self, left: FlowId, right: FlowId) -> Result<FlowDiff, ServiceError>;
