@@ -120,10 +120,13 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $pre = if ($tag -like "*-*") { @("--prerelease") } else { @() }
-          $files = Get-ChildItem -Path target/dist -File |
+          # Build the array explicitly: an `if` expression would unwrap a one-element array to a
+          # string, and splatting a string passes its characters one by one.
+          $pre = @()
+          if ($tag -like "*-*") { $pre += '--prerelease' }
+          $files = @(Get-ChildItem -Path target/dist -File |
             Where-Object { $_.Name -ne "RELEASE_NOTES.md" } |
-            ForEach-Object { $_.FullName }
+            ForEach-Object { $_.FullName })
           gh release create $tag @files `
             --draft `
             @pre `
