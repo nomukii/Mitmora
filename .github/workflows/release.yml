@@ -50,9 +50,12 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.11.zip'
           $directory = Join-Path $env:RUNNER_TEMP 'mitmora-nsis'
-          Invoke-WebRequest 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip' -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive).Hash -ne 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1') {
-            throw 'NSIS archive checksum mismatch'
+          # SourceForge answers PowerShell's user agent with an HTML page; curl gets the file.
+          curl.exe --fail --location --silent --show-error --retry 3 --output $archive 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -LiteralPath $archive).Hash
+          if ($hash -ne 'C7D27F780DDB6CFFB4730138CD1591E841F4B7EDB155856901CDF5F214394FA1') {
+            throw "NSIS archive checksum mismatch: $hash, $((Get-Item -LiteralPath $archive).Length) bytes"
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $directory
           Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $directory 'nsis-3.11')
