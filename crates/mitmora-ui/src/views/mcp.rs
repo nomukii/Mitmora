@@ -1,5 +1,5 @@
-//! MCP server page: a single centered column of cards (status, configuration, client
-//! configuration) laid out strictly top-down.
+//! MCP server cards shown inside the Settings page ("MCP server" category): status,
+//! configuration and — while running — the client configuration snippet, stacked top-down.
 
 use egui::{CornerRadius, Frame, Margin, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icons;
@@ -7,42 +7,46 @@ use egui_phosphor::regular as icons;
 use crate::model::AppViewModel;
 use crate::theme::DesignTokens;
 use crate::views::widgets::{
-    banner, card_header, centered_column, page_header, primary_button, row_divider, section_card,
-    status_dot, subtle_button, title_block, toggle_switch, two_col_row,
+    banner, card_header, primary_button, row_divider, section_card, status_dot, subtle_button,
+    title_block, toggle_switch, two_col_row,
 };
 
-/// Maximum width of the MCP card column.
-const COLUMN_WIDTH: f32 = 720.0;
+/// Localization keys whose text makes the MCP cards match a settings search query.
+const SEARCH_KEYS: [&str; 5] = [
+    "mcp-title",
+    "mcp-subtitle",
+    "mcp-port",
+    "mcp-read-only",
+    "mcp-require-token",
+];
 
-/// Full-page MCP Server view.
-pub(crate) fn show_mcp_page(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
-    ScrollArea::vertical()
-        .id_salt("mcp_page_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.add_space(28.0);
-            centered_column(ui, COLUMN_WIDTH, 24.0, |ui| {
-                page_header(
-                    ui,
-                    &vm.i18n.t("mcp-title"),
-                    &vm.i18n.t("mcp-subtitle"),
-                    tokens,
-                );
-                show_status_card(ui, vm, tokens);
-                ui.add_space(tokens.spacing_md);
-                show_config_card(ui, vm, tokens);
-                if vm.mcp_status.running {
-                    ui.add_space(tokens.spacing_md);
-                    show_client_config_card(ui, vm, tokens);
-                }
-                ui.add_space(32.0);
-            });
-        });
+/// Whether the MCP cards match the (already lowercased, trimmed) settings search `query`.
+pub(crate) fn matches_search(vm: &AppViewModel, query: &str) -> bool {
+    query.is_empty()
+        || "mcp model context protocol".contains(query)
+        || SEARCH_KEYS
+            .iter()
+            .any(|key| vm.i18n.t(key).to_lowercase().contains(query))
+}
+
+/// Renders the MCP cards into the current settings column, each followed by the standard
+/// inter-card gap.
+pub(crate) fn show_mcp_cards(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    show_status_card(ui, vm, tokens);
+    ui.add_space(tokens.spacing_md);
+    show_config_card(ui, vm, tokens);
+    ui.add_space(tokens.spacing_md);
+    if vm.mcp_status.running {
+        show_client_config_card(ui, vm, tokens);
+        ui.add_space(tokens.spacing_md);
+    }
 }
 
 fn show_status_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let running = vm.mcp_status.running;
     section_card(ui, tokens, |ui| {
+        card_header(ui, &vm.i18n.t("mcp-title"), None, tokens);
+        ui.add_space(4.0);
         let clicked = two_col_row(
             ui,
             130.0,

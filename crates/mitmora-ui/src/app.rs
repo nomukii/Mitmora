@@ -147,18 +147,11 @@ impl MitmoraApp {
                     .inner_margin(Margin::symmetric(12, 0)),
             )
             .show(ctx, |ui| {
-                views::panels::show_status_bar(ui, &self.vm, &tokens);
+                views::panels::show_status_bar(ui, &mut self.vm, &tokens);
             });
 
         match self.vm.active_page {
             ActivePage::Flows => self.render_flows_page(ctx, &tokens),
-            ActivePage::Mcp => {
-                egui::CentralPanel::default()
-                    .frame(Frame::new().fill(tokens.bg_canvas))
-                    .show(ctx, |ui| {
-                        views::mcp::show_mcp_page(ui, &mut self.vm, &tokens);
-                    });
-            }
             ActivePage::Settings => {
                 egui::SidePanel::left("mitmora_settings_nav")
                     .exact_width(220.0)

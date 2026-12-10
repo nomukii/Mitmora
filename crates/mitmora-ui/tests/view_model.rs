@@ -10,8 +10,8 @@ use mitmora_runtime::{
     BusEvent, EventService, ExportFormat, FlowService, OptionService, Runtime, RuntimeConfig,
 };
 use mitmora_ui::{
-    AppViewModel, FlowColumnId, FlowRow, Locale, NoopMcpController, QuickFilter, ThemePreference,
-    UiActionId, builtin_plugins,
+    ActivePage, AppViewModel, FlowColumnId, FlowRow, Locale, NoopMcpController, QuickFilter,
+    SettingsCategory, ThemePreference, UiActionId, builtin_plugins,
 };
 
 fn make_http_flow(
@@ -169,6 +169,20 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
     assert!(vm.mcp_status.running);
     vm.toggle_mcp();
     assert!(!vm.mcp_status.running);
+
+    // MCP lives inside Settings: the toggle action opens Settings → MCP and back.
+    vm.dispatch_action(UiActionId::ToggleMcpPanel);
+    assert_eq!(vm.active_page, ActivePage::Settings);
+    assert_eq!(vm.settings_category, SettingsCategory::Mcp);
+    vm.dispatch_action(UiActionId::ToggleMcpPanel);
+    assert_eq!(vm.active_page, ActivePage::Flows);
+    vm.settings_search = "proxy".into();
+    vm.open_mcp_settings();
+    assert!(
+        vm.settings_search.is_empty(),
+        "jumping to MCP clears the search"
+    );
+    assert_eq!(vm.settings_category, SettingsCategory::Mcp);
 
     // Sorting and clear.
     vm.toggle_sort(FlowColumnId::Status);

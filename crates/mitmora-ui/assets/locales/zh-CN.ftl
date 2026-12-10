@@ -1,7 +1,6 @@
 app-title = Mitmora
 
 nav-flows = 抓包流量
-nav-mcp = MCP 服务
 nav-settings = 设置
 
 toolbar-capturing = 捕获中
@@ -154,6 +153,7 @@ status-flows = 流量
 status-intercepted = 已拦截
 status-mcp-on = MCP 运行中
 status-mcp-off = MCP 未开启
+status-mcp-open = 打开 MCP 服务器设置
 
 status-proxy = 代理
 toolbar-capture-tip = 点击暂停或继续捕获

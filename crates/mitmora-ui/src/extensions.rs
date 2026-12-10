@@ -29,7 +29,7 @@ pub enum UiActionId {
     PinForDiff,
     /// Export the selected flow in the given format.
     CopyAs(ExportFormat),
-    /// Toggle MCP configuration panel.
+    /// Toggle the Settings → MCP server category.
     ToggleMcpPanel,
     /// Toggle settings panel.
     ToggleSettingsPanel,

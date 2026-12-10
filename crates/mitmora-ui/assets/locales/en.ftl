@@ -1,7 +1,6 @@
 app-title = Mitmora
 
 nav-flows = Traffic
-nav-mcp = MCP server
 nav-settings = Settings
 
 toolbar-capturing = Capturing
@@ -154,6 +153,7 @@ status-flows = Flows
 status-intercepted = Intercepted
 status-mcp-on = MCP running
 status-mcp-off = MCP off
+status-mcp-open = Open MCP server settings
 
 status-proxy = Proxy
 toolbar-capture-tip = Click to pause or resume capture

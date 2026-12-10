@@ -163,9 +163,7 @@ pub enum ActivePage {
     /// Captured flows list and inspector.
     #[default]
     Flows,
-    /// Embedded MCP server configuration and status page.
-    Mcp,
-    /// Grouped settings and plugins page.
+    /// Grouped settings page (including the embedded MCP server) and plugins.
     Settings,
 }
 
@@ -185,6 +183,8 @@ pub enum SettingsCategory {
     Interception,
     /// Host ignore/allow/tcp patterns.
     Hosts,
+    /// Embedded MCP server status and configuration.
+    Mcp,
     /// Loaded plugins list.
     Plugins,
 }
@@ -265,8 +265,6 @@ pub struct AppViewModel {
     /// Recent client TLS handshake failures (FR-TLS-006).
     pub tls_failures: Vec<TlsFailureRecord>,
 
-    /// Whether the MCP control panel is visible.
-    pub show_mcp: bool,
     /// Current MCP server status.
     pub mcp_status: McpStatus,
     /// Editable MCP port string in the panel.
@@ -341,7 +339,6 @@ impl AppViewModel {
             modes,
             plugins,
             tls_failures,
-            show_mcp: false,
             mcp_status,
             mcp_port_input,
             mcp_read_only_input,
@@ -769,28 +766,21 @@ impl AppViewModel {
                 }
             }
             UiActionId::ToggleMcpPanel => {
-                self.active_page = if self.active_page == ActivePage::Mcp {
-                    ActivePage::Flows
+                let showing_mcp = self.active_page == ActivePage::Settings
+                    && self.settings_category == SettingsCategory::Mcp;
+                if showing_mcp {
+                    self.set_active_page(ActivePage::Flows);
                 } else {
-                    ActivePage::Mcp
-                };
-                self.show_mcp = self.active_page == ActivePage::Mcp;
-                self.show_settings = self.active_page == ActivePage::Settings;
-                self.mcp_status = self.mcp.status();
+                    self.open_mcp_settings();
+                }
             }
             UiActionId::ToggleSettingsPanel => {
-                self.active_page = if self.active_page == ActivePage::Settings {
+                let next = if self.active_page == ActivePage::Settings {
                     ActivePage::Flows
                 } else {
                     ActivePage::Settings
                 };
-                self.show_settings = self.active_page == ActivePage::Settings;
-                self.show_mcp = self.active_page == ActivePage::Mcp;
-                if self.active_page == ActivePage::Settings {
-                    self.options = self.runtime.list_options();
-                    self.modes = self.runtime.modes();
-                    self.plugins = self.runtime.plugins();
-                }
+                self.set_active_page(next);
             }
             UiActionId::CycleTheme => {
                 self.theme_pref = self.theme_pref.next();
@@ -916,17 +906,20 @@ impl AppViewModel {
     /// Switches top-level workspace page, refreshing backing snapshots as needed.
     pub fn set_active_page(&mut self, page: ActivePage) {
         self.active_page = page;
-        self.show_mcp = page == ActivePage::Mcp;
         self.show_settings = page == ActivePage::Settings;
-        match page {
-            ActivePage::Mcp => self.mcp_status = self.mcp.status(),
-            ActivePage::Settings => {
-                self.options = self.runtime.list_options();
-                self.modes = self.runtime.modes();
-                self.plugins = self.runtime.plugins();
-            }
-            ActivePage::Flows => {}
+        if page == ActivePage::Settings {
+            self.options = self.runtime.list_options();
+            self.modes = self.runtime.modes();
+            self.plugins = self.runtime.plugins();
+            self.mcp_status = self.mcp.status();
         }
+    }
+
+    /// Opens the Settings page on the MCP server category (e.g. from the status bar).
+    pub fn open_mcp_settings(&mut self) {
+        self.settings_search.clear();
+        self.settings_category = SettingsCategory::Mcp;
+        self.set_active_page(ActivePage::Settings);
     }
 
     /// Localized title for a runtime option name.

@@ -8,7 +8,10 @@ use mitmora_model::{
     Body, ClientConn, Flow, FlowId, Headers, HttpFlow, Request, Response, ServerConn,
 };
 use mitmora_runtime::{Runtime, RuntimeConfig};
-use mitmora_ui::{ActivePage, FlowRow, MitmoraApp, NoopMcpController, UiActionId, builtin_plugins};
+use mitmora_ui::{
+    ActivePage, FlowRow, MitmoraApp, NoopMcpController, SettingsCategory, UiActionId,
+    builtin_plugins,
+};
 
 fn sample_flow() -> Flow {
     let addr = SocketAddr::from(([127, 0, 0, 1], 43000));
@@ -85,7 +88,7 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
 
     let runtime3 = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let mut app3 = MitmoraApp::new(runtime3, Arc::new(NoopMcpController));
-    app3.vm.set_active_page(ActivePage::Mcp);
+    app3.vm.open_mcp_settings();
     app3.vm.toggle_mcp();
     let mut mcp_harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
@@ -144,7 +147,7 @@ fn kittest_virtual_scrolls_100k_flows_smoothly() {
 #[cfg(test)]
 mod layout_geometry {
     use super::*;
-    use egui_kittest::kittest::NodeT;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     /// Standard and narrow window sizes every page must lay out cleanly in.
     const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (960.0, 640.0)];
@@ -347,15 +350,46 @@ mod layout_geometry {
         }
     }
 
+    /// Width of the left activity bar (see `app.rs`).
+    const ACTIVITY_BAR_WIDTH: f32 = 56.0;
+    /// Height of the bottom status bar (see `app.rs`).
+    const STATUS_BAR_HEIGHT: f32 = 26.0;
+
     #[test]
-    fn mcp_page_cards_stack_top_down_in_one_column() {
+    fn activity_bar_has_no_top_level_mcp_entry() {
+        for size in SIZES {
+            let app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+            let flows = app.vm.i18n.t("nav-flows");
+            let settings = app.vm.i18n.t("nav-settings");
+            let items = render_items(app, size);
+
+            let rail: Vec<&Item> = items
+                .iter()
+                .filter(|i| {
+                    i.rect.right() <= ACTIVITY_BAR_WIDTH + 0.5
+                        && i.rect.bottom() <= size.1 - STATUS_BAR_HEIGHT
+                })
+                .collect();
+            assert!(rail.iter().any(|i| i.text == flows));
+            assert!(rail.iter().any(|i| i.text == settings));
+            for item in &rail {
+                assert!(
+                    !item.text.contains("MCP"),
+                    "activity bar must not offer MCP: {item:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn settings_mcp_category_cards_stack_top_down_right_of_nav() {
         for size in SIZES {
             let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
-            app.vm.set_active_page(ActivePage::Mcp);
+            app.vm.open_mcp_settings();
             app.vm.toggle_mcp();
             let t = |key: &str| app.vm.i18n.t(key);
+            let nav_proxy = t("settings-group-proxy");
             let labels = [
-                t("mcp-title"),
                 t("mcp-subtitle"),
                 t("mcp-running"),
                 t("mcp-config-section"),
@@ -364,12 +398,51 @@ mod layout_geometry {
                 t("mcp-require-token"),
                 t("mcp-config-title"),
             ];
+            // Other option groups are hidden in the MCP category.
+            let foreign = t("cert-onboarding");
             let items = render_items(app, size);
 
             assert_no_test_content(&items);
             assert_inside_window(&items, size);
             assert_stacked_column(&items, &labels);
+            let nav_right = find(&items, &nav_proxy).rect.right();
+            for label in &labels {
+                assert!(find(&items, label).rect.left() >= nav_right, "{label:?}");
+            }
+            assert!(find_all(&items, &foreign).is_empty());
         }
+    }
+
+    #[test]
+    fn searching_mcp_in_all_settings_shows_the_mcp_cards() {
+        let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+        app.vm.set_active_page(ActivePage::Settings);
+        app.vm.settings_search = "mcp".into();
+        let t = |key: &str| app.vm.i18n.t(key);
+        let status = t("mcp-stopped");
+        let config = t("mcp-config-section");
+        let items = render_items(app, (1280.0, 800.0));
+
+        assert_inside_window(&items, (1280.0, 800.0));
+        assert_stacked_column(&items, &[status, config]);
+    }
+
+    #[test]
+    fn clicking_status_bar_mcp_indicator_opens_settings_mcp() {
+        let app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
+        let label = app.vm.i18n.t("status-mcp-off");
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .build_state(|ctx, app: &mut MitmoraApp| app.render(ctx), app);
+        harness.run_steps(2);
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, &label)
+            .click();
+        harness.run_steps(2);
+
+        let vm = &harness.state().vm;
+        assert_eq!(vm.active_page, ActivePage::Settings);
+        assert_eq!(vm.settings_category, SettingsCategory::Mcp);
     }
 
     #[test]

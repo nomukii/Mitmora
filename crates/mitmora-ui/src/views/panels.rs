@@ -22,17 +22,14 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
 
         let pages = [
             (ActivePage::Flows, icons::ARROWS_LEFT_RIGHT, "nav-flows"),
-            (ActivePage::Mcp, icons::PLUGS_CONNECTED, "nav-mcp"),
             (ActivePage::Settings, icons::GEAR_SIX, "nav-settings"),
         ];
         for (page, icon, key) in pages {
-            let badge = page == ActivePage::Mcp && vm.mcp_status.running;
             let label = vm.i18n.t(key);
             let nav = NavButton {
                 icon,
                 label: &label,
                 active: vm.active_page == page,
-                badge,
                 rail_left,
             };
             if nav.show(ui, tokens).clicked() {
@@ -76,7 +73,6 @@ struct NavButton<'a> {
     icon: &'a str,
     label: &'a str,
     active: bool,
-    badge: bool,
     /// Left edge of the rail; the selection indicator sits flush against it.
     rail_left: f32,
 }
@@ -87,7 +83,6 @@ impl<'a> NavButton<'a> {
             icon,
             label,
             active: false,
-            badge: false,
             rail_left,
         }
     }
@@ -134,11 +129,6 @@ impl<'a> NavButton<'a> {
                 se: 2,
             };
             painter.rect_filled(indicator, radius, tokens.accent);
-        }
-        if self.badge {
-            let center = pos2(rect.right() - 8.0, rect.top() + 8.0);
-            painter.circle_filled(center, 4.5, tokens.bg_canvas);
-            painter.circle_filled(center, 3.0, tokens.status_2xx);
         }
         resp.on_hover_text(self.label)
     }
@@ -190,7 +180,7 @@ pub(crate) fn show_tls_failure_banner(ui: &mut Ui, vm: &mut AppViewModel, tokens
 }
 
 /// Renders the bottom status bar.
-pub(crate) fn show_status_bar(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
+pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let small = |text: String| RichText::new(text).color(tokens.text_muted).size(11.5);
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -224,25 +214,47 @@ pub(crate) fn show_status_bar(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTok
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let running = vm.mcp_status.running;
-            let color = if running {
-                tokens.status_2xx
-            } else {
-                tokens.text_muted
-            };
-            let text = if running {
-                format!(
-                    "{} · {}",
-                    vm.i18n.t("status-mcp-on"),
-                    vm.mcp_status.endpoint_url
-                )
-            } else {
-                vm.i18n.t("status-mcp-off")
-            };
-            ui.label(RichText::new(text).color(color).size(11.5));
-            status_dot(ui, color);
+            if mcp_status_link(ui, vm, tokens).clicked() {
+                vm.open_mcp_settings();
+            }
         });
     });
+}
+
+/// Clickable MCP status indicator (dot + text) that opens Settings → MCP server.
+fn mcp_status_link(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> egui::Response {
+    let running = vm.mcp_status.running;
+    let color = if running {
+        tokens.status_2xx
+    } else {
+        tokens.text_muted
+    };
+    let text = if running {
+        format!(
+            "{} · {}",
+            vm.i18n.t("status-mcp-on"),
+            vm.mcp_status.endpoint_url
+        )
+    } else {
+        vm.i18n.t("status-mcp-off")
+    };
+    let inner = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        // The parent layout is right-to-left, so the label is added first to keep the dot
+        // on its left.
+        ui.label(RichText::new(&text).color(color).size(11.5));
+        status_dot(ui, color);
+    });
+    let resp = ui
+        .interact(
+            inner.response.rect,
+            ui.id().with("mcp_status_link"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(vm.i18n.t("status-mcp-open"));
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &text));
+    resp
 }
 
 fn status_separator(ui: &mut Ui, tokens: &DesignTokens) {
