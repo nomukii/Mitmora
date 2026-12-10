@@ -142,12 +142,15 @@ async fn tcp_targets_are_relayed_as_raw_tcp() {
     proxy.shutdown().await;
 }
 
-#[test]
-fn udp_targets_are_not_supported_yet() {
+#[tokio::test]
+async fn datagram_targets_are_managed_by_the_runtime() {
     let tls = TlsSettings {
         certificates: Arc::new(CertStore::new(authority("CA"))),
         trusted_roots: RootCertStore::empty(),
     };
-    let proxy = Proxy::new(options("dns://8.8.8.8"), AddonChain::new(Vec::new()), tls);
-    assert!(matches!(proxy, Err(Error::UnsupportedMode(_))));
+    let proxy = Proxy::new(options("dns://127.0.0.1"), AddonChain::new(Vec::new()), tls).unwrap();
+    assert!(matches!(
+        proxy.start().await,
+        Err(Error::UnsupportedMode(_))
+    ));
 }

@@ -124,6 +124,13 @@ impl Proxy {
     /// Starts a server for one mode, listening where the specification (or else the options)
     /// says, and accepts connections in a background task until it is shut down.
     pub async fn start_mode(&self, spec: ModeSpec) -> Result<RunningServer, Error> {
+        if matches!(
+            spec.mode(),
+            crate::Mode::WireGuard(_) | crate::Mode::Local(_)
+        ) || spec.mode().is_datagram_reverse()
+        {
+            return Err(Error::UnsupportedMode(spec.to_string()));
+        }
         let Some((host, port)) = self.context.options.listen_address(&spec) else {
             return Err(Error::UnsupportedMode(spec.to_string()));
         };
@@ -170,11 +177,45 @@ impl Proxy {
     ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        self.serve_stream(
+            spec,
+            stream,
+            ClientConn::new(peername, sockname, now()),
+            None,
+        )
+        .await;
+    }
+
+    /// Serves a transparently captured TCP connection to its original destination.
+    pub async fn serve_captured<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        peername: SocketAddr,
+        destination: SocketAddr,
+        process: Option<mitmora_model::ProcessInfo>,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let mut client = ClientConn::new(peername, destination, now());
+        client.process = process;
+        self.serve_stream(spec, stream, client, Some(destination))
+            .await;
+    }
+
+    async fn serve_stream<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        client: ClientConn,
+        destination: Option<SocketAddr>,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let addons = &self.context.addons;
-        let client = ClientConn::new(peername, sockname, now());
         addons.client_connected(&client).await;
         let mut client = Session::new(Arc::clone(&self.context), spec, Box::new(stream), client)
-            .run()
+            .run(destination)
             .await;
         client.timestamp_end = Some(now());
         addons.client_disconnected(&client).await;

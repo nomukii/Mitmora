@@ -59,6 +59,22 @@ pub(super) enum Hello {
 const MAX_METHOD: usize = 20;
 
 impl Session {
+    /// Runs the normal tunnel protocol detection for a captured connection without CONNECT.
+    pub(super) async fn serve_transparent(&mut self, target: std::net::SocketAddr) -> Next {
+        let address = (target.ip().to_string(), target.port());
+        match self
+            .route
+            .tunnel(&self.context.upstream_tls, &address)
+            .await
+        {
+            Ok(upstream) => self.serve_tunnel(address, upstream).await,
+            Err(message) => {
+                tracing::debug!(%message, %target, "cannot connect to captured destination");
+                Next::Close
+            }
+        }
+    }
+
     /// Serves what the client sends through an established tunnel to `address`.
     pub(super) async fn serve_tunnel(
         &mut self,

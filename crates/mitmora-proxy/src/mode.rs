@@ -270,6 +270,13 @@ impl Mode {
             _ => Transport::Tcp,
         }
     }
+
+    /// Whether a reverse mode uses the runtime's raw datagram relay.
+    pub fn is_datagram_reverse(&self) -> bool {
+        matches!(self, Self::Reverse(target) if matches!(
+            target.scheme, Scheme::Udp | Scheme::Dns | Scheme::Dtls | Scheme::Quic | Scheme::Http3
+        ))
+    }
 }
 
 /// A parsed mode specification; displayed as written.

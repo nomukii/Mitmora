@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::error::Error;
-use crate::mode::{Mode, ModeSpec, Scheme, Transport};
+use crate::mode::{Mode, ModeSpec, Transport};
 
 /// Options understood by the engine.
 ///
@@ -199,14 +199,15 @@ impl Options {
 
 /// Whether the engine can run servers for `mode` yet.
 fn is_supported(mode: &Mode) -> bool {
-    match mode {
-        Mode::Regular | Mode::Upstream(_) | Mode::Socks5 => true,
-        Mode::Reverse(target) => matches!(
-            target.scheme,
-            Scheme::Http | Scheme::Https | Scheme::Tcp | Scheme::Tls
-        ),
-        _ => false,
-    }
+    matches!(
+        mode,
+        Mode::Regular
+            | Mode::Upstream(_)
+            | Mode::Socks5
+            | Mode::WireGuard(_)
+            | Mode::Local(_)
+            | Mode::Reverse(_)
+    )
 }
 
 /// An empty value means "no limit".

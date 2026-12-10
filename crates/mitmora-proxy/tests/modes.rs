@@ -86,3 +86,32 @@ async fn a_server_that_cannot_start_stops_the_others() {
     let error = proxy.start().await.unwrap_err();
     assert!(error.to_string().contains("cannot listen"), "{error}");
 }
+
+#[tokio::test]
+async fn transparent_http_uses_the_captured_destination_without_connect() {
+    let upstream = Upstream::start(Arc::new(|_| ok("captured"))).await;
+    let proxy = proxy(&["wireguard"]);
+    let spec = Arc::new(ModeSpec::parse("wireguard").unwrap());
+    let target = ([127, 0, 0, 1], upstream.port).into();
+    let (mut client, captured) = tokio::io::duplex(4096);
+    let serving = tokio::spawn(async move {
+        proxy
+            .serve_captured(spec, captured, ([10, 0, 0, 1], 1234).into(), target, None)
+            .await;
+    });
+    client
+        .write_all(b"GET /captured HTTP/1.1\r\nHost: test.invalid\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.read_to_string(&mut response),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(response.ends_with("captured"));
+    assert!(upstream.request_heads()[0].starts_with("GET /captured HTTP/1.1"));
+    serving.await.unwrap();
+}

@@ -188,14 +188,18 @@ impl Session {
 
     /// Serves requests until either side closes the connection. Returns the client connection
     /// with its final TLS details.
-    pub(crate) async fn run(mut self) -> ClientConn {
-        let mut next = match self.mode.mode() {
-            Mode::Socks5 => self.serve_socks5().await,
-            Mode::Reverse(target) => {
-                let target = target.clone();
-                self.serve_reverse(target).await
+    pub(crate) async fn run(mut self, destination: Option<std::net::SocketAddr>) -> ClientConn {
+        let mut next = if let Some(addr) = destination {
+            self.serve_transparent(addr).await
+        } else {
+            match self.mode.mode() {
+                Mode::Socks5 => self.serve_socks5().await,
+                Mode::Reverse(target) => {
+                    let target = target.clone();
+                    self.serve_reverse(target).await
+                }
+                _ => Next::KeepAlive,
             }
-            _ => Next::KeepAlive,
         };
         while next == Next::KeepAlive {
             next = self.serve_one().await;
