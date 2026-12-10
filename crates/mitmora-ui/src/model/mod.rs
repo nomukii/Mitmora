@@ -3,6 +3,7 @@
 pub mod about;
 pub mod appearance;
 pub mod capture;
+pub mod clock;
 pub mod files;
 pub mod flow_row;
 pub mod hosts;
@@ -14,6 +15,7 @@ pub mod system;
 pub use about::{APP_VERSION, AboutPage, UpdateState};
 pub use appearance::{PluginTheme, ThemeChoice};
 pub use capture::{CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, QrMatrix, WireGuardBind};
+pub use clock::format_clock;
 pub use files::{FileDialogRequest, FileTasks, HarScope, PickedFiles};
 pub use hosts::{HostList, HostSort, HostStats};
 pub use plugins::{
@@ -22,9 +24,7 @@ pub use plugins::{
 };
 pub use selection::{ClickModifiers, FlowSelection};
 
-pub use flow_row::{
-    FlowRow, QuickFilter, SortDirection, format_clock, format_duration, format_size,
-};
+pub use flow_row::{FlowRow, QuickFilter, SortDirection, format_duration, format_size};
 pub use state::{
     ActivePage, AppViewModel, DetailCache, EditDraft, McpController, McpStatus, NoopMcpController,
     SettingsCategory,

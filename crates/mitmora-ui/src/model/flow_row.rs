@@ -243,15 +243,6 @@ pub fn format_duration(ms: Option<u64>) -> String {
     }
 }
 
-/// Formats a Unix timestamp as `HH:MM:SS` (UTC).
-pub fn format_clock(timestamp: f64) -> String {
-    let secs = (timestamp.max(0.0) as u64) % 86_400;
-    let h = secs / 3600;
-    let m = (secs % 3600) / 60;
-    let s = secs % 60;
-    format!("{h:02}:{m:02}:{s:02}")
-}
-
 fn short_mime(content_type: &str) -> String {
     let media = content_type
         .split(';')

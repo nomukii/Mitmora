@@ -21,6 +21,7 @@ qrcode = { version = "0.14", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time = { workspace = true, features = ["local-offset"] }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 unic-langid.workspace = true

@@ -14,6 +14,7 @@ use mitmora_runtime::{FlowFileImportSummary, FlowService, ServiceError};
 use tokio::sync::oneshot;
 
 use crate::model::AppViewModel;
+use crate::model::clock::file_stamp;
 
 /// Which flows a HAR export contains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,32 +269,9 @@ impl AppViewModel {
     }
 }
 
-/// `YYYYMMDD-HHMMSS` (UTC) of the newest timestamp, for suggested file names.
+/// Local `YYYYMMDD-HHMMSS` of the newest timestamp, for suggested file names.
 fn time_stamp(times: impl Iterator<Item = f64>) -> String {
-    let newest = times.fold(0.0_f64, f64::max);
-    let secs = newest.max(0.0) as i64;
-    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
-/// Proleptic Gregorian date for days since 1970-01-01 (Howard Hinnant's algorithm).
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
+    file_stamp(times.fold(0.0_f64, f64::max))
 }
 
 #[cfg(test)]
@@ -302,8 +280,7 @@ mod tests {
 
     #[test]
     fn time_stamps_name_files_by_the_newest_flow() {
-        assert_eq!(time_stamp([0.0].into_iter()), "19700101-000000");
         let stamp = time_stamp([1.0, 1_733_833_445.5, 3.0].into_iter());
-        assert_eq!(stamp, "20241210-122405");
+        assert_eq!(stamp, file_stamp(1_733_833_445.5));
     }
 }
