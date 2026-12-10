@@ -43,7 +43,7 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
             let lang_tip = format!(
                 "{} ({})",
                 vm.i18n.t("toolbar-lang"),
-                vm.i18n.locale().display_name()
+                vm.i18n.language_name()
             );
             if NavButton::plain(icons::TRANSLATE, &lang_tip, rail_left)
                 .show(ui, tokens)
@@ -52,12 +52,17 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
                 vm.dispatch_action(UiActionId::ToggleLocale);
             }
             ui.add_space(4.0);
-            let (theme_icon, theme_key) = match vm.theme_pref {
-                ThemePreference::Dark => (icons::MOON, "toolbar-theme-dark"),
-                ThemePreference::Light => (icons::SUN, "toolbar-theme-light"),
-                ThemePreference::System => (icons::CIRCLE_HALF, "toolbar-theme-system"),
+            let (theme_icon, tip) = match (vm.active_plugin_theme(), vm.theme_pref) {
+                (Some(theme), _) => (
+                    icons::PALETTE,
+                    format!("{} ({})", vm.i18n.t("appearance-theme"), theme.name),
+                ),
+                (None, ThemePreference::Dark) => (icons::MOON, vm.i18n.t("toolbar-theme-dark")),
+                (None, ThemePreference::Light) => (icons::SUN, vm.i18n.t("toolbar-theme-light")),
+                (None, ThemePreference::System) => {
+                    (icons::CIRCLE_HALF, vm.i18n.t("toolbar-theme-system"))
+                }
             };
-            let tip = vm.i18n.t(theme_key);
             if NavButton::plain(theme_icon, &tip, rail_left)
                 .show(ui, tokens)
                 .clicked()

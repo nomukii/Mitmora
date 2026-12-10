@@ -13,7 +13,9 @@ use tokio::sync::broadcast;
 
 use crate::extensions::{DetailTabId, FlowColumnId, UiActionId, UiExtensionRegistry};
 use crate::i18n::{I18n, Locale};
+use crate::model::appearance::PluginTheme;
 use crate::model::flow_row::{FlowRow, QuickFilter, SortDirection};
+use crate::model::plugins::PluginPage;
 use crate::theme::ThemePreference;
 
 /// Snapshot of the embedded MCP server shown in the UI (FR-MCP-001/005).
@@ -183,9 +185,11 @@ pub enum SettingsCategory {
     Interception,
     /// Host ignore/allow/tcp patterns.
     Hosts,
+    /// Theme and interface language (including plugin themes and language packs).
+    Appearance,
     /// Embedded MCP server status and configuration.
     Mcp,
-    /// Loaded plugins list.
+    /// Plugin installation, management and repositories.
     Plugins,
 }
 
@@ -196,8 +200,14 @@ pub struct AppViewModel {
     events: broadcast::Receiver<BusEvent>,
     /// Fluent localization catalogue.
     pub i18n: I18n,
-    /// Theme preference (System / Light / Dark).
+    /// Theme preference (System / Light / Dark), used while no plugin theme is selected.
     pub theme_pref: ThemePreference,
+    /// Selected plugin theme key ([`PluginTheme::key`]), overriding `theme_pref`.
+    pub plugin_theme: Option<String>,
+    /// Themes contributed by resource plugins (FR-PLUG-011).
+    pub plugin_themes: Vec<PluginTheme>,
+    /// Settings → Plugins page state.
+    pub plugin_page: PluginPage,
     /// Active top-level workspace page.
     pub active_page: ActivePage,
     /// Selected category on the Settings page.
@@ -292,6 +302,7 @@ impl AppViewModel {
         let modes = runtime.modes();
         let plugins = runtime.plugins();
         let tls_failures = runtime.tls_failures();
+        let repositories = runtime.plugin_repositories();
         let intercept_filter_text = runtime.intercept_filter().unwrap_or_default();
         let mcp_status = mcp.status();
         let mcp_port_input = mcp_status.port.to_string();
@@ -304,6 +315,9 @@ impl AppViewModel {
             events,
             i18n: I18n::new(Locale::ZhCn),
             theme_pref: ThemePreference::System,
+            plugin_theme: None,
+            plugin_themes: Vec::new(),
+            plugin_page: PluginPage::with_repositories(repositories),
             active_page: ActivePage::Flows,
             settings_category: SettingsCategory::All,
             extensions,
@@ -347,6 +361,7 @@ impl AppViewModel {
             last_exported: None,
             focus_search_requested: false,
         };
+        vm.reload_plugin_resources();
         vm.reload_all_flows();
         vm
     }
@@ -409,7 +424,7 @@ impl AppViewModel {
                             self.modes = self.runtime.modes();
                         }
                         BusEvent::PluginChanged { .. } => {
-                            self.plugins = self.runtime.plugins();
+                            self.refresh_plugins();
                         }
                         BusEvent::TlsHandshakeFailed { .. } => {
                             self.tls_failures = self.runtime.tls_failures();
@@ -439,7 +454,7 @@ impl AppViewModel {
         if selected_changed {
             self.refresh_selected_detail();
         }
-        changed
+        changed | self.poll_plugin_tasks()
     }
 
     /// Replaces the local row table from the store's full snapshot list.
@@ -782,13 +797,8 @@ impl AppViewModel {
                 };
                 self.set_active_page(next);
             }
-            UiActionId::CycleTheme => {
-                self.theme_pref = self.theme_pref.next();
-            }
-            UiActionId::ToggleLocale => {
-                let next = self.i18n.locale().toggle();
-                self.i18n.set_locale(next);
-            }
+            UiActionId::CycleTheme => self.cycle_theme(),
+            UiActionId::ToggleLocale => self.i18n.cycle_language(),
         }
     }
 
@@ -910,7 +920,7 @@ impl AppViewModel {
         if page == ActivePage::Settings {
             self.options = self.runtime.list_options();
             self.modes = self.runtime.modes();
-            self.plugins = self.runtime.plugins();
+            self.refresh_plugins();
             self.mcp_status = self.mcp.status();
         }
     }

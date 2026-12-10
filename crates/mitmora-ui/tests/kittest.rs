@@ -149,6 +149,8 @@ mod layout_geometry {
     use super::*;
     use egui_kittest::kittest::{NodeT, Queryable};
 
+    mod plugin_pages;
+
     /// Standard and narrow window sizes every page must lay out cleanly in.
     const SIZES: [(f32, f32); 2] = [(1280.0, 800.0), (960.0, 640.0)];
 

@@ -65,9 +65,9 @@ struct ThemeJson {
     text_primary: String,
     text_muted: String,
     accent: String,
-    #[serde(default)]
+    #[serde(default, alias = "text_on_accent")]
     on_accent: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "switch_off")]
     track_off: Option<String>,
     status_2xx: String,
     status_3xx: String,
@@ -383,7 +383,9 @@ fn build_visuals(tokens: &DesignTokens) -> Visuals {
 
 fn parse_hex(hex: &str) -> Color32 {
     let clean = hex.trim().trim_start_matches('#');
+    // `is_ascii` keeps the byte slicing below on character boundaries (untrusted input).
     if clean.len() == 6
+        && clean.is_ascii()
         && let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&clean[0..2], 16),
             u8::from_str_radix(&clean[2..4], 16),
@@ -460,5 +462,27 @@ mod tests {
         assert!(!light.dark);
         assert!(dark.dark);
         assert_ne!(light.bg_canvas, dark.bg_canvas);
+    }
+
+    #[test]
+    fn malformed_plugin_colours_fall_back_instead_of_panicking() {
+        assert_eq!(parse_hex("#a中bc"), Color32::GRAY);
+        assert_eq!(parse_hex("#zzzzzz"), Color32::GRAY);
+        assert_eq!(parse_hex("#0E1014"), Color32::from_rgb(0x0E, 0x10, 0x14));
+    }
+
+    #[test]
+    fn plugin_theme_aliases_map_to_accent_and_switch_tokens() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/themes/dark.json")).unwrap_or_default();
+        if let Some(map) = json.as_object_mut() {
+            map.remove("on_accent");
+            map.remove("track_off");
+            map.insert("text_on_accent".into(), "#123456".into());
+            map.insert("switch_off".into(), "#654321".into());
+        }
+        let tokens = DesignTokens::from_json(&json.to_string()).unwrap();
+        assert_eq!(tokens.on_accent, Color32::from_rgb(0x12, 0x34, 0x56));
+        assert_eq!(tokens.track_off, Color32::from_rgb(0x65, 0x43, 0x21));
     }
 }

@@ -1,10 +1,20 @@
-//! Fluent internationalization and built-in locale plugins (FR-UI-002, FR-PLUG-011).
-
-use std::collections::HashMap;
+//! Fluent internationalization, built-in locale plugins and external language packs
+//! (FR-UI-002, FR-PLUG-011).
+//!
+//! The catalogue holds one Fluent bundle per language. The two built-in languages
+//! (`zh-CN`, `en`) are always present; resource plugins can add further languages (such as
+//! `ja`) or override messages of an existing one. Lookups fall back from the active language
+//! to English and finally to the message key itself, so a partial language pack never shows
+//! blank text.
 
 use fluent_bundle::{FluentBundle, FluentResource};
 use mitmora_runtime::BuiltinPlugin;
 use unic_langid::LanguageIdentifier;
+
+/// Built-in Simplified Chinese Fluent source.
+const ZH_CN_FTL: &str = include_str!("../assets/locales/zh-CN.ftl");
+/// Built-in English Fluent source.
+const EN_FTL: &str = include_str!("../assets/locales/en.ftl");
 
 /// Built-in Simplified Chinese language pack plugin (`mitmora.locale.zh-cn`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -60,18 +70,45 @@ impl Locale {
             Self::En => Self::ZhCn,
         }
     }
+
+    fn ftl(self) -> &'static str {
+        match self {
+            Self::ZhCn => ZH_CN_FTL,
+            Self::En => EN_FTL,
+        }
+    }
 }
 
-/// Fluent-backed localization catalogue with runtime locale switching and plugin overrides.
+/// One selectable interface language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageInfo {
+    /// BCP 47 tag such as `zh-CN`, `en` or `ja`.
+    pub code: String,
+    /// Native display name such as `日本語`.
+    pub name: String,
+    /// Whether the language ships with Mitmora (otherwise it comes from a plugin).
+    pub builtin: bool,
+}
+
+/// One language: its metadata and Fluent bundle.
+struct Pack {
+    info: LanguageInfo,
+    builtin: Option<Locale>,
+    bundle: FluentBundle<FluentResource>,
+}
+
+/// Fluent-backed localization catalogue with runtime language switching and plugin packs.
 pub struct I18n {
-    current: Locale,
-    bundles: HashMap<Locale, FluentBundle<FluentResource>>,
+    /// Index into `packs` of the active language.
+    current: usize,
+    /// Built-in languages first (`zh-CN`, `en`), then plugin languages in load order.
+    packs: Vec<Pack>,
 }
 
 impl std::fmt::Debug for I18n {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("I18n")
-            .field("current", &self.current)
+            .field("current", &self.language_code())
             .finish()
     }
 }
@@ -85,80 +122,199 @@ impl Default for I18n {
 impl I18n {
     /// Loads the built-in `zh-CN` and `en` Fluent language packs.
     pub fn new(initial: Locale) -> Self {
-        let mut bundles = HashMap::new();
-        bundles.insert(
-            Locale::ZhCn,
-            build_bundle("zh-CN", include_str!("../assets/locales/zh-CN.ftl")),
-        );
-        bundles.insert(
-            Locale::En,
-            build_bundle("en", include_str!("../assets/locales/en.ftl")),
-        );
-        Self {
-            current: initial,
-            bundles,
+        let mut i18n = Self {
+            current: 0,
+            packs: builtin_packs(),
+        };
+        i18n.set_locale(initial);
+        i18n
+    }
+
+    /// Built-in locale in effect: the active language, or for a plugin language the
+    /// built-in language its missing messages fall back to (English).
+    pub fn locale(&self) -> Locale {
+        self.packs
+            .get(self.current)
+            .and_then(|pack| pack.builtin)
+            .unwrap_or(Locale::En)
+    }
+
+    /// Switches to a built-in locale at runtime.
+    pub fn set_locale(&mut self, locale: Locale) {
+        if let Some(idx) = self.packs.iter().position(|p| p.builtin == Some(locale)) {
+            self.current = idx;
         }
     }
 
-    /// Active locale.
-    pub fn locale(&self) -> Locale {
-        self.current
+    /// BCP 47 tag of the active language.
+    pub fn language_code(&self) -> &str {
+        self.packs
+            .get(self.current)
+            .map_or(Locale::default().code(), |pack| &pack.info.code)
     }
 
-    /// Switches active locale at runtime.
-    pub fn set_locale(&mut self, locale: Locale) {
-        self.current = locale;
+    /// Native display name of the active language.
+    pub fn language_name(&self) -> &str {
+        self.packs
+            .get(self.current)
+            .map_or(Locale::default().display_name(), |pack| &pack.info.name)
+    }
+
+    /// Every selectable language: built-ins first, then plugin languages.
+    pub fn languages(&self) -> Vec<LanguageInfo> {
+        self.packs.iter().map(|pack| pack.info.clone()).collect()
+    }
+
+    /// Activates the language tagged `code` (case-insensitive). Returns `false` when no such
+    /// language is loaded.
+    pub fn set_language(&mut self, code: &str) -> bool {
+        match self.position(code) {
+            Some(idx) => {
+                self.current = idx;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Switches to the next language in [`Self::languages`] order, wrapping around.
+    pub fn cycle_language(&mut self) {
+        if !self.packs.is_empty() {
+            self.current = (self.current + 1) % self.packs.len();
+        }
     }
 
     /// Allows a language-pack plugin to override messages for `locale` (FR-PLUG-011).
     pub fn add_override(&mut self, locale: Locale, ftl: &str) {
-        if let Ok(resource) = FluentResource::try_new(ftl.to_owned())
-            && let Some(bundle) = self.bundles.get_mut(&locale)
-        {
-            bundle.add_resource_overriding(resource);
+        if let Some(pack) = self.packs.iter_mut().find(|p| p.builtin == Some(locale)) {
+            add_resource(&mut pack.bundle, ftl, true);
         }
+    }
+
+    /// Adds a plugin language pack (FR-PLUG-011).
+    ///
+    /// A pack for an already loaded language overrides that language's messages; a pack for
+    /// a new language makes it selectable. Messages it does not cover fall back to English.
+    pub fn add_language_pack(&mut self, code: &str, name: &str, ftl: &str) {
+        let code = code.trim();
+        if code.is_empty() {
+            return;
+        }
+        if let Some(idx) = self.position(code) {
+            if let Some(pack) = self.packs.get_mut(idx) {
+                add_resource(&mut pack.bundle, ftl, true);
+            }
+            return;
+        }
+        let mut bundle = new_bundle(code);
+        add_resource(&mut bundle, ftl, false);
+        let name = if name.trim().is_empty() {
+            code
+        } else {
+            name.trim()
+        };
+        self.packs.push(Pack {
+            info: LanguageInfo {
+                code: code.to_owned(),
+                name: name.to_owned(),
+                builtin: false,
+            },
+            builtin: None,
+            bundle,
+        });
+    }
+
+    /// Drops every plugin language and override, keeping the active language when it is
+    /// built in and otherwise falling back to the default locale.
+    pub fn clear_language_packs(&mut self) {
+        let keep = self.packs.get(self.current).and_then(|pack| pack.builtin);
+        self.packs = builtin_packs();
+        self.current = 0;
+        self.set_locale(keep.unwrap_or_default());
     }
 
     /// Looks up the localized string for `key`, falling back to English, then `key` itself.
     pub fn t(&self, key: &str) -> String {
-        if let Some(value) = self.lookup(self.current, key) {
+        if let Some(value) = self.packs.get(self.current).and_then(|p| lookup(p, key)) {
             return value;
         }
-        if self.current != Locale::En
-            && let Some(value) = self.lookup(Locale::En, key)
-        {
-            return value;
-        }
-        key.to_owned()
+        self.packs
+            .iter()
+            .find(|pack| pack.builtin == Some(Locale::En))
+            .and_then(|pack| lookup(pack, key))
+            .unwrap_or_else(|| key.to_owned())
     }
 
-    fn lookup(&self, locale: Locale, key: &str) -> Option<String> {
-        let bundle = self.bundles.get(&locale)?;
-        let message = bundle.get_message(key)?;
-        let pattern = message.value()?;
-        let mut errors = Vec::new();
-        let value = bundle.format_pattern(pattern, None, &mut errors);
-        Some(value.into_owned())
+    fn position(&self, code: &str) -> Option<usize> {
+        let code = code.trim();
+        self.packs
+            .iter()
+            .position(|pack| pack.info.code.eq_ignore_ascii_case(code))
     }
 }
 
-fn build_bundle(code: &str, ftl: &str) -> FluentBundle<FluentResource> {
-    let lang_id: LanguageIdentifier = code
-        .parse()
-        .unwrap_or_else(|_| LanguageIdentifier::default());
+fn builtin_packs() -> Vec<Pack> {
+    [Locale::ZhCn, Locale::En]
+        .into_iter()
+        .map(|locale| {
+            let mut bundle = new_bundle(locale.code());
+            add_resource(&mut bundle, locale.ftl(), false);
+            Pack {
+                info: LanguageInfo {
+                    code: locale.code().to_owned(),
+                    name: locale.display_name().to_owned(),
+                    builtin: true,
+                },
+                builtin: Some(locale),
+                bundle,
+            }
+        })
+        .collect()
+}
+
+fn lookup(pack: &Pack, key: &str) -> Option<String> {
+    let message = pack.bundle.get_message(key)?;
+    let pattern = message.value()?;
+    let mut errors = Vec::new();
+    let value = pack.bundle.format_pattern(pattern, None, &mut errors);
+    Some(value.into_owned())
+}
+
+fn new_bundle(code: &str) -> FluentBundle<FluentResource> {
+    let lang_id: LanguageIdentifier = code.parse().unwrap_or_default();
     let mut bundle = FluentBundle::new(vec![lang_id]);
     bundle.set_use_isolating(false);
+    bundle
+}
+
+/// Adds `ftl` to `bundle`, keeping the valid entries of a partially malformed resource.
+fn add_resource(bundle: &mut FluentBundle<FluentResource>, ftl: &str, overriding: bool) {
     let resource = match FluentResource::try_new(ftl.to_owned()) {
         Ok(res) => res,
-        Err((res, _)) => res,
+        Err((res, errors)) => {
+            tracing::warn!(errors = errors.len(), "language pack has syntax errors");
+            res
+        }
     };
-    let _ = bundle.add_resource(resource);
-    bundle
+    if overriding {
+        bundle.add_resource_overriding(resource);
+    } else if bundle.add_resource(resource).is_err() {
+        tracing::warn!("language pack repeats message ids; keeping the first definitions");
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+
+    fn keys(ftl: &str) -> BTreeSet<&str> {
+        ftl.lines()
+            .filter(|line| line.chars().next().is_some_and(|c| c.is_ascii_alphabetic()))
+            .filter_map(|line| line.split_once('=').map(|(key, _)| key.trim()))
+            .collect()
+    }
 
     #[test]
     fn resolves_zh_cn_and_en_and_supports_plugin_overrides() {
@@ -168,5 +324,55 @@ mod tests {
         assert_eq!(i18n.t("toolbar-clear"), "Clear");
         i18n.add_override(Locale::En, "toolbar-clear = Wipe All\n");
         assert_eq!(i18n.t("toolbar-clear"), "Wipe All");
+    }
+
+    #[test]
+    fn builtin_language_packs_define_the_same_keys() {
+        let zh = keys(ZH_CN_FTL);
+        let en = keys(EN_FTL);
+        let only_zh: Vec<_> = zh.difference(&en).collect();
+        let only_en: Vec<_> = en.difference(&zh).collect();
+        assert!(only_zh.is_empty(), "missing in en.ftl: {only_zh:?}");
+        assert!(only_en.is_empty(), "missing in zh-CN.ftl: {only_en:?}");
+    }
+
+    #[test]
+    fn plugin_language_is_selectable_and_falls_back_to_english() {
+        let mut i18n = I18n::new(Locale::ZhCn);
+        i18n.add_language_pack("ja", "日本語", "toolbar-clear = クリア\n");
+        assert_eq!(i18n.languages().len(), 3);
+        assert!(i18n.set_language("JA"));
+        assert_eq!(i18n.language_name(), "日本語");
+        assert_eq!(i18n.t("toolbar-clear"), "クリア");
+        assert_eq!(i18n.t("nav-flows"), I18n::new(Locale::En).t("nav-flows"));
+        assert_eq!(i18n.locale(), Locale::En);
+        assert!(!i18n.set_language("fr"));
+    }
+
+    #[test]
+    fn plugin_pack_for_builtin_language_overrides_and_clears() {
+        let mut i18n = I18n::new(Locale::ZhCn);
+        i18n.add_language_pack("zh-cn", "", "toolbar-clear = 全部清除\n");
+        assert_eq!(i18n.languages().len(), 2);
+        assert_eq!(i18n.t("toolbar-clear"), "全部清除");
+        i18n.add_language_pack("ja", "", "toolbar-clear = クリア\n");
+        i18n.set_language("ja");
+        assert_eq!(i18n.language_name(), "ja");
+        i18n.clear_language_packs();
+        assert_eq!(i18n.locale(), Locale::ZhCn);
+        assert_eq!(i18n.t("toolbar-clear"), "清空");
+        assert_eq!(i18n.languages().len(), 2);
+    }
+
+    #[test]
+    fn cycling_languages_visits_every_pack_and_wraps() {
+        let mut i18n = I18n::new(Locale::ZhCn);
+        i18n.add_language_pack("ja", "日本語", "");
+        i18n.cycle_language();
+        assert_eq!(i18n.language_code(), "en");
+        i18n.cycle_language();
+        assert_eq!(i18n.language_code(), "ja");
+        i18n.cycle_language();
+        assert_eq!(i18n.language_code(), "zh-CN");
     }
 }

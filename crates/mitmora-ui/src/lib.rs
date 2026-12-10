@@ -21,13 +21,15 @@ pub use app::{Error, MitmoraApp, run_desktop};
 pub use extensions::{
     ActionEntry, DetailTabId, FlowColumnId, PluginUiExtension, UiActionId, UiExtensionRegistry,
 };
-pub use i18n::{EnLocalePlugin, I18n, Locale, ZhCnLocalePlugin};
+pub use i18n::{EnLocalePlugin, I18n, LanguageInfo, Locale, ZhCnLocalePlugin};
 pub use icon::app_icon;
 pub use model::{
-    ActivePage, AppViewModel, DetailCache, EditDraft, FlowRow, McpController, McpStatus,
-    NoopMcpController, QuickFilter, SettingsCategory, SortDirection,
+    ActivePage, AppViewModel, DetailCache, EditDraft, FlowRow, InstallPathKind, McpController,
+    McpStatus, NoopMcpController, PendingInstall, PluginNotice, PluginPage, PluginTask,
+    PluginTheme, QuickFilter, SettingsCategory, SortDirection, ThemeChoice,
 };
 pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
+pub use views::plugin_ui::render_ui_node;
 
 /// Returns all built-in UI plugins (language packs and light/dark themes) for registration in
 /// `RuntimeConfig.plugins`.

@@ -30,7 +30,8 @@ pub struct MitmoraApp {
     pub vm: AppViewModel,
     light_tokens: DesignTokens,
     dark_tokens: DesignTokens,
-    last_dark: Option<bool>,
+    /// Key of the theme last applied to the `egui` style (built-in light/dark or plugin key).
+    last_applied: Option<String>,
 }
 
 impl MitmoraApp {
@@ -40,7 +41,7 @@ impl MitmoraApp {
             vm: AppViewModel::new(runtime, mcp),
             light_tokens: DesignTokens::light(),
             dark_tokens: DesignTokens::dark(),
-            last_dark: None,
+            last_applied: None,
         }
     }
 
@@ -101,29 +102,11 @@ impl MitmoraApp {
         self.vm.poll_events();
         self.handle_shortcuts(ctx);
 
-        let dark = match self.vm.theme_pref {
-            ThemePreference::Light => false,
-            ThemePreference::Dark => true,
-            ThemePreference::System => ctx
-                .system_theme()
-                .map_or(ctx.style().visuals.dark_mode, |theme| {
-                    theme == egui::Theme::Dark
-                }),
-        };
-        if self.last_dark != Some(dark) {
-            let tokens = if dark {
-                &self.dark_tokens
-            } else {
-                &self.light_tokens
-            };
-            apply_theme(tokens, ctx);
-            self.last_dark = Some(dark);
+        let (theme_key, tokens) = self.resolve_tokens(ctx);
+        if self.last_applied.as_deref() != Some(theme_key.as_str()) {
+            apply_theme(&tokens, ctx);
+            self.last_applied = Some(theme_key);
         }
-        let tokens = if dark {
-            self.dark_tokens.clone()
-        } else {
-            self.light_tokens.clone()
-        };
 
         // Left activity bar navigation.
         egui::SidePanel::left("mitmora_activity_bar")
@@ -170,6 +153,28 @@ impl MitmoraApp {
                         views::settings::show_settings_content(ui, &mut self.vm, &tokens);
                     });
             }
+        }
+    }
+
+    /// The design tokens in effect: the selected plugin theme, else the built-in light or
+    /// dark theme chosen by the preference (or the system setting).
+    fn resolve_tokens(&self, ctx: &egui::Context) -> (String, DesignTokens) {
+        if let Some(theme) = self.vm.active_plugin_theme() {
+            return (format!("plugin:{}", theme.key), theme.tokens.clone());
+        }
+        let dark = match self.vm.theme_pref {
+            ThemePreference::Light => false,
+            ThemePreference::Dark => true,
+            ThemePreference::System => ctx
+                .system_theme()
+                .map_or(ctx.style().visuals.dark_mode, |theme| {
+                    theme == egui::Theme::Dark
+                }),
+        };
+        if dark {
+            ("builtin:dark".to_owned(), self.dark_tokens.clone())
+        } else {
+            ("builtin:light".to_owned(), self.light_tokens.clone())
         }
     }
 

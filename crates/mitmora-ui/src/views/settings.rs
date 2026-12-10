@@ -8,18 +8,18 @@ use mitmora_runtime::{ModeState, OptionGroup, OptionMeta, OptionValue, SystemSer
 
 use crate::model::{AppViewModel, SettingsCategory};
 use crate::theme::DesignTokens;
-use crate::views::mcp;
 use crate::views::widgets::{
     card_header, centered_column, copy_field_row, page_header, pill_badge, row_divider,
     section_card, sidebar_nav_item, status_dot, title_block, toggle_switch, two_col_row,
     value_chip,
 };
+use crate::views::{appearance, mcp, plugins};
 
 /// Maximum width of the settings card column.
 const COLUMN_WIDTH: f32 = 760.0;
 
 /// Category navigation entries: category, icon, title key and page description key.
-const CATEGORIES: [(SettingsCategory, &str, &str, &str); 8] = [
+const CATEGORIES: [(SettingsCategory, &str, &str, &str); 9] = [
     (
         SettingsCategory::All,
         icons::SQUARES_FOUR,
@@ -55,6 +55,12 @@ const CATEGORIES: [(SettingsCategory, &str, &str, &str); 8] = [
         icons::FUNNEL_SIMPLE,
         "settings-group-hosts",
         "settings-group-hosts-desc",
+    ),
+    (
+        SettingsCategory::Appearance,
+        icons::PALETTE,
+        "settings-appearance",
+        "settings-appearance-desc",
     ),
     (
         SettingsCategory::Mcp,
@@ -173,6 +179,12 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                     ui.add_space(tokens.spacing_md);
                     shown += 1;
                 }
+                if matches!(cat, SettingsCategory::All | SettingsCategory::Appearance)
+                    && query.is_empty()
+                {
+                    appearance::show_appearance_cards(ui, vm, tokens);
+                    shown += 1;
+                }
                 if matches!(cat, SettingsCategory::All | SettingsCategory::Mcp)
                     && mcp::matches_search(vm, &query)
                 {
@@ -182,7 +194,7 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                 if matches!(cat, SettingsCategory::All | SettingsCategory::Plugins)
                     && query.is_empty()
                 {
-                    show_plugins_card(ui, vm, tokens);
+                    plugins::show_plugin_cards(ui, vm, tokens);
                     shown += 1;
                 }
                 if shown == 0 {
@@ -334,35 +346,4 @@ fn option_display(vm: &AppViewModel, value: &OptionValue) -> (String, bool) {
             }
         }
     }
-}
-
-fn show_plugins_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
-    section_card(ui, tokens, |ui| {
-        card_header(ui, &vm.i18n.t("settings-plugins"), None, tokens);
-        let loaded = vm.i18n.t("plugin-loaded");
-        for (idx, plugin) in vm.plugins.iter().enumerate() {
-            if idx > 0 {
-                row_divider(ui, tokens);
-            } else {
-                ui.add_space(4.0);
-            }
-            let tag = format!("{} · v{}", plugin.id, plugin.version);
-            two_col_row(
-                ui,
-                90.0,
-                |ui| title_block(ui, &plugin.name, Some(&tag), &plugin.description, tokens),
-                |ui| {
-                    pill_badge(
-                        ui,
-                        &loaded,
-                        tokens.status_2xx,
-                        tokens.soft_tint(tokens.status_2xx),
-                    );
-                },
-            );
-        }
-        if vm.plugins.is_empty() {
-            ui.label(RichText::new(vm.i18n.t("settings-empty-list")).color(tokens.text_muted));
-        }
-    });
 }

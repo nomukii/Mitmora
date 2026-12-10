@@ -8,7 +8,7 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M5 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI and MCP server). There is no release yet.
+> Early development (milestone M6 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI, MCP server and external plugin system). There is no release yet.
 
 ## Planned features
 
@@ -35,9 +35,14 @@ curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.p
 
 Visit `http://mitmora.local/` through the proxy to open the CA certificate download page (`.pem` / `.cer`; `mitm.it` also works as a silent alias).
 
-MCP flags (in the desktop app, toggle MCP and copy the client config JSON from the toolbar):
+MCP flags (in the desktop app, toggle MCP and copy the client config JSON under Settings → MCP Server):
 `--mcp`, `--mcp-port PORT` (default 8000, bound to `127.0.0.1`), `--mcp-read-only`,
 `--mcp-token TOKEN` (random by default), `--mcp-no-token`.
+
+External plugins (resource packs and sandboxed QuickJS script plugins, managed under Settings → Plugins and Settings → Appearance):
+- Dev mode with live hot reload: `mitmora run --plugin plugins/examples/api-rewrite`
+- Package CLI: `mitmora plugin pack <dir> <out.mitmora-plugin>`, `inspect`, `install`, `uninstall`, `list`, `exec`
+- TypeScript SDK definitions and examples live in `plugins/sdk/` and `plugins/examples/` (API rewrite script, Japanese locale pack, Sunset Dark theme).
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
 `mitmproxy-ca-cert.pem/.cer`) in its data directory (`%APPDATA%\Mitmora` by default, or

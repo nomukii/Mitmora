@@ -6,7 +6,7 @@
 复用 [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs) 的底层组件，中文优先的现代化原生界面，
 内置 MCP 服务器供其他 agent 使用，Windows 上一个 exe 开箱即用。
 
-> 项目处于早期开发阶段（已完成里程碑 M5：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面与 MCP 服务器），尚无正式发布版本。
+> 项目处于早期开发阶段（已完成里程碑 M6：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面、MCP 服务器与外部插件系统），尚无正式发布版本。
 
 ## 计划功能
 
@@ -30,9 +30,14 @@ curl -x http://127.0.0.1:8080 --cacert "$env:APPDATA\Mitmora\mitmproxy-ca-cert.p
 
 浏览器或手机经代理访问 `http://mitmora.local/` 可打开证书下载页下载 `.pem`/`.cer` 根证书（同时静默兼容 `mitm.it`）。
 
-MCP 服务器选项（桌面版可在界面内一键开关并复制客户端接入 JSON）：
+MCP 服务器选项（桌面版可在「设置 → MCP 服务器」一键开关并复制客户端接入 JSON）：
 `--mcp`、`--mcp-port PORT`（默认 8000，仅监听 `127.0.0.1`）、`--mcp-read-only`（只读模式）、
 `--mcp-token TOKEN`（默认随机生成）、`--mcp-no-token`（关闭令牌，仅限受信任本机环境）。
+
+外部插件（资源插件与 QuickJS 沙箱脚本插件，桌面版可在「设置 → 插件」与「设置 → 外观」管理）：
+- 开发模式热重载：`mitmora run --plugin plugins/examples/api-rewrite`
+- 打包 / 预览权限 / 安装 / 卸载 / 列出：`mitmora plugin pack <目录> <输出.mitmora-plugin>`、`inspect`、`install`、`uninstall`、`list`、`exec`
+- TypeScript 类型定义与示例插件位于 `plugins/sdk/` 与 `plugins/examples/`（接口改写脚本、日语语言包、Sunset Dark 主题）。
 
 HTTPS：首次启动在数据目录（默认 `%APPDATA%\Mitmora`，可用 `--data-dir` 指定）生成与 mitmproxy
 格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer`）；如果 `~/.mitmproxy` 里已有

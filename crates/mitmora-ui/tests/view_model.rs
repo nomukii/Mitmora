@@ -237,3 +237,75 @@ fn filters_and_sorts_100k_flows_within_500ms_budget() {
         "100k flow filter+search+sort took {elapsed:?}, exceeding 500ms NFR-PERF-004 budget"
     );
 }
+
+#[test]
+fn plugin_page_manages_repositories_updates_order_and_install_errors() {
+    use mitmora_runtime::{PluginId, PluginService};
+    use mitmora_ui::PluginTask;
+
+    let examples =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            plugins: builtin_plugins(),
+            dev_plugin_dirs: vec![examples.join("theme-sunset")],
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    let sunset: PluginId = "com.example.theme.sunset".parse().unwrap();
+
+    // Repository index on disk advertising a newer Sunset release.
+    let index = std::env::temp_dir().join(format!("mitmora-ui-repo-{}.json", std::process::id()));
+    std::fs::write(
+        &index,
+        r#"{"plugins":[{"id":"com.example.theme.sunset","name":"Sunset","version":"1.4.0",
+            "downloadUrl":"https://plugins.mitmora.dev/sunset-1.4.0.mitmora-plugin"}]}"#,
+    )
+    .unwrap();
+    let url = format!("file://{}", index.display());
+    vm.plugin_page.repository_input = "not a url".into();
+    vm.add_plugin_repository();
+    assert_eq!(vm.plugin_page.repository_error, Some("plugin-repo-invalid"));
+    vm.plugin_page.repository_input = url.clone();
+    vm.add_plugin_repository();
+    assert_eq!(runtime.plugin_repositories(), vec![url.clone()]);
+    assert!(vm.plugin_page.updates.is_none(), "never checks on its own");
+    vm.start_plugin_task(PluginTask::CheckUpdates);
+    while vm.plugin_page.is_busy() {
+        vm.poll_plugin_tasks();
+    }
+    let updates = vm.plugin_page.updates.clone().unwrap();
+    std::fs::remove_file(&index).ok();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].available.to_string(), "1.4.0");
+    vm.remove_plugin_repository(0);
+    assert!(runtime.plugin_repositories().is_empty());
+
+    // Enable switch and priority order go straight to the runtime.
+    vm.set_plugin_enabled_from_ui(&sunset, false);
+    assert!(!vm.plugin(&sunset).unwrap().enabled);
+    vm.set_plugin_enabled_from_ui(&sunset, true);
+    assert!(vm.plugin(&sunset).unwrap().enabled);
+    let before = vm.plugins.iter().position(|p| p.id == sunset).unwrap();
+    vm.move_plugin(&sunset, -1);
+    let after = vm.plugins.iter().position(|p| p.id == sunset).unwrap();
+    assert!(after < before, "moved up from {before} to {after}");
+
+    // A missing package fails the preview with a visible error instead of installing.
+    vm.plugin_page.install_path = "D:\\missing\\demo.mitmora-plugin".into();
+    vm.submit_install_path(false);
+    while vm.plugin_page.is_busy() {
+        vm.poll_plugin_tasks();
+    }
+    let notice = vm.plugin_page.notice.clone().unwrap();
+    assert!(notice.is_error && notice.detail.is_some());
+    assert!(vm.plugin_page.pending_install.is_none());
+
+    // Details expand with logs and collapse again.
+    vm.toggle_plugin_details(&sunset);
+    assert!(vm.plugin_page.logs.contains_key(&sunset));
+    vm.toggle_plugin_details(&sunset);
+    assert!(vm.plugin_page.expanded.is_empty());
+}
