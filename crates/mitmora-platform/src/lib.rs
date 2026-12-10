@@ -20,6 +20,8 @@ pub mod fonts;
 pub mod net_info;
 pub mod single_instance;
 pub mod system_proxy;
+#[cfg(windows)]
+mod window;
 
 pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
 pub use data_dir::{DataMode, DataPaths, default_installed_root, mitmproxy_dir};
@@ -33,3 +35,5 @@ pub use system_proxy::{
     DEFAULT_PROXY_BYPASS, ManagedSystemProxy, SystemProxy, SystemProxySnapshot,
     UnsupportedSystemProxy, default_system_proxy, detect_existing_upstream,
 };
+#[cfg(windows)]
+pub use window::show_native_window;
