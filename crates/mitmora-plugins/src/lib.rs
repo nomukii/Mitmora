@@ -5,12 +5,6 @@
 //! `mitmora-proxy` addon, the sandboxed QuickJS runtime and `.mitmora-plugin` package handling
 //! (ADR-0010).
 //!
-//! Built so far: bundled plugins ([`BuiltinPlugin`]) loaded by a [`PluginHost`] in dependency
-//! order, with every plugin that cannot load explained ([`LoadFailure`]); the extension point
-//! registry ([`PluginHost::extensions`]); and [`FlowHookAddon`], which runs `mitmora.flowHook`
-//! extensions for the flows their `match` selects. The message bus, resource and script
-//! plugins and packages arrive with the milestones that use them (M5, M6).
-//!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -19,10 +13,30 @@ mod builtin;
 mod bus;
 mod dispatch;
 mod host;
+mod package;
 mod resolve;
+mod resources;
+mod script;
+mod script_flow;
+mod storage;
+mod watch;
 
 pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
 pub use bus::{BusEvent, MessageBus};
 pub use dispatch::FlowHookAddon;
 pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
+pub use package::{
+    InstallPreview, InstalledPlugin, PackageError, inspect_archive, install_from_archive,
+    install_from_dir, pack_plugin, uninstall_plugin,
+};
 pub use resolve::{LoadFailure, PluginStatus};
+pub use resources::{
+    LoadedKeymap, LoadedLocale, LoadedTheme, read_plugin_text, resolve_plugin_path,
+};
+pub use script::{
+    DEFAULT_CALL_TIMEOUT, DEFAULT_MAX_CONSECUTIVE_FAILURES, DEFAULT_MEMORY_LIMIT_BYTES,
+    DEFAULT_STACK_LIMIT_BYTES, PluginFetchRequest, PluginFetchResponse, PluginFetcher, ScriptError,
+    ScriptHostCallbacks, ScriptLimits, ScriptRuntime,
+};
+pub use storage::{PluginKvStore, PluginLogBuffer, PluginLogEntry, PluginLogLevel};
+pub use watch::{DirFingerprint, spawn_dev_watcher};

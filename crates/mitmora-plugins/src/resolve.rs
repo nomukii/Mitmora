@@ -67,6 +67,9 @@ pub enum LoadFailure {
     /// The plugin's required dependencies lead back to it.
     #[error("its dependencies form a cycle: {}", Path(.0))]
     Cycle(Vec<PluginId>),
+    /// A script plugin failed to read or initialize its JavaScript entry point.
+    #[error("script failed to load: {0}")]
+    ScriptInit(String),
 }
 
 /// `a → b → a`.

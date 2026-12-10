@@ -31,6 +31,7 @@ use crate::error::Error;
 use crate::extension::{ExtensionPointDecl, FlowHook, RawExtension};
 use crate::id::{ExtensionPointName, PluginId, ResourcePath};
 use crate::permissions::Permissions;
+use crate::resources::{KeymapDecl, LocaleDecl, ThemeDecl};
 use crate::rule::RuleDecl;
 use crate::validate;
 
@@ -139,6 +140,9 @@ pub struct Descriptor {
     kind: PluginKind,
     flow_hooks: Vec<FlowHook>,
     rules: Vec<RuleDecl>,
+    locales: Vec<LocaleDecl>,
+    themes: Vec<ThemeDecl>,
+    keymaps: Vec<KeymapDecl>,
 }
 
 impl Descriptor {
@@ -159,6 +163,9 @@ impl Descriptor {
             kind,
             flow_hooks: typed.flow_hooks,
             rules: typed.rules,
+            locales: typed.locales,
+            themes: typed.themes,
+            keymaps: typed.keymaps,
         })
     }
 
@@ -233,6 +240,21 @@ impl Descriptor {
     /// The `mitmora.rule` extensions, typed.
     pub fn rules(&self) -> &[RuleDecl] {
         &self.rules
+    }
+
+    /// The `mitmora.locale` extensions, typed.
+    pub fn locales(&self) -> &[LocaleDecl] {
+        &self.locales
+    }
+
+    /// The `mitmora.theme` extensions, typed.
+    pub fn themes(&self) -> &[ThemeDecl] {
+        &self.themes
+    }
+
+    /// The `mitmora.keymap` extensions, typed.
+    pub fn keymaps(&self) -> &[KeymapDecl] {
+        &self.keymaps
     }
 
     /// Its extensions as written, by point, including the typed ones.

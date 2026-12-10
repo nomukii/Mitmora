@@ -190,6 +190,15 @@ impl ResourcePath {
             !stem.ends_with('/') && found.eq_ignore_ascii_case(extension)
         })
     }
+
+    /// Joins this relative resource path under a plugin root directory on disk.
+    pub fn join_under(&self, root: &std::path::Path) -> std::path::PathBuf {
+        let mut path = root.to_path_buf();
+        for segment in self.0.split('/') {
+            path.push(segment);
+        }
+        path
+    }
 }
 
 /// Whether `id` is `namespace` or inside it (`namespace.…`).

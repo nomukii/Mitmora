@@ -4,9 +4,12 @@
 //! asked for it, and each hook's `match` filter runs before the plugin is called. Filters
 //! evaluate in-process in microseconds; this is what keeps many installed plugins cheap
 //! (ADR-0010 "后果").
+//!
+//! The stage table is stored behind an `RwLock<Arc<...>>` so dynamic plugin install/uninstall,
+//! enable/disable, reorder and hot reload take effect live without restarting the proxy.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use async_trait::async_trait;
 use mitmora_filter::Filter;
@@ -27,16 +30,18 @@ pub(crate) struct Hook {
     pub(crate) handler: Arc<dyn FlowHookHandler>,
 }
 
-/// The addon that runs plugin flow hooks.
+type StageMap = BTreeMap<HookName, Vec<Arc<Hook>>>;
+
+/// The addon that runs plugin flow hooks (supports live hot-swapping).
 pub struct FlowHookAddon {
-    stages: BTreeMap<HookName, Vec<Arc<Hook>>>,
+    stages: RwLock<Arc<StageMap>>,
     decoder: EncodingDecoder,
 }
 
 impl std::fmt::Debug for FlowHookAddon {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let hooks: Vec<String> = self
-            .stages
+        let map = self.snapshot();
+        let hooks: Vec<String> = map
             .iter()
             .flat_map(|(stage, hooks)| {
                 hooks
@@ -53,30 +58,34 @@ impl std::fmt::Debug for FlowHookAddon {
 impl FlowHookAddon {
     /// Hooks in load order, each registered for the stages it lists.
     pub(crate) fn new(hooks: Vec<(Vec<HookName>, Hook)>) -> Self {
-        let mut stages: BTreeMap<HookName, Vec<Arc<Hook>>> = BTreeMap::new();
-        for (names, hook) in hooks {
-            let hook = Arc::new(hook);
-            for name in names {
-                stages.entry(name).or_default().push(Arc::clone(&hook));
-            }
-        }
         Self {
-            stages,
+            stages: RwLock::new(Arc::new(build_stages(hooks))),
             decoder: EncodingDecoder::new(MATCH_DECODE_LIMIT),
         }
     }
 
-    /// Whether no plugin hooks into flows.
-    pub fn is_empty(&self) -> bool {
-        self.stages.is_empty()
+    /// Replaces the active hooks atomically from another [`FlowHookAddon`] (used on dynamic
+    /// plugin reload).
+    pub fn replace_from(&self, other: &Self) {
+        let next = other.snapshot();
+        *self.stages.write().unwrap_or_else(PoisonError::into_inner) = next;
     }
 
-    fn hooks(&self, stage: HookName) -> &[Arc<Hook>] {
-        self.stages.get(&stage).map_or(&[], Vec::as_slice)
+    /// Whether no plugin hooks into flows.
+    pub fn is_empty(&self) -> bool {
+        self.snapshot().is_empty()
+    }
+
+    fn snapshot(&self) -> Arc<StageMap> {
+        Arc::clone(&self.stages.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     async fn http(&self, stage: HookName, flow: &mut HttpFlow) {
-        for hook in self.hooks(stage) {
+        let map = self.snapshot();
+        let Some(hooks) = map.get(&stage) else {
+            return;
+        };
+        for hook in hooks {
             if hook.filter.matches_with(&*flow, &self.decoder) {
                 hook.handler.http(stage, flow).await;
             }
@@ -84,12 +93,27 @@ impl FlowHookAddon {
     }
 
     async fn tcp(&self, stage: HookName, flow: &mut TcpFlow) {
-        for hook in self.hooks(stage) {
+        let map = self.snapshot();
+        let Some(hooks) = map.get(&stage) else {
+            return;
+        };
+        for hook in hooks {
             if hook.filter.matches_with(&*flow, &self.decoder) {
                 hook.handler.tcp(stage, flow).await;
             }
         }
     }
+}
+
+fn build_stages(hooks: Vec<(Vec<HookName>, Hook)>) -> StageMap {
+    let mut stages: StageMap = BTreeMap::new();
+    for (names, hook) in hooks {
+        let hook = Arc::new(hook);
+        for name in names {
+            stages.entry(name).or_default().push(Arc::clone(&hook));
+        }
+    }
+    stages
 }
 
 #[async_trait]
@@ -103,7 +127,10 @@ impl Addon for FlowHookAddon {
     }
 
     async fn tls_clienthello(&self, data: &mut ClientHelloData) {
-        let hooks = self.hooks(HookName::TlsClienthello);
+        let map = self.snapshot();
+        let Some(hooks) = map.get(&HookName::TlsClienthello) else {
+            return;
+        };
         if hooks.is_empty() {
             return;
         }

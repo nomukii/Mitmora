@@ -17,7 +17,10 @@ mod error;
 mod extension;
 mod id;
 mod permissions;
+mod repository;
+mod resources;
 mod rule;
+mod ui_schema;
 mod validate;
 
 pub use action::{Action, ActionGroup, CORE_ACTION_GROUPS, NAMED_KEYS, Shortcut, Text};
@@ -31,5 +34,8 @@ pub use extension::{
 };
 pub use id::{CORE_NAMESPACE, ExtensionPointName, LocalId, PluginId, ResourcePath};
 pub use permissions::{FlowAccess, HostPattern, Permissions};
+pub use repository::{PluginUpdate, RepositoryIndex, RepositoryPlugin};
+pub use resources::{KeymapDecl, KeymapFile, LocaleDecl, ThemeDecl};
 pub use rule::{RuleAction, RuleDecl};
 pub use semver::{Version, VersionReq};
+pub use ui_schema::{TextTone, UiNode};

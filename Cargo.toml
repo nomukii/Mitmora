@@ -56,6 +56,7 @@ pem = "4"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem", "x509-parser"] }
 regex = "1.13"
 rmcp = { version = "3.13.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rquickjs = { version = "0.15.0", features = ["array-buffer"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1.16", features = ["std"] }
@@ -72,6 +73,7 @@ unic-langid = "0.9.6"
 uuid = { version = "1.29", features = ["v4"] }
 webpki-roots = "1.0"
 x509-parser = "0.18"
+zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2"] }
 zstd = "0.14"
 
 # Test-only crates.

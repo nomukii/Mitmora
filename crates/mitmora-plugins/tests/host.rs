@@ -223,7 +223,7 @@ fn provider_and_user(disable_provider: bool) -> PluginHost {
     let provider = r#", "extensionPoints": [{"name": "mitmora.graphql.schemaProvider"}]"#;
     let user = r#", "depends": [{"id": "mitmora.graphql", "optional": true}],
         "extensions": {"mitmora.graphql.schemaProvider": [{"id": "github", "url": "x"}],
-                       "mitmora.locale": [{"language": "ja"}]}"#;
+                       "mitmora.locale": [{"language": "ja", "resource": "ja.ftl"}]}"#;
     let mut builder: PluginHostBuilder = PluginHost::builder()
         .bundled(plugin("mitmora.user", user, &calls))
         .bundled(plugin("mitmora.graphql", provider, &calls));

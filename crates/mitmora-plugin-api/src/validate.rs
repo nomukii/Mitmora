@@ -11,6 +11,7 @@ use crate::descriptor::{Origin, PluginKind, Raw};
 use crate::error::{Error, Issue};
 use crate::extension::{FlowHook, RawExtension, core_point};
 use crate::id::{ExtensionPointName, LocalId};
+use crate::resources::{KeymapDecl, LocaleDecl, ThemeDecl};
 use crate::rule::{RuleAction, RuleDecl};
 
 const MAX_NAME: usize = 100;
@@ -20,6 +21,9 @@ const MAX_NAME: usize = 100;
 pub(crate) struct Typed {
     pub(crate) flow_hooks: Vec<FlowHook>,
     pub(crate) rules: Vec<RuleDecl>,
+    pub(crate) locales: Vec<LocaleDecl>,
+    pub(crate) themes: Vec<ThemeDecl>,
+    pub(crate) keymaps: Vec<KeymapDecl>,
 }
 
 /// Checks `raw` and returns its typed extensions.
@@ -104,6 +108,9 @@ impl Checker {
             match point.as_str() {
                 FlowHook::POINT => typed.flow_hooks = self.flow_hooks(extensions, &path),
                 RuleDecl::POINT => typed.rules = self.rules(extensions, &path),
+                LocaleDecl::POINT => typed.locales = self.locales(extensions, &path),
+                ThemeDecl::POINT => typed.themes = self.themes(extensions, &path),
+                KeymapDecl::POINT => typed.keymaps = self.keymaps(extensions, &path),
                 _ => {}
             }
         }
@@ -212,6 +219,75 @@ impl Checker {
             }
         }
         rules
+    }
+
+    fn locales(&mut self, extensions: &[RawExtension], path: &str) -> Vec<LocaleDecl> {
+        let mut out = Vec::new();
+        for (index, extension) in extensions.iter().enumerate() {
+            let item_path = format!("{path}[{index}]");
+            match LocaleDecl::deserialize(Value::Object(extension.clone())) {
+                Ok(decl) => {
+                    if decl.code.trim().is_empty() {
+                        self.issue(format!("{item_path}.code"), "give a BCP-47 locale code");
+                    }
+                    if !decl.resource.has_extension("ftl") {
+                        self.issue(
+                            format!("{item_path}.resource"),
+                            "locale resource must be a `.ftl` Fluent file",
+                        );
+                    }
+                    out.push(decl);
+                }
+                Err(error) => self.issue(item_path, error.to_string()),
+            }
+        }
+        out
+    }
+
+    fn themes(&mut self, extensions: &[RawExtension], path: &str) -> Vec<ThemeDecl> {
+        let mut out = Vec::new();
+        for (index, extension) in extensions.iter().enumerate() {
+            let item_path = format!("{path}[{index}]");
+            match ThemeDecl::deserialize(Value::Object(extension.clone())) {
+                Ok(decl) => {
+                    if decl.name.trim().is_empty() {
+                        self.issue(format!("{item_path}.name"), "give a theme display name");
+                    }
+                    if !decl.resource.has_extension("json") {
+                        self.issue(
+                            format!("{item_path}.resource"),
+                            "theme resource must be a `.json` file",
+                        );
+                    }
+                    out.push(decl);
+                }
+                Err(error) => self.issue(item_path, error.to_string()),
+            }
+        }
+        out
+    }
+
+    fn keymaps(&mut self, extensions: &[RawExtension], path: &str) -> Vec<KeymapDecl> {
+        let mut out = Vec::new();
+        for (index, extension) in extensions.iter().enumerate() {
+            let item_path = format!("{path}[{index}]");
+            match KeymapDecl::deserialize(Value::Object(extension.clone())) {
+                Ok(decl) => {
+                    if decl.name.trim().is_empty() {
+                        self.issue(format!("{item_path}.name"), "give a keymap display name");
+                    }
+                    if !decl.resource.has_extension("json") {
+                        self.issue(
+                            format!("{item_path}.resource"),
+                            "keymap resource must be a `.json` file",
+                        );
+                    }
+                    out.push(decl);
+                }
+                Err(error) => self.issue(item_path, error.to_string()),
+            }
+        }
+        out
     }
 
     fn rule(&mut self, extension: &RawExtension, path: &str) -> Option<RuleDecl> {
