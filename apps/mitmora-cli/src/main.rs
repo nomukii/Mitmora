@@ -8,8 +8,11 @@ mod args;
 mod output;
 mod paths;
 
+use std::sync::Arc;
+
 use anyhow::Context as _;
 use clap::Parser as _;
+use mitmora_mcp::McpPlugin;
 use mitmora_runtime::{CaSource, ConsoleConfig, Runtime, RuntimeConfig};
 
 use crate::args::{Cli, Command, RunArgs};
@@ -36,6 +39,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let config = RuntimeConfig {
         options: settings.options,
         rules: settings.rules,
+        plugins: vec![Arc::new(McpPlugin)],
         ca: CaSource::Directory {
             dir: data_dir,
             import_from: paths::mitmproxy_dir(),
@@ -43,12 +47,28 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         console,
         ..RuntimeConfig::default()
     };
-    let runtime = Runtime::build(config)?;
+    let runtime = Arc::new(Runtime::build(config)?);
     let proxy = runtime.start().await?;
+    let mcp = match settings.mcp {
+        Some(mcp_cfg) => {
+            let server = mitmora_mcp::start_server(Arc::clone(&runtime), mcp_cfg).await?;
+            tracing::info!(
+                endpoint = %server.endpoint_url(),
+                read_only = server.is_read_only(),
+                token = server.token().unwrap_or("<disabled>"),
+                "MCP server ready"
+            );
+            Some(server)
+        }
+        None => None,
+    };
     tokio::signal::ctrl_c()
         .await
         .context("cannot listen for Ctrl+C")?;
     tracing::info!("shutting down");
+    if let Some(mcp) = mcp {
+        mcp.shutdown().await;
+    }
     proxy.shutdown().await;
     Ok(())
 }

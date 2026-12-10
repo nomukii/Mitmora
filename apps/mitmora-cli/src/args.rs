@@ -1,9 +1,11 @@
 //! Command-line arguments. Flag names follow mitmdump where one exists.
 
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::{Context as _, bail};
 use clap::{Args, Parser, Subcommand};
+use mitmora_mcp::McpConfig;
 use mitmora_runtime::{DumpOptions, Options, RuleOptions};
 
 /// Mitmora: an intercepting HTTP(S) proxy.
@@ -88,6 +90,21 @@ pub(crate) struct RunArgs {
     /// Use the Host header for URLs in the output.
     #[arg(long)]
     showhost: bool,
+    /// Enable the embedded MCP Streamable HTTP server on 127.0.0.1 (FR-MCP-001).
+    #[arg(long)]
+    mcp: bool,
+    /// Port for the MCP server (default 8000; always binds to 127.0.0.1).
+    #[arg(long, default_value_t = 8000, value_name = "PORT")]
+    mcp_port: u16,
+    /// Run the MCP server in read-only mode (expose only query tools, FR-MCP-003).
+    #[arg(long)]
+    mcp_read_only: bool,
+    /// Fixed bearer access token for the MCP server (generated randomly by default).
+    #[arg(long, value_name = "TOKEN")]
+    mcp_token: Option<String>,
+    /// Disable bearer token authentication for the MCP server (unsafe; local trusted use only).
+    #[arg(long)]
+    mcp_no_token: bool,
 }
 
 /// Everything `run` needs, resolved from the arguments.
@@ -98,6 +115,8 @@ pub(crate) struct Settings {
     pub(crate) dump: DumpOptions,
     /// The `--data-dir` override.
     pub(crate) data_dir: Option<PathBuf>,
+    /// MCP server configuration when `--mcp` is set.
+    pub(crate) mcp: Option<McpConfig>,
 }
 
 impl RunArgs {
@@ -153,11 +172,18 @@ impl RunArgs {
         if self.stickycookie.is_some() {
             rules.stickycookie = self.stickycookie;
         }
+        let mcp = self.mcp.then(|| McpConfig {
+            listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.mcp_port),
+            read_only: self.mcp_read_only,
+            require_token: !self.mcp_no_token,
+            token: self.mcp_token,
+        });
         Ok(Settings {
             options,
             rules,
             dump,
             data_dir: self.data_dir,
+            mcp,
         })
     }
 }
@@ -292,5 +318,17 @@ mod tests {
     fn unknown_set_option_is_an_error() {
         assert!(settings(&["--set", "nope=1"]).is_err());
         assert!(settings(&["--set", "novalue"]).is_err());
+    }
+
+    #[test]
+    fn mcp_flags_configure_loopback_server() {
+        let off = settings(&[]).unwrap();
+        assert!(off.mcp.is_none());
+
+        let on = settings(&["--mcp", "--mcp-port", "8123", "--mcp-read-only"]).unwrap();
+        let mcp = on.mcp.unwrap();
+        assert_eq!(mcp.listen_addr, SocketAddr::from(([127, 0, 0, 1], 8123)));
+        assert!(mcp.read_only);
+        assert!(mcp.require_token);
     }
 }
