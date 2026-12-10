@@ -22,7 +22,8 @@ pub(crate) enum Command {
 
 #[derive(Debug, Args)]
 pub(crate) struct RunArgs {
-    /// Proxy mode; only `regular` is available in this version.
+    /// Proxy mode specification, e.g. `regular`, `socks5` or `regular@8081`; repeat to run
+    /// several modes side by side.
     #[arg(short = 'm', long = "mode", value_name = "MODE")]
     mode: Vec<String>,
     /// Address to listen on, as HOST:PORT (default 127.0.0.1:8080).

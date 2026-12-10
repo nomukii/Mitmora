@@ -18,6 +18,7 @@ mod connect;
 mod forward;
 mod intercept;
 mod request;
+mod socks5;
 mod transfer;
 mod tunnel;
 mod upstream;
@@ -41,6 +42,7 @@ use self::transfer::write_body;
 use self::wire::Conn;
 use crate::body::{BodyLimits, Received, receive};
 use crate::clock::now;
+use crate::mode::{Mode, ModeSpec};
 use crate::server::Context;
 use crate::stream::BoxStream;
 
@@ -144,6 +146,8 @@ fn reusable(request: &Request, response: &Response, size: BodySize) -> bool {
 /// State of one client connection.
 pub(crate) struct Session {
     context: Arc<Context>,
+    /// The mode of the server the client connected to.
+    mode: Arc<ModeSpec>,
     client: Conn<BoxStream>,
     client_info: ClientConn,
     upstream: Option<Upstream>,
@@ -152,9 +156,15 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(context: Arc<Context>, stream: BoxStream, client_info: ClientConn) -> Self {
+    pub(crate) fn new(
+        context: Arc<Context>,
+        mode: Arc<ModeSpec>,
+        stream: BoxStream,
+        client_info: ClientConn,
+    ) -> Self {
         Self {
             context,
+            mode,
             client: Conn::new(stream),
             client_info,
             upstream: None,
@@ -165,7 +175,13 @@ impl Session {
     /// Serves requests until either side closes the connection. Returns the client connection
     /// with its final TLS details.
     pub(crate) async fn run(mut self) -> ClientConn {
-        while self.serve_one().await == Next::KeepAlive {}
+        let mut next = match self.mode.mode() {
+            Mode::Socks5 => self.serve_socks5().await,
+            _ => Next::KeepAlive,
+        };
+        while next == Next::KeepAlive {
+            next = self.serve_one().await;
+        }
         // Best effort: the client may already be gone.
         let _ = self.client.stream.shutdown().await;
         self.client_info

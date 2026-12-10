@@ -138,6 +138,9 @@ L0                         mitmora-model
   `Writer` 为另一端生成帧（未改动的消息沿用原分片大小；对端窗口小于 15 位时改发不压缩消息，
   RFC 7692 允许）。
 - `encoding`：gzip/deflate/br/zstd 解码与编码。
+- `socks5`：SOCKS5 握手报文（RFC 1928）：问候/方法选择、`CONNECT` 请求（IPv4/IPv6/域名）、应答码，
+  错误信息与 mitmproxy 一致；方法协商失败按 RFC 回两字节（mitmproxy 回十字节）。用户名密码认证随
+  `proxyauth` 选项再做。
 - `dns`：DNS 报文解析（基于 `hickory-proto`），用于 DNS 流量展示。
 
 对应 mitmproxy：`net/http/http1/`、`proxy/layers/http/_http1.py` 的解析部分、`_http2.py` 的帧处理、
@@ -217,7 +220,9 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 - `server`：`Proxy::start()` 为 `mode` 选项里每个模式起一个监听服务（`RunningProxy` 持有全部
   `RunningServer`，任一失败则停掉已启动的）；`Proxy::start_mode(spec)` 单独启动一个，
   `RunningServer::shutdown` 单独停止（FR-MODE-002）。尚未实现的模式在 `Options::validate` 时报
-  `UnsupportedMode`。外部包源（`mitmora-capture`）提供的连接走 `serve_connection`。
+  `UnsupportedMode`。外部包源（`mitmora-capture`）提供的连接走 `serve_connection(spec, …)`。
+- SOCKS5 模式（`http1::socks5`）：握手后先连上目标（eager）再应答，之后与 `CONNECT` 隧道走同一套处理
+  （TLS 拦截、HTTP 流量、原始 TCP、`ignore_hosts`）；握手本身不产生流量记录。
 - `conn`：每个客户端连接一个 tokio 任务，按“层”处理：
   `ModeLayer`（CONNECT/SOCKS/反代目标确定）→ `TlsLayer`（窥视 ClientHello → 调用
   `tls_clienthello` 钩子 → 根据 `ignore_hosts`/`allow_hosts` 决定解密或透传）→

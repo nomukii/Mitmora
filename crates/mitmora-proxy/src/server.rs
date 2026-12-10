@@ -133,7 +133,8 @@ impl Proxy {
         let listener = TcpListener::bind(socket_addr).await.map_err(bind)?;
         let local_addr = listener.local_addr().map_err(bind)?;
         let (shutdown, shutdown_rx) = watch::channel(false);
-        let task = tokio::spawn(accept_loop(self.clone(), listener, shutdown_rx));
+        let accepting = accept_loop(self.clone(), Arc::new(spec.clone()), listener, shutdown_rx);
+        let task = tokio::spawn(accepting);
         tracing::info!(%local_addr, mode = %spec, "proxy server listening");
         Ok(RunningServer {
             spec,
@@ -145,15 +146,21 @@ impl Proxy {
 
     /// Serves one already-accepted client connection until it closes.
     ///
-    /// Used by the accept loop and by other connection sources (e.g. packet capture).
-    pub async fn serve_connection<S>(&self, stream: S, peername: SocketAddr, sockname: SocketAddr)
-    where
+    /// `spec` is the mode it is served in. Used by the accept loop and by other connection
+    /// sources (e.g. packet capture).
+    pub async fn serve_connection<S>(
+        &self,
+        spec: Arc<ModeSpec>,
+        stream: S,
+        peername: SocketAddr,
+        sockname: SocketAddr,
+    ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let addons = &self.context.addons;
         let client = ClientConn::new(peername, sockname, now());
         addons.client_connected(&client).await;
-        let mut client = Session::new(Arc::clone(&self.context), Box::new(stream), client)
+        let mut client = Session::new(Arc::clone(&self.context), spec, Box::new(stream), client)
             .run()
             .await;
         client.timestamp_end = Some(now());
@@ -221,7 +228,12 @@ impl RunningServer {
     }
 }
 
-async fn accept_loop(proxy: Proxy, listener: TcpListener, mut shutdown: watch::Receiver<bool>) {
+async fn accept_loop(
+    proxy: Proxy,
+    spec: Arc<ModeSpec>,
+    listener: TcpListener,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
@@ -233,9 +245,9 @@ async fn accept_loop(proxy: Proxy, listener: TcpListener, mut shutdown: watch::R
                     if let Err(error) = stream.set_nodelay(true) {
                         tracing::debug!(%error, "cannot disable Nagle's algorithm");
                     }
-                    let proxy = proxy.clone();
+                    let (proxy, spec) = (proxy.clone(), Arc::clone(&spec));
                     connections.spawn(async move {
-                        proxy.serve_connection(stream, peername, sockname).await;
+                        proxy.serve_connection(spec, stream, peername, sockname).await;
                     });
                 }
                 Err(error) => {

@@ -188,7 +188,7 @@ impl Options {
 
 /// Whether the engine can run servers for `mode` yet.
 fn is_supported(mode: &Mode) -> bool {
-    matches!(mode, Mode::Regular)
+    matches!(mode, Mode::Regular | Mode::Socks5)
 }
 
 /// An empty value means "no limit".

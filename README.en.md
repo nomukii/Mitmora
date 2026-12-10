@@ -43,6 +43,10 @@ Common flags: `--listen HOST:PORT`, `--listen-host`, `-p/--listen-port`, `--data
 (mitmproxy option names, e.g. `body_size_limit=10m`, `stream_large_bodies=1m`, `upstream_cert=false`, `ignore_hosts=…`),
 `--flow-detail 0-3`, `-q`, `--showhost`.
 
+Proxy modes use mitmproxy's `--mode` syntax and can be repeated to run several side by side (one
+listening port each): `-m regular` (default, port 8080), `-m socks5` (default port 1080),
+`-m regular@8081 -m socks5@127.0.0.1:1081`.
+
 Rewrite rules use mitmproxy's syntax (`/` may be any separator; the filter is optional):
 
 ```powershell
