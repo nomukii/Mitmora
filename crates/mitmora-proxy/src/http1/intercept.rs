@@ -18,6 +18,7 @@ use mitmora_tls::{ClientHello, ConnectionNames, LeafSpec, server_config};
 use rustls_pki_types::{CertificateDer, ServerName};
 use tokio_rustls::TlsAcceptor;
 
+use super::reverse::{self, carries_http};
 use super::tunnel::{Raw, Sniffed};
 use super::upstream::Upstream;
 use super::{Destination, HTTP_1_1, Next, Session};
@@ -48,27 +49,27 @@ impl Session {
             self.relay_raw(upstream, Raw::Ignored).await;
             return Next::Close;
         }
-        let Ok(server_name) = ServerName::try_from(sni.unwrap_or_else(|| address.0.clone())) else {
-            tracing::debug!(host = %address.0, "no valid server name for TLS");
+        let Some(server_name) = self.server_name(&address.0, sni) else {
             return Next::Close;
         };
         // Without `upstream_cert`, TLS with the server starts with the first request.
-        let mut upstream = if self.context.options.upstream_cert {
-            // Like mitmproxy, mirror the client: offer the server HTTP/2 only if the client
-            // offered it, so both sides end up with the same protocol.
-            let offers_h2 = self.context.options.http2 && offers(&data.client_hello, ALPN_H2);
-            let config = self.context.upstream_tls.offering(offers_h2);
-            match upstream.start_tls(config, server_name.clone()).await {
-                Ok(upstream) => Some(upstream),
-                Err(message) => {
-                    // Requests reconnect and report the error to the client.
-                    tracing::debug!(%message, "server TLS failed before the client handshake");
-                    None
+        let mut upstream =
+            if let (true, Some(server_name)) = (self.context.options.upstream_cert, &server_name) {
+                // Like mitmproxy, mirror the client: offer the server HTTP/2 only if the client
+                // offered it, so both sides end up with the same protocol.
+                let offers_h2 = self.context.options.http2 && offers(&data.client_hello, ALPN_H2);
+                let config = self.context.upstream_tls.offering(offers_h2);
+                match upstream.start_tls(config, server_name.clone()).await {
+                    Ok(upstream) => Some(upstream),
+                    Err(message) => {
+                        // Requests reconnect and report the error to the client.
+                        tracing::debug!(%message, "server TLS failed before the client handshake");
+                        None
+                    }
                 }
-            }
-        } else {
-            Some(upstream)
-        };
+            } else {
+                Some(upstream)
+            };
         if !self
             .accept_client_tls(
                 &address.0,
@@ -81,25 +82,28 @@ impl Session {
         }
         let destination = Destination {
             address,
-            server_name: Some(server_name),
+            server_name,
         };
+        let reverse_raw = self
+            .reverse_target()
+            .is_some_and(|target| !carries_http(target));
         let negotiated = self
             .client_info
             .tls
             .as_ref()
             .and_then(|tls| tls.alpn.as_deref());
         let (speaks_h2, no_alpn) = (negotiated == Some(ALPN_H2), negotiated.is_none());
-        if speaks_h2 {
+        if speaks_h2 && !reverse_raw {
             let stream = Box::new(self.client.take());
             let client = self.client_info.clone();
             let context = Arc::clone(&self.context);
-            let route = self.route.clone();
-            http2::serve(context, stream, client, (destination, route), upstream).await;
+            let target = (destination, self.route.clone(), self.reverse_host_header());
+            http2::serve(context, stream, client, target, upstream).await;
             return Next::Close;
         }
         let sni = data.client_hello.server_name.as_deref();
-        let raw = if self.forces_tcp(&destination.address.0, sni) {
-            Some(Raw::TcpHost)
+        let raw = if reverse_raw || self.forces_tcp(&destination.address.0, sni) {
+            Some(Raw::Tcp)
         } else if no_alpn {
             // Look at the decrypted bytes, and at the server's once TLS with it is up.
             let server = upstream
@@ -124,6 +128,22 @@ impl Session {
         self.tunnel = Some(destination);
         self.upstream = upstream;
         Next::KeepAlive
+    }
+
+    /// The name the server's certificate must match: the target's in reverse mode (`None` for
+    /// a plain server), else the client's SNI or the destination host. `None` if it is not a
+    /// valid name.
+    fn server_name(&self, host: &str, sni: Option<String>) -> Option<Option<ServerName<'static>>> {
+        if let Some(target) = self.reverse_target() {
+            return reverse::destination(target).map(|destination| destination.server_name);
+        }
+        match ServerName::try_from(sni.unwrap_or_else(|| host.to_owned())) {
+            Ok(name) => Some(Some(name)),
+            Err(_) => {
+                tracing::debug!(%host, "no valid server name for TLS");
+                None
+            }
+        }
     }
 
     /// Completes the client's handshake with a certificate for the server's names.
@@ -180,7 +200,7 @@ impl Session {
 }
 
 /// The server connection with TLS, started now if it is still plain TCP or missing.
-async fn secure_upstream(
+pub(super) async fn secure_upstream(
     context: &Context,
     route: &Route,
     upstream: Option<Upstream>,
@@ -195,7 +215,9 @@ async fn secure_upstream(
             .inspect_err(|message| tracing::debug!(%message, "cannot connect to the server"))
             .ok()?,
     };
-    let name = destination.server_name.clone()?;
+    let Some(name) = destination.server_name.clone() else {
+        return Some(upstream);
+    };
     let config = context.upstream_tls.offering(false);
     upstream
         .start_tls(config, name)

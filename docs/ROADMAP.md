@@ -71,7 +71,8 @@
 - [x] 拦截挂起/放行/丢弃机制（FlowControl）—— FR-ACT-001（请求与响应；WebSocket/TCP 消息拦截随界面在 M5 做）
 - [x] 客户端重放 —— FR-ACT-002（编辑后重放随界面在 M5 做）
 - [x] Map Local、Map Remote、修改头、修改包体、屏蔽、anticache/anticomp/sticky cookie（规则内置插件）—— FR-RULE-001~006
-- [ ] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
+- [x] Upstream、Reverse、SOCKS5 模式；模式规格字符串解析；多模式并行 —— FR-MODE-002/003/005/006/011
+      （反代的 UDP 类目标随 M8 的 UDP 支持一起做；SOCKS5 用户名密码认证随 `proxyauth` 做）
 
 ## M5 原生界面 MVP 与 MCP（ADR-0009）
 

@@ -43,12 +43,13 @@ pub(super) enum Raw {
     Ignored,
     /// Not HTTP.
     Unknown,
-    /// Listed in `tcp_hosts`.
-    TcpHost,
+    /// Raw TCP by configuration: listed in `tcp_hosts`, or a reverse proxy to a `tcp`/`tls`
+    /// server.
+    Tcp,
 }
 
 /// The outcome of reading a ClientHello.
-enum Hello {
+pub(super) enum Hello {
     Parsed(ClientHello),
     Unparsable,
     Closed,
@@ -72,7 +73,7 @@ impl Session {
                 Hello::Unparsable => Raw::Unknown,
                 Hello::Closed => return Next::Close,
             },
-            _ if self.forces_tcp(&address.0, None) => Raw::TcpHost,
+            _ if self.forces_tcp(&address.0, None) => Raw::Tcp,
             Sniffed::Http => {
                 let host = self.read_host_header().await;
                 if self.ignores(&upstream.info, None, host.as_deref()) {
@@ -115,7 +116,7 @@ impl Session {
         }
     }
 
-    async fn read_client_hello(&mut self) -> Hello {
+    pub(super) async fn read_client_hello(&mut self) -> Hello {
         loop {
             match parse_client_hello(&self.client.buf) {
                 Ok(Some(hello)) => return Hello::Parsed(hello),
@@ -159,7 +160,7 @@ impl Session {
         let record = match raw {
             Raw::Ignored => options.show_ignored_hosts,
             Raw::Unknown => options.rawtcp,
-            Raw::TcpHost => true,
+            Raw::Tcp => true,
         };
         if !record {
             self.pipe(upstream).await;

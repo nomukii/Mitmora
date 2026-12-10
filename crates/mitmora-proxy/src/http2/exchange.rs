@@ -27,6 +27,8 @@ pub(super) struct Connection {
     pub(super) context: Arc<Context>,
     pub(super) client: ClientConn,
     pub(super) destination: Destination,
+    /// The host requests get in reverse mode.
+    pub(super) host_header: Option<Bytes>,
     pub(super) servers: Servers,
 }
 
@@ -55,6 +57,9 @@ pub(super) async fn serve_stream(
     } else {
         b"http"
     });
+    if let Some(host) = &connection.host_header {
+        crate::http1::set_host_header(&mut request, host.clone());
+    }
     request.timestamp_start = Some(started);
     let server = ServerConn::new(Some(destination.address.clone()));
     let mut flow = HttpFlow::new(connection.client.clone(), server, request, started);

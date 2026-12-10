@@ -18,6 +18,7 @@ mod connect;
 mod forward;
 mod intercept;
 mod request;
+mod reverse;
 mod socks5;
 mod transfer;
 mod tunnel;
@@ -48,6 +49,7 @@ use crate::server::Context;
 use crate::stream::BoxStream;
 
 pub(crate) use self::request::Failure;
+pub(crate) use self::reverse::set_host_header;
 pub(crate) use self::transfer::{Http1Body, Http1Sink, announced_length};
 pub(crate) use self::upstream::Upstream;
 
@@ -189,6 +191,10 @@ impl Session {
     pub(crate) async fn run(mut self) -> ClientConn {
         let mut next = match self.mode.mode() {
             Mode::Socks5 => self.serve_socks5().await,
+            Mode::Reverse(target) => {
+                let target = target.clone();
+                self.serve_reverse(target).await
+            }
             _ => Next::KeepAlive,
         };
         while next == Next::KeepAlive {
@@ -211,7 +217,8 @@ impl Session {
             }
         };
         let started = now();
-        let request = match prepare_request(&head, &self.context.options, self.tunnel.as_ref()) {
+        let mut request = match prepare_request(&head, &self.context.options, self.tunnel.as_ref())
+        {
             Ok(request) => request,
             Err(failure) => {
                 tracing::debug!(client = %self.client_info.peername, error = %failure.message, "rejected request");
@@ -219,6 +226,9 @@ impl Session {
                 return Next::Close;
             }
         };
+        if let Some(host) = self.reverse_host_header() {
+            reverse::set_host_header(&mut request, host);
+        }
         let server = ServerConn::new(Some((request.host.clone(), request.port)));
         let mut flow = HttpFlow::new(self.client_info.clone(), server, request, started);
         flow.request.timestamp_start = Some(started);

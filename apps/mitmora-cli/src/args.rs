@@ -22,7 +22,8 @@ pub(crate) enum Command {
 
 #[derive(Debug, Args)]
 pub(crate) struct RunArgs {
-    /// Proxy mode specification, e.g. `regular`, `socks5` or `regular@8081`; repeat to run
+    /// Proxy mode specification, e.g. `regular`, `socks5`, `upstream:http://host:port`,
+    /// `reverse:https://host` or `regular@8081`; repeat to run
     /// several modes side by side.
     #[arg(short = 'm', long = "mode", value_name = "MODE")]
     mode: Vec<String>,

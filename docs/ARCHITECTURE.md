@@ -227,6 +227,11 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   `https://` 上游代理先建 TLS。客户端的 `CONNECT` 会先经上游代理连通再应答（mitmproxy 先回 200），
   上游拒绝时把原因以 502 返回给客户端。`upstream_auth` 的 `Proxy-Authorization` 只加在发往上游代理的
   报文上，不进流量记录（mitmproxy 会写进流量）。客户端重放目前总是直连。
+- 反向代理模式（`http1::reverse`，对应 mitmproxy `ReverseProxy`、`_setup_reverse_proxy`）：先连目标，
+  按目标 scheme 决定：`http`/`https` 跑 HTTP，`tcp`/`tls` 跑原始 TCP（总是记录）；`https`/`tls` 服务端
+  一律 TLS（SNI 用目标主机），客户端是否 TLS 看首字节。请求的 `Host`（HTTP/2 为 `:authority`）改成目标地址
+  （mitmproxy 未开 `keep_host_header` 时的行为）。UDP 类目标（`dns`、`http3`、`quic`、`udp`、`dtls`）
+  与 `upstream_auth` 在反代下加 `Authorization` 暂不支持。
 - SOCKS5 模式（`http1::socks5`）：握手后先连上目标（eager）再应答，之后与 `CONNECT` 隧道走同一套处理
   （TLS 拦截、HTTP 流量、原始 TCP、`ignore_hosts`）；握手本身不产生流量记录。
 - `conn`：每个客户端连接一个 tokio 任务，按“层”处理：
