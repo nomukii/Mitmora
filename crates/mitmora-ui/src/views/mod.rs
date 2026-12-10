@@ -12,6 +12,7 @@ pub(crate) mod mcp;
 pub(crate) mod onboarding;
 pub(crate) mod panels;
 pub(crate) mod plugin_list;
+pub(crate) mod plugin_repository;
 pub(crate) mod plugin_ui;
 pub(crate) mod plugins;
 pub(crate) mod settings;

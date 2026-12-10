@@ -35,6 +35,8 @@ pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{
     ConsoleDump, DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules,
 };
+pub use mitmora_plugin_api::Version;
+pub use plugins::catalog::{CatalogPlugin, PluginCatalog, RepositoryFailure};
 /// The official registry enabled by the desktop application.
 pub const OFFICIAL_PLUGIN_REPOSITORY: &str =
     "https://raw.githubusercontent.com/nomukii/Mitmora-Plugins/main/index.json";

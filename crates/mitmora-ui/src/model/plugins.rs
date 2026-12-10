@@ -1,18 +1,18 @@
-//! Plugin management view-model behind Settings → Plugins (FR-PLUG-010, FR-PLUG-013,
+//! Plugin management view-model behind the Plugins page (FR-PLUG-010, FR-PLUG-013,
 //! FR-PLUG-014).
 //!
-//! Slow plugin operations (inspecting or installing a package, reloading, checking
-//! repositories for updates) run as one background task at a time on Tokio's blocking pool;
-//! [`AppViewModel::poll_plugin_tasks`] collects the outcome on the UI thread. Without a Tokio
-//! runtime (unit tests) the task runs inline. Repositories are only contacted when the user
-//! asks for an update check, never at startup.
+//! Slow plugin operations (inspecting or installing a package, reloading, reading the
+//! repositories, downloading a listed plugin) run as one background task at a time on Tokio's
+//! blocking pool; [`AppViewModel::poll_plugin_tasks`] collects the outcome on the UI thread.
+//! Without a Tokio runtime (unit tests) the task runs inline. Repositories are only contacted
+//! when the user opens or refreshes the repository tab, never at startup.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use mitmora_runtime::{
-    InstallPreview, PluginId, PluginLogEntry, PluginService, PluginSummary, PluginUpdate, Runtime,
+    InstallPreview, PluginCatalog, PluginId, PluginLogEntry, PluginService, PluginSummary, Runtime,
     ServiceError,
 };
 use tokio::sync::oneshot;
@@ -63,28 +63,32 @@ pub enum PluginTask {
     AddDevDir(PathBuf),
     /// Reload every external plugin from disk.
     Reload,
-    /// Ask the configured repositories for newer plugin versions.
-    CheckUpdates,
+    /// Read every repository index.
+    Browse,
+    /// Download a listed plugin and preview its permissions.
+    Download {
+        /// Index URL of the repository listing it.
+        repository: String,
+        /// Plugin to download.
+        id: PluginId,
+    },
 }
 
 /// Result of a [`PluginTask`].
 #[derive(Debug)]
 enum TaskOutcome {
-    Preview(PathBuf, Result<Box<InstallPreview>, ServiceError>),
+    Preview(Result<(PathBuf, Box<InstallPreview>), ServiceError>),
     /// Name of the installed plugin.
     Installed(Result<String, ServiceError>),
     DevAdded(Result<(), ServiceError>),
     Reloaded,
-    Updates(Vec<PluginUpdate>),
+    Catalog(PluginCatalog),
 }
 
 impl PluginTask {
     fn run(self, runtime: &Runtime) -> TaskOutcome {
         match self {
-            Self::Inspect(path) => {
-                let preview = runtime.inspect_plugin_archive(&path).map(Box::new);
-                TaskOutcome::Preview(path, preview)
-            }
+            Self::Inspect(path) => TaskOutcome::Preview(preview(runtime, path)),
             Self::InstallArchive(path) => {
                 TaskOutcome::Installed(runtime.install_plugin_archive(&path).map(|p| p.name))
             }
@@ -96,9 +100,22 @@ impl PluginTask {
                 runtime.reload_plugins();
                 TaskOutcome::Reloaded
             }
-            Self::CheckUpdates => TaskOutcome::Updates(runtime.check_plugin_updates()),
+            Self::Browse => TaskOutcome::Catalog(runtime.browse_plugin_repositories()),
+            Self::Download { repository, id } => TaskOutcome::Preview(
+                runtime
+                    .download_repository_plugin(&repository, &id)
+                    .and_then(|path| preview(runtime, path)),
+            ),
         }
     }
+}
+
+fn preview(
+    runtime: &Runtime,
+    path: PathBuf,
+) -> Result<(PathBuf, Box<InstallPreview>), ServiceError> {
+    let preview = runtime.inspect_plugin_archive(&path)?;
+    Ok((path, Box::new(preview)))
 }
 
 /// Feedback shown at the top of the plugin cards after an operation.
@@ -121,11 +138,23 @@ pub struct PendingInstall {
     pub preview: InstallPreview,
 }
 
-/// State of the Settings → Plugins page.
+/// Tabs of the Plugins page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PluginTab {
+    /// Installed plugins.
+    #[default]
+    Installed,
+    /// Plugins offered by the repositories.
+    Repository,
+}
+
+/// State of the Plugins page.
 #[derive(Debug, Default)]
 pub struct PluginPage {
-    /// Text of the package / directory path field.
-    pub install_path: String,
+    /// Selected tab.
+    pub tab: PluginTab,
+    /// Plugins offered by the repositories; `None` until the user opens the repository tab.
+    pub catalog: Option<PluginCatalog>,
     /// Permission preview awaiting confirmation (FR-PLUG-010).
     pub pending_install: Option<PendingInstall>,
     /// Plugins whose detail section is expanded.
@@ -142,8 +171,6 @@ pub struct PluginPage {
     pub repository_input: String,
     /// Why the entered repository URL was rejected (i18n key).
     pub repository_error: Option<&'static str>,
-    /// Result of the last update check; `None` until the user checks.
-    pub updates: Option<Vec<PluginUpdate>>,
     /// Feedback from the last operation.
     pub notice: Option<PluginNotice>,
     running: Option<(PluginTask, oneshot::Receiver<TaskOutcome>)>,
@@ -256,7 +283,7 @@ impl AppViewModel {
 
     fn apply_task_outcome(&mut self, outcome: TaskOutcome) {
         match outcome {
-            TaskOutcome::Preview(path, Ok(preview)) => {
+            TaskOutcome::Preview(Ok((path, preview))) => {
                 self.plugin_page.pending_install = Some(PendingInstall {
                     path,
                     preview: *preview,
@@ -264,16 +291,14 @@ impl AppViewModel {
             }
             TaskOutcome::Installed(Ok(name)) => {
                 self.plugin_page.pending_install = None;
-                self.plugin_page.install_path.clear();
                 self.set_plugin_notice("plugin-installed-ok", Some(name), false);
             }
             TaskOutcome::DevAdded(Ok(())) => {
-                self.plugin_page.install_path.clear();
                 self.set_plugin_notice("plugin-dev-loaded", None, false);
             }
             TaskOutcome::Reloaded => self.set_plugin_notice("plugin-reloaded", None, false),
-            TaskOutcome::Updates(updates) => self.plugin_page.updates = Some(updates),
-            TaskOutcome::Preview(_, Err(err))
+            TaskOutcome::Catalog(catalog) => self.plugin_page.catalog = Some(catalog),
+            TaskOutcome::Preview(Err(err))
             | TaskOutcome::Installed(Err(err))
             | TaskOutcome::DevAdded(Err(err)) => {
                 self.plugin_page.pending_install = None;
@@ -319,14 +344,13 @@ impl AppViewModel {
         changed
     }
 
-    /// Previews the package in the path field, or installs / loads the directory there.
-    pub fn submit_install_path(&mut self, dev_mode: bool) {
-        let path = clean_path(&self.plugin_page.install_path);
-        let task = match InstallPathKind::detect(&self.plugin_page.install_path) {
+    /// Previews a package, or installs (or, in development mode, loads) a plugin directory.
+    pub fn install_plugin_from_path(&mut self, path: &str, dev_mode: bool) {
+        let task = match InstallPathKind::detect(path) {
             InstallPathKind::Empty => return,
-            InstallPathKind::Archive => PluginTask::Inspect(path),
-            InstallPathKind::Directory if dev_mode => PluginTask::AddDevDir(path),
-            InstallPathKind::Directory => PluginTask::InstallDir(path),
+            InstallPathKind::Archive => PluginTask::Inspect(clean_path(path)),
+            InstallPathKind::Directory if dev_mode => PluginTask::AddDevDir(clean_path(path)),
+            InstallPathKind::Directory => PluginTask::InstallDir(clean_path(path)),
         };
         self.start_plugin_task(task);
     }

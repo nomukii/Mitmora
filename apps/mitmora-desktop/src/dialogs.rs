@@ -1,5 +1,5 @@
-//! Native file dialogs for HAR export and import, shown on a worker thread so the UI keeps
-//! drawing while the dialog is open.
+//! Native file dialogs (HAR export and import, plugin install), shown on a worker thread so
+//! the UI keeps drawing while the dialog is open.
 
 use std::path::PathBuf;
 
@@ -20,14 +20,22 @@ pub(crate) fn pick(request: FileDialogRequest, done: PickedFiles) {
 
 #[cfg(windows)]
 fn show(request: FileDialogRequest) -> Vec<PathBuf> {
-    let dialog = rfd::FileDialog::new().add_filter("HAR", &["har"]);
+    let har = || rfd::FileDialog::new().add_filter("HAR", &["har"]);
     match request {
-        FileDialogRequest::SaveHar { file_name } => dialog
+        FileDialogRequest::SaveHar { file_name } => har()
             .set_file_name(file_name)
             .save_file()
             .into_iter()
             .collect(),
-        FileDialogRequest::OpenHar => dialog.pick_files().unwrap_or_default(),
+        FileDialogRequest::OpenHar => har().pick_files().unwrap_or_default(),
+        FileDialogRequest::OpenPluginArchive => rfd::FileDialog::new()
+            .add_filter("Mitmora plugin", &["mitmora-plugin"])
+            .pick_file()
+            .into_iter()
+            .collect(),
+        FileDialogRequest::OpenPluginFolder => {
+            rfd::FileDialog::new().pick_folder().into_iter().collect()
+        }
     }
 }
 

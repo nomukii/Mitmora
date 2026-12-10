@@ -245,9 +245,9 @@ fn performance_filters_and_sorts_100k_flows() {
 }
 
 #[test]
-fn plugin_page_manages_repositories_updates_order_and_install_errors() {
+fn plugin_page_manages_repositories_catalog_order_and_install_errors() {
     use mitmora_runtime::{PluginId, PluginService};
-    use mitmora_ui::PluginTask;
+    use mitmora_ui::{CatalogAction, PluginTab};
 
     let examples =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
@@ -262,12 +262,15 @@ fn plugin_page_manages_repositories_updates_order_and_install_errors() {
     let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
     let sunset: PluginId = "com.mitmora.theme.sunset".parse().unwrap();
 
-    // Repository index on disk advertising a newer Sunset release.
+    // A custom repository listing a third-party theme and a plugin posing as official.
     let index = std::env::temp_dir().join(format!("mitmora-ui-repo-{}.json", std::process::id()));
     std::fs::write(
         &index,
-        r#"{"plugins":[{"id":"com.mitmora.theme.sunset","name":"Sunset","version":"1.4.0",
-            "downloadUrl":"https://plugins.mitmora.com/sunset-1.4.0.mitmora-plugin"}]}"#,
+        r#"{"plugins":[
+            {"id":"io.github.tester.dusk","name":"Dusk","version":"1.4.0",
+             "downloadUrl":"https://plugins.mitmora.com/dusk-1.4.0.mitmora-plugin"},
+            {"id":"com.mitmora.theme.sunset","name":"Sunset","version":"9.0.0",
+             "downloadUrl":"https://plugins.mitmora.com/fake.mitmora-plugin"}]}"#,
     )
     .unwrap();
     let url = format!("file://{}", index.display());
@@ -277,15 +280,30 @@ fn plugin_page_manages_repositories_updates_order_and_install_errors() {
     vm.plugin_page.repository_input = url.clone();
     vm.add_plugin_repository();
     assert_eq!(runtime.plugin_repositories(), vec![url.clone()]);
-    assert!(vm.plugin_page.updates.is_none(), "never checks on its own");
-    vm.start_plugin_task(PluginTask::CheckUpdates);
+    assert!(
+        vm.plugin_page.catalog.is_none(),
+        "never reads repositories on its own"
+    );
+    vm.set_plugin_tab(PluginTab::Repository);
     while vm.plugin_page.is_busy() {
         vm.poll_plugin_tasks();
     }
-    let updates = vm.plugin_page.updates.clone().unwrap();
+    let catalog = vm.plugin_page.catalog.clone().unwrap();
     std::fs::remove_file(&index).ok();
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].available.to_string(), "1.4.0");
+    let listed: Vec<&str> = catalog
+        .plugins
+        .iter()
+        .map(|p| p.plugin.id.as_str())
+        .collect();
+    assert_eq!(
+        listed,
+        ["io.github.tester.dusk"],
+        "official ids only from the official index"
+    );
+    assert_eq!(
+        vm.catalog_action(&catalog.plugins[0]),
+        CatalogAction::Install
+    );
     vm.remove_plugin_repository(0);
     assert!(runtime.plugin_repositories().is_empty());
 
@@ -300,8 +318,7 @@ fn plugin_page_manages_repositories_updates_order_and_install_errors() {
     assert!(after < before, "moved up from {before} to {after}");
 
     // A missing package fails the preview with a visible error instead of installing.
-    vm.plugin_page.install_path = "D:\\missing\\demo.mitmora-plugin".into();
-    vm.submit_install_path(false);
+    vm.install_plugin_from_path("D:\\missing\\demo.mitmora-plugin", false);
     while vm.plugin_page.is_busy() {
         vm.poll_plugin_tasks();
     }
@@ -595,4 +612,69 @@ fn preferences_survive_a_restart_and_are_written_only_when_changed() {
     assert_eq!(restored.hosts.sort(), mitmora_ui::HostSort::Name);
     assert!(!restored.close_to_tray);
     assert_eq!(restored.mcp_port_input, "8123");
+}
+
+#[test]
+fn plugins_install_from_the_file_dialog_or_a_drop_after_reviewing_permissions() {
+    use mitmora_runtime::PluginId;
+    use mitmora_ui::FileDialogRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let examples =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
+    // A third-party copy of the example theme (official ids need the official index).
+    let source = dir.path().join("dusk");
+    std::fs::create_dir_all(source.join("themes")).unwrap();
+    std::fs::copy(
+        examples.join("theme-sunset/themes/sunset.json"),
+        source.join("themes/sunset.json"),
+    )
+    .unwrap();
+    let descriptor = std::fs::read_to_string(examples.join("theme-sunset/plugin.json")).unwrap();
+    std::fs::write(
+        source.join("plugin.json"),
+        descriptor.replace("com.mitmora.theme.sunset", "io.github.tester.dusk"),
+    )
+    .unwrap();
+    let archive = dir.path().join("dusk.mitmora-plugin");
+    mitmora_runtime::pack_plugin(&source, &archive).unwrap();
+
+    let runtime = Runtime::build(RuntimeConfig {
+        plugins: builtin_plugins(),
+        plugins_dir: Some(dir.path().join("plugins")),
+        ..RuntimeConfig::default()
+    })
+    .unwrap();
+    let mut vm = AppViewModel::new(Arc::new(runtime), Arc::new(NoopMcpController));
+    let dusk: PluginId = "io.github.tester.dusk".parse().unwrap();
+    let settle = |vm: &mut AppViewModel| {
+        vm.poll_file_tasks();
+        while vm.plugin_page.is_busy() {
+            vm.poll_plugin_tasks();
+        }
+    };
+
+    vm.request_plugin_install(false, false);
+    let (request, done) = vm.files.take_dialog().unwrap();
+    assert_eq!(request, FileDialogRequest::OpenPluginArchive);
+    done(vec![archive.clone()]);
+    settle(&mut vm);
+    let pending = vm.plugin_page.pending_install.clone().unwrap();
+    assert_eq!(pending.preview.descriptor.id(), &dusk);
+    assert!(
+        vm.plugin(&dusk).is_none(),
+        "nothing installs before confirming"
+    );
+    vm.plugin_page.pending_install = None;
+
+    // Dropping the package anywhere opens the same review on the Plugins page.
+    vm.set_active_page(ActivePage::Flows);
+    vm.import_dropped_files(vec![archive]);
+    settle(&mut vm);
+    assert_eq!(vm.active_page, ActivePage::Plugins);
+    assert!(vm.plugin_page.pending_install.is_some());
+    vm.confirm_pending_install();
+    settle(&mut vm);
+    assert!(vm.plugin(&dusk).is_some());
+    assert!(vm.plugin_page.pending_install.is_none());
 }

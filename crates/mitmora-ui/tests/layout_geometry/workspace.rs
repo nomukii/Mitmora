@@ -117,6 +117,10 @@ fn runtime_with_official() -> Arc<Runtime> {
 fn the_official_repository_leads_the_list_and_cannot_be_removed_or_added_twice() {
     let mut app = MitmoraApp::new(runtime_with_official(), Arc::new(NoopMcpController));
     app.vm.set_active_page(ActivePage::Plugins);
+    // The sources live on the repository tab; skip reading the (unreachable) index.
+    app.vm.plugin_page.catalog = Some(mitmora_runtime::PluginCatalog::default());
+    app.vm.set_plugin_tab(mitmora_ui::PluginTab::Repository);
+    assert!(!app.vm.plugin_page.is_busy());
     assert!(app.vm.plugin_page.repositories.is_empty());
     assert!(app.vm.plugin_page.has_repositories());
     app.vm.plugin_page.repository_input = OFFICIAL.to_uppercase();
@@ -137,5 +141,6 @@ fn the_official_repository_leads_the_list_and_cannot_be_removed_or_added_twice()
     let url = find(&items, OFFICIAL).rect;
     assert!(find(&items, &badge).rect.right() <= url.left());
     assert!(find_all(&items, &remove).is_empty());
-    assert!(find_all(&items, &empty).is_empty());
+    // The official source is always there; the hint is about the user's own sources.
+    assert!(find(&items, &empty).rect.top() >= url.bottom());
 }

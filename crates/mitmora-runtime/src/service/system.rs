@@ -13,6 +13,7 @@ use mitmora_plugins::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+use crate::plugins::catalog::PluginCatalog;
 use crate::service::ServiceError;
 
 /// Record of a client TLS handshake failure shown by the UI for one-click ignore (FR-TLS-006).
@@ -211,4 +212,15 @@ pub trait PluginService: Send + Sync {
 
     /// Manually checks configured repositories for newer compatible plugin releases.
     fn check_plugin_updates(&self) -> Vec<PluginUpdate>;
+
+    /// Lists the plugins offered by the official and custom repositories (network; blocking).
+    fn browse_plugin_repositories(&self) -> PluginCatalog;
+
+    /// Downloads plugin `id` listed by `repository`, verifies its checksum and returns the
+    /// archive path, ready for [`PluginService::inspect_plugin_archive`] and install (blocking).
+    fn download_repository_plugin(
+        &self,
+        repository: &str,
+        id: &PluginId,
+    ) -> Result<PathBuf, ServiceError>;
 }
