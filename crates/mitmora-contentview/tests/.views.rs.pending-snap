@@ -1,0 +1,35 @@
+{"run_id":"1796869412-787897100","line":157,"new":{"module_name":"views","snapshot_name":"protobuf_and_grpc_and_grpc_web_decode","metadata":{"source":"crates/mitmora-contentview/tests/views.rs","assertion_line":157,"expression":"view.to_plain_text()"},"snapshot":"1: 150  # sint: 75\n2: {\n  13: 105  # sint: -53\n}"},"old":{"module_name":"views","metadata":{},"snapshot":"1: 150  # sint: 75\n2: \"hi\""}}
+{"run_id":"1796869412-787897100","line":216,"new":{"module_name":"views","snapshot_name":"hex_dump_formats_binary_fallback","metadata":{"source":"crates/mitmora-contentview/tests/views.rs","assertion_line":216,"expression":"view.to_plain_text()"},"snapshot":"00000000  00 01 02 48 65 6c 6c 6f  ff                       |...Hello.|"},"old":{"module_name":"views","metadata":{},"snapshot":"00000000  00 01 02 48 65 6c 6c 6f  ff                        |...Hello.|"}}
+{"run_id":"1796869476-717135000","line":216,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":66,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":43,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":10,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":157,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":82,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":106,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":127,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":199,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":175,"new":null,"old":null}
+{"run_id":"1796869476-717135000","line":139,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":106,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":157,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":66,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":127,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":216,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":43,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":199,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":10,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":82,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":175,"new":null,"old":null}
+{"run_id":"1796869549-781133900","line":139,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":233,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":120,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":171,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":213,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":10,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":141,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":80,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":96,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":57,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":189,"new":null,"old":null}
+{"run_id":"1796869569-323258200","line":153,"new":null,"old":null}

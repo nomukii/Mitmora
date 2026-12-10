@@ -1104,6 +1104,12 @@ dependencies = [
 [[package]]
 name = "mitmora-contentview"
 version = "0.0.0"
+dependencies = [
+ "flate2",
+ "insta",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "mitmora-desktop"
@@ -1127,6 +1133,13 @@ dependencies = [
 [[package]]
 name = "mitmora-formats"
 version = "0.0.0"
+dependencies = [
+ "bytes",
+ "insta",
+ "mitmora-model",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "mitmora-mcp"
