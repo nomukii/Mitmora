@@ -94,7 +94,7 @@ pub(crate) enum PluginAction {
     },
     /// Uninstall an external plugin and delete its private storage.
     Uninstall {
-        /// Plugin identifier (e.g. `com.example.rewrite`).
+        /// Plugin identifier (e.g. `com.mitmora.rewrite`).
         id: String,
     },
     /// List installed external plugins.

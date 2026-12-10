@@ -2,7 +2,7 @@ mitmora.onFlowHook("rewriteApi", function (flow) {
   var count = (mitmora.storage.get("rewriteCount") || 0) + 1;
   mitmora.storage.set("rewriteCount", count);
   var body = {
-    rewrittenBy: "com.example.api-rewrite",
+    rewrittenBy: "com.mitmora.api-rewrite",
     path: flow.request.path,
     rewriteCount: count,
   };

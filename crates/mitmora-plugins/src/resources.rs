@@ -212,7 +212,7 @@ mod tests {
 
         let desc = Descriptor::parse(
             r#"{
-                "id": "com.example.pack",
+                "id": "com.mitmora.pack",
                 "name": "Pack",
                 "version": "1.0.0",
                 "compatibility": { "apiVersion": "^1" },

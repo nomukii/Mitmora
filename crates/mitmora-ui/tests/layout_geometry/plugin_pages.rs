@@ -14,9 +14,9 @@ use super::*;
 
 /// The SDK example plugins shipped in the repository (`plugins/examples`).
 const EXAMPLES: [&str; 3] = ["theme-sunset", "locale-ja", "api-rewrite"];
-const SUNSET: &str = "com.example.theme.sunset";
-const REWRITER: &str = "com.example.api-rewrite";
-const REPOSITORY: &str = "https://plugins.mitmora.dev/index.json";
+const SUNSET: &str = "com.mitmora.theme.sunset";
+const REWRITER: &str = "com.mitmora.api-rewrite";
+const REPOSITORY: &str = "https://plugins.mitmora.com/index.json";
 
 fn runtime_with_examples() -> Arc<Runtime> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
@@ -46,7 +46,7 @@ fn plugins_app() -> MitmoraApp {
         id: id(SUNSET),
         installed: "1.0.0".parse().unwrap(),
         available: "1.2.0".parse().unwrap(),
-        download_url: "https://plugins.mitmora.dev/sunset-1.2.0.mitmora-plugin".into(),
+        download_url: "https://plugins.mitmora.com/sunset-1.2.0.mitmora-plugin".into(),
         repository_url: REPOSITORY.into(),
     }]);
     app

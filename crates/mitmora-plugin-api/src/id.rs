@@ -53,7 +53,7 @@ macro_rules! string_newtype {
     };
 }
 
-/// A plugin id: dot-separated lowercase segments such as `com.example.rewrite`.
+/// A plugin id: dot-separated lowercase segments such as `com.mitmora.rewrite`.
 ///
 /// Each segment starts with a letter or digit and continues with letters, digits or `-`.
 /// Ids in the `mitmora` namespace are reserved for bundled plugins.
@@ -72,7 +72,7 @@ impl std::str::FromStr for PluginId {
         } else {
             Err(format!(
                 "invalid plugin id `{value}`: use dot-separated segments of lowercase letters, \
-                 digits and `-`, such as `com.example.rewrite`"
+                 digits and `-`, such as `com.mitmora.rewrite`"
             ))
         }
     }
@@ -86,7 +86,7 @@ impl PluginId {
 }
 
 /// The name of an extension point: a plugin id followed by a camelCase name, such as
-/// `mitmora.flowHook` or `com.example.graphql.schemaProvider`.
+/// `mitmora.flowHook` or `com.mitmora.graphql.schemaProvider`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ExtensionPointName(String);
@@ -106,7 +106,7 @@ impl std::str::FromStr for ExtensionPointName {
         } else {
             Err(format!(
                 "invalid extension point name `{value}`: use the declaring plugin's id and a \
-                 camelCase name, such as `com.example.graphql.schemaProvider`"
+                 camelCase name, such as `com.mitmora.graphql.schemaProvider`"
             ))
         }
     }
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn plugin_ids_are_lowercase_dotted_segments() {
-        for valid in ["rewrite", "com.example.rewrite", "my-org.2fa"] {
+        for valid in ["rewrite", "com.mitmora.rewrite", "my-org.2fa"] {
             assert!(valid.parse::<PluginId>().is_ok(), "{valid}");
         }
         for invalid in ["", "Com.example", "a..b", ".a", "a.", "a_b", "-a", "a b"] {
@@ -245,8 +245,8 @@ mod tests {
 
     #[test]
     fn extension_point_names_have_a_namespace_and_a_camel_case_name() {
-        let name: ExtensionPointName = "com.example.graphql.schemaProvider".parse().unwrap();
-        assert_eq!(name.namespace(), "com.example.graphql");
+        let name: ExtensionPointName = "com.mitmora.graphql.schemaProvider".parse().unwrap();
+        assert_eq!(name.namespace(), "com.mitmora.graphql");
         assert!(!name.is_core());
         assert!(
             "mitmora.flowHook"
@@ -306,8 +306,8 @@ mod tests {
 
     #[test]
     fn names_deserialize_through_validation() {
-        let id: PluginId = serde_json::from_str(r#""com.example""#).unwrap();
-        assert_eq!(id.as_str(), "com.example");
+        let id: PluginId = serde_json::from_str(r#""com.mitmora""#).unwrap();
+        assert_eq!(id.as_str(), "com.mitmora");
         let error = serde_json::from_str::<PluginId>(r#""Bad""#).unwrap_err();
         assert!(error.to_string().contains("invalid plugin id"));
     }

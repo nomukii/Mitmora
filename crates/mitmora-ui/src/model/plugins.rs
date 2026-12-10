@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn repository_urls_need_a_supported_scheme_and_must_be_new() {
-        let existing = vec!["https://plugins.mitmora.dev/index.json".to_owned()];
+        let existing = vec!["https://plugins.mitmora.com/index.json".to_owned()];
         assert_eq!(
             validate_repository_url(" file:///D:/repo/index.json ", &existing),
             Ok("file:///D:/repo/index.json".to_owned())
@@ -470,7 +470,7 @@ mod tests {
             Err("plugin-repo-invalid")
         );
         assert_eq!(
-            validate_repository_url("HTTPS://plugins.mitmora.dev/index.json", &existing),
+            validate_repository_url("HTTPS://plugins.mitmora.com/index.json", &existing),
             Err("plugin-repo-duplicate")
         );
     }

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 fn pack(rules: Value) -> Result<Descriptor, Error> {
     let descriptor = json!({
-        "id": "com.example.mocks",
+        "id": "com.mitmora.mocks",
         "name": "Mocks",
         "version": "1.0.0",
         "compatibility": { "apiVersion": "^1" },

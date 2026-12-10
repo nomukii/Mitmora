@@ -185,7 +185,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let id: PluginId = "com.example.kv".parse().unwrap();
+        let id: PluginId = "com.mitmora.kv".parse().unwrap();
         let store = PluginKvStore::open(&id, Some(&dir));
         store.set("token".into(), "abc".into()).unwrap();
         assert_eq!(store.get("token").as_deref(), Some("abc"));

@@ -70,7 +70,7 @@ pub enum Error {
     /// A rule given as a value is not valid.
     #[error("invalid rule {name}: {reason}")]
     InvalidRule {
-        /// The rule's name, such as `com.example.mocks/user`.
+        /// The rule's name, such as `com.mitmora.mocks/user`.
         name: String,
         /// What is wrong with it.
         reason: String,
@@ -81,7 +81,7 @@ pub enum Error {
 /// there are no backslash escapes.
 #[derive(Debug, Clone)]
 pub struct Rule {
-    /// Names the rule in errors, such as `com.example.mocks/user`.
+    /// Names the rule in errors, such as `com.mitmora.mocks/user`.
     pub name: String,
     /// Selects the flows; `None` selects every flow.
     pub filter: Option<Filter>,

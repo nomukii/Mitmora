@@ -76,7 +76,7 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
     );
 
     let preview = runtime.inspect_plugin_archive(&archive_path).unwrap();
-    assert_eq!(preview.descriptor.id().as_str(), "com.example.api-rewrite");
+    assert_eq!(preview.descriptor.id().as_str(), "com.mitmora.api-rewrite");
     assert!(preview.permissions.storage);
 
     // Install script + locale + theme example plugins dynamically while proxy is running!
@@ -106,7 +106,7 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
             "name": "Local Test Repo",
             "plugins": [
                 {
-                    "id": "com.example.api-rewrite",
+                    "id": "com.mitmora.api-rewrite",
                     "name": "API Response Rewriter",
                     "version": "1.1.0",
                     "apiVersion": "^1",
@@ -131,7 +131,7 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
     assert!(resp.contains(r#""rewriteCount":1"#), "resp={resp}");
 
     // Verify script MCP tool returns updated count.
-    let pid: PluginId = "com.example.api-rewrite".parse().unwrap();
+    let pid: PluginId = "com.mitmora.api-rewrite".parse().unwrap();
     let stats = runtime
         .call_plugin_extension(&pid, "mcpTool", "stats", &serde_json::json!({}))
         .await
@@ -147,7 +147,7 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
 
     // Uninstall dynamically and confirm directory removal.
     assert!(runtime.uninstall_plugin(&pid).unwrap());
-    assert!(!plugins_dir.join("com.example.api-rewrite").exists());
+    assert!(!plugins_dir.join("com.mitmora.api-rewrite").exists());
 
     proxy.shutdown().await;
     upstream_task.abort();
@@ -168,7 +168,7 @@ async fn external_rule_pack_resolves_map_local_files_inside_plugin_dir() {
     fs::write(
         pack_dir.join("plugin.json"),
         r#"{
-            "id": "com.example.rulepack",
+            "id": "com.mitmora.rulepack",
             "name": "Local File Rule Pack",
             "version": "1.0.0",
             "compatibility": { "apiVersion": "^1" },
@@ -211,13 +211,13 @@ async fn external_rule_pack_resolves_map_local_files_inside_plugin_dir() {
 async fn ten_installed_script_plugins_keep_unmatched_forwarding_overhead_low() {
     let plugins_dir = temp_dir("perf-10-plugins");
     for i in 0..10 {
-        let dir = plugins_dir.join(format!("com.example.p{i}"));
+        let dir = plugins_dir.join(format!("com.mitmora.p{i}"));
         fs::create_dir_all(dir.join("dist")).unwrap();
         fs::write(
             dir.join("plugin.json"),
             format!(
                 r#"{{
-                    "id": "com.example.p{i}",
+                    "id": "com.mitmora.p{i}",
                     "name": "Perf Plugin {i}",
                     "version": "1.0.0",
                     "compatibility": {{ "apiVersion": "^1" }},

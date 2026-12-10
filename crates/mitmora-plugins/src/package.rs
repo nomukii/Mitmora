@@ -376,7 +376,7 @@ mod tests {
         fs::write(
             src.join("plugin.json"),
             r#"{
-                "id": "com.example.demo",
+                "id": "com.mitmora.demo",
                 "name": "Demo Plugin",
                 "version": "1.0.0",
                 "compatibility": { "apiVersion": "^1" },
@@ -397,7 +397,7 @@ mod tests {
         .unwrap();
 
         let packed = pack_plugin(&src, &archive).unwrap();
-        assert_eq!(packed.id().as_str(), "com.example.demo");
+        assert_eq!(packed.id().as_str(), "com.mitmora.demo");
 
         let preview = inspect_archive(&archive).unwrap();
         assert_eq!(preview.file_count, 2);
@@ -409,7 +409,7 @@ mod tests {
         assert!(installed.install_dir.join("dist/index.js").exists());
 
         // Write a dummy KV file to confirm uninstall cleans storage too.
-        let kv_file = data_dir.join("com.example.demo.kv.json");
+        let kv_file = data_dir.join("com.mitmora.demo.kv.json");
         fs::write(&kv_file, "{}").unwrap();
 
         assert!(uninstall_plugin(packed.id(), &plugins_dir, Some(&data_dir)).unwrap());

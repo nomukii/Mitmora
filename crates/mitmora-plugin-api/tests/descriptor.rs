@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 /// A minimal valid descriptor with `changes` merged in (`null` removes a field).
 fn descriptor(changes: Value) -> String {
     let mut base = json!({
-        "id": "com.example.rewrite",
+        "id": "com.mitmora.rewrite",
         "name": "Rewrite",
         "version": "1.2.0",
         "compatibility": { "apiVersion": "^1" },
@@ -50,7 +50,7 @@ fn a_script_plugin_with_a_flow_hook_is_read_completely() {
         "description": "Fakes API answers",
         "main": "dist/index.js",
         "permissions": { "flows": "write", "fetch": ["api.example.com"] },
-        "depends": [{ "id": "com.example.base", "version": ">=2", "optional": true }],
+        "depends": [{ "id": "com.mitmora.base", "version": ">=2", "optional": true }],
         "extensions": {
             "mitmora.flowHook": [
                 { "id": "fake", "hooks": ["requestHeaders", "response"], "match": "~d example.com" }
@@ -65,7 +65,7 @@ fn a_script_plugin_with_a_flow_hook_is_read_completely() {
     }))
     .unwrap();
 
-    assert_eq!(plugin.id().as_str(), "com.example.rewrite");
+    assert_eq!(plugin.id().as_str(), "com.mitmora.rewrite");
     assert_eq!(plugin.version(), &Version::new(1, 2, 0));
     assert_eq!(plugin.kind(), PluginKind::Script);
     assert!(matches!(plugin.author(), Some(Author::Details { name, .. }) if name == "Jane"));
@@ -155,13 +155,13 @@ fn extensions_must_target_points_the_plugin_can_see() {
     let problems = issues(json!({
         "extensionPoints": [
             { "name": "com.other.schemaProvider" },
-            { "name": "com.example.rewrite.rewriter" },
-            { "name": "com.example.rewrite.rewriter" },
+            { "name": "com.mitmora.rewrite.rewriter" },
+            { "name": "com.mitmora.rewrite.rewriter" },
         ],
         "extensions": {
             "mitmora.unknownPoint": [{}],
             "mitmora.flowHook": [{ "id": "x", "hooks": ["request"], "match": "~all" }],
-            "com.example.rewrite.undeclared": [{}],
+            "com.mitmora.rewrite.undeclared": [{}],
             "com.other.schemaProvider": [{}],
         },
     }));
@@ -169,10 +169,10 @@ fn extensions_must_target_points_the_plugin_can_see() {
         problems,
         [
             "extensionPoints[0].name: name the point after the plugin, such as \
-             `com.example.rewrite.schemaProvider`",
-            "extensionPoints[2].name: `com.example.rewrite.rewriter` is declared twice",
-            "extensions.\"com.example.rewrite.undeclared\": declare \
-             `com.example.rewrite.undeclared` in `extensionPoints` first",
+             `com.mitmora.rewrite.schemaProvider`",
+            "extensionPoints[2].name: `com.mitmora.rewrite.rewriter` is declared twice",
+            "extensions.\"com.mitmora.rewrite.undeclared\": declare \
+             `com.mitmora.rewrite.undeclared` in `extensionPoints` first",
             "extensions.\"com.other.schemaProvider\": add `com.other`, which declares \
              `com.other.schemaProvider`, to `depends`",
             "extensions.\"mitmora.flowHook\": `mitmora.flowHook` extensions need code: add a \
@@ -250,7 +250,7 @@ fn plugins_for_another_api_version_are_refused_with_the_reason() {
     let error = plugin.check_compatibility(&API_VERSION).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "com.example.rewrite needs plugin API >=2, but this Mitmora provides 1.0.0"
+        "com.mitmora.rewrite needs plugin API >=2, but this Mitmora provides 1.0.0"
     );
     assert!(parse(json!({ "compatibility": null })).is_err());
 }

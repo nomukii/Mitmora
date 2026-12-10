@@ -6,7 +6,7 @@
 //!
 //! ```json
 //! {
-//!   "id": "com.example.rewrite",
+//!   "id": "com.mitmora.rewrite",
 //!   "name": "Rewrite API responses",
 //!   "version": "1.2.0",
 //!   "author": "Jane Doe",

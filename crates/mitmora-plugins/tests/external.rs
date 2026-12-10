@@ -75,7 +75,7 @@ async fn script_plugin_rewrites_matching_flow_and_enforces_permissions() {
     fs::write(
         dir.join("plugin.json"),
         r#"{
-            "id": "com.example.api-mock",
+            "id": "com.mitmora.api-mock",
             "name": "API Mock",
             "version": "1.0.0",
             "compatibility": { "apiVersion": "^1" },
@@ -160,7 +160,7 @@ async fn script_plugin_rewrites_matching_flow_and_enforces_permissions() {
         })
         .build();
 
-    let id: PluginId = "com.example.api-mock".parse().unwrap();
+    let id: PluginId = "com.mitmora.api-mock".parse().unwrap();
     assert_eq!(host.plugin(&id).unwrap().status(), &PluginStatus::Loaded);
 
     // Matching flow gets rewritten.
@@ -246,7 +246,7 @@ async fn infinite_loop_times_out_safely_and_auto_disables_plugin() {
     fs::write(
         dir.join("plugin.json"),
         r#"{
-            "id": "com.example.hang",
+            "id": "com.mitmora.hang",
             "name": "Hanging Plugin",
             "version": "1.0.0",
             "compatibility": { "apiVersion": "^1" },
@@ -275,7 +275,7 @@ async fn infinite_loop_times_out_safely_and_auto_disables_plugin() {
         })
         .build();
 
-    let id: PluginId = "com.example.hang".parse().unwrap();
+    let id: PluginId = "com.mitmora.hang".parse().unwrap();
     let mut flow = sample_http_flow("any.local", "/");
 
     // 1st and 2nd calls time out cleanly without mutating the flow.
@@ -305,7 +305,7 @@ async fn packed_archive_installs_and_dynamically_replaces_live_hooks() {
     fs::write(
         src.join("plugin.json"),
         r#"{
-            "id": "com.example.synth",
+            "id": "com.mitmora.synth",
             "name": "Synthetic",
             "version": "1.0.0",
             "compatibility": { "apiVersion": "^1" },

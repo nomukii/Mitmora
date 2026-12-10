@@ -260,14 +260,14 @@ fn plugin_page_manages_repositories_updates_order_and_install_errors() {
         .unwrap(),
     );
     let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
-    let sunset: PluginId = "com.example.theme.sunset".parse().unwrap();
+    let sunset: PluginId = "com.mitmora.theme.sunset".parse().unwrap();
 
     // Repository index on disk advertising a newer Sunset release.
     let index = std::env::temp_dir().join(format!("mitmora-ui-repo-{}.json", std::process::id()));
     std::fs::write(
         &index,
-        r#"{"plugins":[{"id":"com.example.theme.sunset","name":"Sunset","version":"1.4.0",
-            "downloadUrl":"https://plugins.mitmora.dev/sunset-1.4.0.mitmora-plugin"}]}"#,
+        r#"{"plugins":[{"id":"com.mitmora.theme.sunset","name":"Sunset","version":"1.4.0",
+            "downloadUrl":"https://plugins.mitmora.com/sunset-1.4.0.mitmora-plugin"}]}"#,
     )
     .unwrap();
     let url = format!("file://{}", index.display());

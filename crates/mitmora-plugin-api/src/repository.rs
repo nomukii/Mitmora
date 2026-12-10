@@ -115,14 +115,14 @@ mod tests {
             "name": "Community",
             "plugins": [
                 {
-                    "id": "com.example.mock",
+                    "id": "com.mitmora.mock",
                     "name": "API Mock",
                     "version": "1.2.0",
                     "apiVersion": "^1",
                     "downloadUrl": "https://example.com/mock-1.2.0.mitmora-plugin"
                 },
                 {
-                    "id": "com.example.future",
+                    "id": "com.mitmora.future",
                     "name": "Future",
                     "version": "2.0.0",
                     "apiVersion": "^2",
@@ -132,8 +132,8 @@ mod tests {
         }"#;
         let idx = RepositoryIndex::parse(json).unwrap();
         let installed = vec![
-            ("com.example.mock".parse().unwrap(), Version::new(1, 0, 0)),
-            ("com.example.future".parse().unwrap(), Version::new(1, 0, 0)),
+            ("com.mitmora.mock".parse().unwrap(), Version::new(1, 0, 0)),
+            ("com.mitmora.future".parse().unwrap(), Version::new(1, 0, 0)),
         ];
         let updates = idx.find_updates(
             &installed,
@@ -141,7 +141,7 @@ mod tests {
             "https://repo.local/index.json",
         );
         assert_eq!(updates.len(), 1);
-        assert_eq!(updates[0].id.as_str(), "com.example.mock");
+        assert_eq!(updates[0].id.as_str(), "com.mitmora.mock");
         assert_eq!(updates[0].available, Version::new(1, 2, 0));
     }
 }
