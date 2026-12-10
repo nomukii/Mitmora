@@ -181,7 +181,9 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
 
 - `mitm`：tnetstring 编解码 + 流量结构与 mitmproxy 字典格式互转（`FLOW_FORMAT_VERSION` 对齐 12.x）
   + 旧版本升级链（按需移植 `io/compat.py`）。
-- `har`：HAR 1.2 导入/导出。
+- `har`：HAR 1.2 导入/导出。`to_har(flows, creator, &dyn BodyReader)` / `from_har(bytes) -> HarImport { flows, skipped }`；
+  包体解码与读取落盘包体由上层实现 `BodyReader`（本 crate 不做 IO）。与 mitmproxy 的差异见模块文档；
+  对照夹具由 `tests/fixtures/mitmproxy/generate_har.py` 用真实 mitmproxy 生成，双向验证。
 - `export`：cURL、原始 HTTP、fetch、Python requests。
 对应 mitmproxy：`io/io.py`、`io/tnetstring.py`、`io/compat.py`、`io/har.py`、`addons/export.py`。
 

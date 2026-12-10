@@ -1,14 +1,15 @@
 //! File formats and code exporters for Mitmora (layer L1).
 //!
 //! Pure data transformations without file IO: "Copy as …" request/response exporters (cURL,
-//! raw HTTP, JS `fetch`, Python `requests`) live here now (M5, FR-VIEW-010); mitmproxy
-//! tnetstring flow files and HAR 1.2 arrive in M9.
+//! raw HTTP, JS `fetch`, Python `requests`, FR-VIEW-010) and HAR 1.2 import/export
+//! (FR-FILE-002). mitmproxy tnetstring flow files arrive later in M9.
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod export;
+pub mod har;
 
 pub use export::{ExportFormat, export};
 
@@ -19,4 +20,7 @@ pub enum Error {
     /// A flow could not be exported in the requested format.
     #[error("{0}")]
     Export(String),
+    /// A file could not be read in the requested format.
+    #[error("{0}")]
+    Import(String),
 }

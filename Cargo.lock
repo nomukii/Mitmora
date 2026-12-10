@@ -2702,6 +2702,7 @@ checksum = "b67d3d2e287e4b86c10b3f3b641033d1f89b74bdb39d05f34952e2b9a6fe21cd"
 dependencies = [
  "console",
  "once_cell",
+ "serde",
  "similar",
  "tempfile",
 ]
@@ -3227,11 +3228,15 @@ dependencies = [
 name = "mitmora-formats"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
+ "flate2",
  "insta",
  "mitmora-model",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
