@@ -75,15 +75,21 @@ fn load_or_create(dir: &Path, import_from: Option<&Path>) -> Result<CertificateA
             write_new_bytes(&path, authority.certificate_pem().as_bytes(), false)?;
         }
     }
+    // PKCS#12 bundles are a convenience for clients; failing to produce them must never stop
+    // the proxy from starting.
     let key_p12 = dir.join(KEY_P12_FILE);
     if !key_p12.exists() {
-        let bytes = authority.to_pkcs12("")?;
-        write_new_bytes(&key_p12, &bytes, true)?;
+        match authority.to_pkcs12("") {
+            Ok(bytes) => write_new_bytes(&key_p12, &bytes, true)?,
+            Err(err) => tracing::warn!(%err, "skipping {KEY_P12_FILE}"),
+        }
     }
     let cert_p12 = dir.join(CERTIFICATE_P12_FILE);
     if !cert_p12.exists() {
-        let bytes = authority.certificate_pkcs12("")?;
-        write_new_bytes(&cert_p12, &bytes, false)?;
+        match authority.certificate_pkcs12("") {
+            Ok(bytes) => write_new_bytes(&cert_p12, &bytes, false)?,
+            Err(err) => tracing::warn!(%err, "skipping {CERTIFICATE_P12_FILE}"),
+        }
     }
     tracing::info!(
         path = %dir.join(CERTIFICATE_FILES[0]).display(),

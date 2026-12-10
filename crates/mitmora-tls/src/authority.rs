@@ -121,7 +121,8 @@ impl CertificateAuthority {
     pub fn to_pkcs12(&self, password: &str) -> Result<Vec<u8>, Error> {
         let cert = p12_keystore::Certificate::from_der(self.certificate.as_ref())
             .map_err(|e| Error::Pkcs12(e.to_string()))?;
-        let key = p12_keystore::PrivateKey::from_der(&self.issuer.key().serialize_der())
+        let pkcs8_der = self.private_key_pkcs8_der();
+        let key = p12_keystore::PrivateKey::from_der(&pkcs8_der)
             .map_err(|e| Error::Pkcs12(e.to_string()))?;
         let mut ks = p12_keystore::KeyStore::new();
         let chain = p12_keystore::PrivateKeyChain::new(vec![0x01], key, vec![cert]);
@@ -132,6 +133,19 @@ impl CertificateAuthority {
         ks.writer(password)
             .write()
             .map_err(|e| Error::Pkcs12(e.to_string()))
+    }
+
+    /// Returns the CA private key encoded as PKCS#8 `PrivateKeyInfo` DER.
+    ///
+    /// Imported mitmproxy CAs frequently store a PKCS#1 `RSA PRIVATE KEY`, whereas
+    /// `p12-keystore` expects PKCS#8 `PrivateKeyInfo`. Wrapping PKCS#1 inside the standard
+    /// `rsaEncryption` `PrivateKeyInfo` envelope handles both formats cleanly.
+    fn private_key_pkcs8_der(&self) -> Vec<u8> {
+        match &self.key {
+            PrivateKeyDer::Pkcs8(pkcs8) => pkcs8.secret_pkcs8_der().to_vec(),
+            PrivateKeyDer::Pkcs1(pkcs1) => wrap_rsa_pkcs1_as_pkcs8(pkcs1.secret_pkcs1_der()),
+            _ => self.issuer.key().serialize_der(),
+        }
     }
 
     /// Exports the CA certificate alone in PKCS#12 format (`mitmproxy-ca-cert.p12`, FR-TLS-001).
@@ -223,6 +237,39 @@ fn random_serial() -> Result<SerialNumber, Error> {
 
 fn encode_pem(block: &Pem) -> String {
     pem::encode_config(block, EncodeConfig::new().set_line_ending(LineEnding::LF))
+}
+
+/// DER `AlgorithmIdentifier` for `rsaEncryption` (OID 1.2.840.113549.1.1.1) with NULL params.
+const RSA_ENCRYPTION_ALGORITHM: [u8; 15] = [
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+];
+
+/// Wraps a PKCS#1 `RSAPrivateKey` in a PKCS#8 `PrivateKeyInfo` (RFC 5208 §5).
+fn wrap_rsa_pkcs1_as_pkcs8(pkcs1: &[u8]) -> Vec<u8> {
+    let mut body = vec![0x02, 0x01, 0x00]; // version INTEGER 0
+    body.extend_from_slice(&RSA_ENCRYPTION_ALGORITHM);
+    body.push(0x04); // OCTET STRING
+    push_der_len(&mut body, pkcs1.len());
+    body.extend_from_slice(pkcs1);
+    let mut out = vec![0x30]; // SEQUENCE
+    push_der_len(&mut out, body.len());
+    out.extend_from_slice(&body);
+    out
+}
+
+fn push_der_len(out: &mut Vec<u8>, len: usize) {
+    if len < 0x80 {
+        out.push(len as u8);
+        return;
+    }
+    let bytes = len.to_be_bytes();
+    let first = bytes
+        .iter()
+        .position(|&b| b != 0)
+        .unwrap_or(bytes.len() - 1);
+    let significant = &bytes[first..];
+    out.push(0x80 | significant.len() as u8);
+    out.extend_from_slice(significant);
 }
 
 #[cfg(test)]

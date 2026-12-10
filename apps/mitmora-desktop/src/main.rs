@@ -219,7 +219,21 @@ fn restore_proxy_if_dirty() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err:#}");
+            mitmora_runtime::show_fatal_error(
+                "Mitmora",
+                &format!("Mitmora 启动失败 / failed to start:\n\n{err:#}"),
+            );
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
 
     // Support `--version` for smoke tests without launching a GUI window (docs/PACKAGING.md §5).

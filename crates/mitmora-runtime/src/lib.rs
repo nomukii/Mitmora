@@ -32,7 +32,7 @@ pub use mitmora_platform::{
     SingleInstanceOutcome, SystemFonts, SystemNetInfo, SystemProxy, SystemProxySnapshot,
     UnsupportedCertTrust, UnsupportedElevation, UnsupportedSystemProxy, default_cert_trust,
     default_elevation, default_installed_root, default_system_proxy, detect_existing_upstream,
-    mitmproxy_dir,
+    mitmproxy_dir, show_fatal_error,
 };
 pub use mitmora_plugins::{
     BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,

@@ -13,6 +13,7 @@
 
 pub mod cert_trust;
 pub mod data_dir;
+pub mod dialog;
 pub mod elevation;
 pub mod error;
 pub mod fonts;
@@ -22,6 +23,7 @@ pub mod system_proxy;
 
 pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
 pub use data_dir::{DataMode, DataPaths, default_installed_root, mitmproxy_dir};
+pub use dialog::show_fatal_error;
 pub use elevation::{Elevation, UnsupportedElevation, default_elevation};
 pub use error::PlatformError;
 pub use fonts::{FontDiscovery, SystemFonts};

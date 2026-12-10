@@ -24,6 +24,15 @@ fn mitmproxy_ca_is_written_back_unchanged() {
 }
 
 #[test]
+fn mitmproxy_pkcs1_rsa_ca_exports_valid_pkcs12() {
+    let ca = load_fixture();
+    let full = ca.to_pkcs12("").unwrap();
+    assert!(!full.is_empty());
+    let cert_only = ca.certificate_pkcs12("").unwrap();
+    assert!(!cert_only.is_empty());
+}
+
+#[test]
 fn certificates_issued_by_a_mitmproxy_ca_are_trusted_by_its_clients() {
     let ca = load_fixture();
     let issued = ca
