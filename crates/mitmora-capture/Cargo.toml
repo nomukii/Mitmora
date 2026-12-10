@@ -11,3 +11,20 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+base64.workspace = true
+boringtun.workspace = true
+getrandom.workspace = true
+mitmproxy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+zip.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
