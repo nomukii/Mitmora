@@ -2,9 +2,9 @@
 //! (ADR-0010, FR-PLUG-001~015).
 
 pub(crate) mod fetcher;
+pub(crate) mod official;
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
@@ -18,9 +18,9 @@ use mitmora_plugin_api::{
 };
 use mitmora_plugins::{
     AddonHandler, BuiltinPlugin, BusEvent, FlowHookAddon, FlowHookHandler, InstallPreview,
-    LoadedKeymap, LoadedLocale, LoadedRule, LoadedTheme, MessageBus, PluginHost, PluginLogEntry,
-    PluginStatus, ScriptHostCallbacks, ScriptLimits, inspect_archive, install_from_archive,
-    install_from_dir, resolve_plugin_path, uninstall_plugin,
+    InstallTrust, LoadedKeymap, LoadedLocale, LoadedRule, LoadedTheme, MessageBus, PluginHost,
+    PluginLogEntry, PluginStatus, ScriptHostCallbacks, ScriptLimits, inspect_archive,
+    install_from_archive, install_from_dir, resolve_plugin_path, uninstall_plugin,
 };
 use mitmora_proxy::ClientHelloData;
 
@@ -338,7 +338,8 @@ impl PluginManager {
 
     pub(crate) fn install_archive(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
         let dir = self.require_plugins_dir()?;
-        let installed = install_from_archive(path, dir)
+        let trust = self.install_trust(path)?;
+        let installed = install_from_archive(path, dir, trust)
             .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
         let id = installed.descriptor.id().clone();
         self.reload();
@@ -443,11 +444,7 @@ impl PluginManager {
             .collect();
         let mut updates = Vec::new();
         for url in repos {
-            let text = if let Some(path_str) = url.strip_prefix("file://") {
-                fs::read_to_string(path_str).map_err(|e| e.to_string())
-            } else {
-                self.fetcher.get_text(&url)
-            };
+            let text = official::read_index(&self.fetcher, &url);
             match text.and_then(|json| RepositoryIndex::parse(&json).map_err(|e| e.to_string())) {
                 Ok(index) => updates.extend(index.find_updates(&installed, &API_VERSION, &url)),
                 Err(err) => {
@@ -456,6 +453,20 @@ impl PluginManager {
             }
         }
         updates
+    }
+
+    /// Verifies archives in the official namespace against the official index.
+    fn install_trust(&self, path: &Path) -> Result<InstallTrust, ServiceError> {
+        let preview = self.inspect_archive(path)?;
+        if !preview.descriptor.id().is_official() {
+            return Ok(InstallTrust::ThirdParty);
+        }
+        let index = self
+            .official_repository
+            .as_deref()
+            .unwrap_or(crate::OFFICIAL_PLUGIN_REPOSITORY);
+        official::verify(&self.fetcher, index, path, &preview)?;
+        Ok(InstallTrust::VerifiedOfficial)
     }
 
     pub(crate) fn official_repository(&self) -> Option<&str> {

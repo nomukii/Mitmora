@@ -19,9 +19,9 @@ use clap::Parser as _;
 use mitmora_mcp::McpPlugin;
 use mitmora_runtime::{
     CaSource, ConsoleConfig, ConsoleDump, DataPaths, FlowFileFormat, FlowRecording, FlowService,
-    ModeService, PluginId, PluginService, Runtime, RuntimeConfig, SystemService,
-    default_cert_trust, inspect_archive, install_from_archive, install_from_dir, pack_plugin,
-    read_mitm_flow, run_selftest, uninstall_plugin,
+    InstallTrust, ModeService, OFFICIAL_PLUGIN_REPOSITORY, PluginId, PluginService, Runtime,
+    RuntimeConfig, SystemService, default_cert_trust, inspect_archive, install_from_archive,
+    install_from_dir, pack_plugin, read_mitm_flow, run_selftest, uninstall_plugin,
 };
 
 use crate::args::{
@@ -201,7 +201,14 @@ async fn handle_plugin(args: PluginArgs) -> anyhow::Result<()> {
             let installed = if source.is_dir() {
                 install_from_dir(&source, &plugins_dir)?
             } else {
-                install_from_archive(&source, &plugins_dir)?
+                let trust = if inspect_archive(&source)?.descriptor.id().is_official() {
+                    Runtime::verify_official_plugin_archive(&source, OFFICIAL_PLUGIN_REPOSITORY)
+                        .map_err(|error| anyhow::anyhow!(error.message))?;
+                    InstallTrust::VerifiedOfficial
+                } else {
+                    InstallTrust::ThirdParty
+                };
+                install_from_archive(&source, &plugins_dir, trust)?
             };
             writeln!(
                 out,

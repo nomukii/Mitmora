@@ -23,7 +23,7 @@ pub mod service;
 
 use std::future::Future;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -49,8 +49,8 @@ pub use mitmora_platform::{
     default_root, default_system_proxy, detect_existing_upstream, mitmproxy_dir, show_fatal_error,
 };
 pub use mitmora_plugins::{
-    BuiltinPlugin, FlowHookHandler, PackageError, inspect_archive, install_from_archive,
-    install_from_dir, pack_plugin, uninstall_plugin,
+    BuiltinPlugin, FlowHookHandler, InstallTrust, PackageError, inspect_archive,
+    install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
 };
 pub use mitmora_proxy::{Options, RunningProxy};
 pub use mitmora_store::{FlowStore, SpillConfig, StoreEvent, StoreLimits};
@@ -272,6 +272,18 @@ impl Runtime {
     /// Official plugin index used alongside user-configured repositories.
     pub fn official_plugin_repository(&self) -> Option<&str> {
         self.plugins.official_repository()
+    }
+
+    /// Verifies that an archive in the official `com.mitmora` namespace is listed in the
+    /// official plugin index (`index_url`). Blocking; used by the CLI before installing.
+    pub fn verify_official_plugin_archive(
+        path: &Path,
+        index_url: &str,
+    ) -> Result<(), ServiceError> {
+        let preview = inspect_archive(path)
+            .map_err(|e| ServiceError::new("invalid_plugin_archive", e.to_string()))?;
+        let fetcher = plugins::fetcher::RuntimePluginFetcher::new();
+        plugins::official::verify(&fetcher, index_url, path, &preview)
     }
 
     /// Checks GitHub for a newer stable application release. Call from a blocking worker.

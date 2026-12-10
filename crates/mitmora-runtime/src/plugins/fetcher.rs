@@ -65,10 +65,23 @@ impl PluginFetcher for RuntimePluginFetcher {
             .enable_all()
             .build()
             .map_err(|e| format!("cannot start fetch runtime: {e}"))?;
-        rt.block_on(async move {
-            tokio::time::timeout(FETCH_TIMEOUT, perform_fetch(req, tls))
-                .await
-                .map_err(|_| "fetch timed out".to_owned())?
+        let run = move || {
+            rt.block_on(async move {
+                tokio::time::timeout(FETCH_TIMEOUT, perform_fetch(req, tls))
+                    .await
+                    .map_err(|_| "fetch timed out".to_owned())?
+            })
+        };
+        // A runtime cannot block inside another one, so a caller on a Tokio worker gets a
+        // short-lived thread instead of a panic.
+        if tokio::runtime::Handle::try_current().is_err() {
+            return run();
+        }
+        std::thread::scope(|scope| {
+            scope
+                .spawn(run)
+                .join()
+                .unwrap_or_else(|_| Err("fetch thread failed".to_owned()))
         })
     }
 }

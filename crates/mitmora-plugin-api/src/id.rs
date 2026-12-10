@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 /// The namespace of the core extension points and of the bundled plugins.
 pub const CORE_NAMESPACE: &str = "mitmora";
 
+/// The namespace of plugins published by the Mitmora project (reverse DNS of mitmora.com). They
+/// install only from an archive listed in the official repository index.
+pub const OFFICIAL_NAMESPACE: &str = "com.mitmora";
+
 const MAX_ID: usize = 128;
 const MAX_LOCAL_ID: usize = 64;
 
@@ -82,6 +86,11 @@ impl PluginId {
     /// Whether the id is in the namespace reserved for bundled plugins.
     pub fn is_reserved(&self) -> bool {
         in_namespace(&self.0, CORE_NAMESPACE)
+    }
+
+    /// Whether the id is in the namespace of plugins published by the Mitmora project.
+    pub fn is_official(&self) -> bool {
+        in_namespace(&self.0, OFFICIAL_NAMESPACE)
     }
 }
 
@@ -241,6 +250,14 @@ mod tests {
         let reserved = |id: &str| id.parse::<PluginId>().unwrap().is_reserved();
         assert!(reserved("mitmora") && reserved("mitmora.rules"));
         assert!(!reserved("mitmorax") && !reserved("com.mitmora"));
+    }
+
+    #[test]
+    fn the_official_namespace_is_com_mitmora() {
+        let official = |id: &str| id.parse::<PluginId>().unwrap().is_official();
+        assert!(official("com.mitmora") && official("com.mitmora.theme.sunset"));
+        assert!(!official("com.mitmorax.theme") && !official("mitmora.rules"));
+        assert!(!official("io.github.someone.mitmora"));
     }
 
     #[test]

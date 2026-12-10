@@ -32,7 +32,9 @@ pub use extension::{
     CORE_EXTENSION_POINTS, CorePoint, ExtensionPointDecl, FlowHook, HookName, RawExtension,
     core_point,
 };
-pub use id::{CORE_NAMESPACE, ExtensionPointName, LocalId, PluginId, ResourcePath};
+pub use id::{
+    CORE_NAMESPACE, ExtensionPointName, LocalId, OFFICIAL_NAMESPACE, PluginId, ResourcePath,
+};
 pub use permissions::{FlowAccess, HostPattern, Permissions};
 pub use repository::{PluginUpdate, RepositoryIndex, RepositoryPlugin};
 pub use resources::{KeymapDecl, KeymapFile, LocaleDecl, ThemeDecl};

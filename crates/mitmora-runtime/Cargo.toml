@@ -13,12 +13,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-hickory-proto.workspace = true
-mitmora-capture.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
+hickory-proto.workspace = true
 http.workspace = true
 mitmora-addons.workspace = true
+mitmora-capture.workspace = true
 mitmora-contentview.workspace = true
 mitmora-filter.workspace = true
 mitmora-formats.workspace = true
@@ -33,6 +33,7 @@ mitmora-tls.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }

@@ -57,10 +57,25 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
     let examples = repo_root.join("plugins").join("examples");
     let plugins_dir = temp_dir("managed-plugins");
     let data_dir = temp_dir("plugin-data");
-    let archive_path = temp_dir("archives").join("api-rewrite.mitmora-plugin");
 
-    // Pack the example script plugin and inspect before installing.
-    pack_plugin(&examples.join("api-rewrite"), &archive_path).unwrap();
+    // Pack the example plugins and list them in a local stand-in for the official index:
+    // com.mitmora.* archives install only when the index has their exact SHA-256.
+    let archives = temp_dir("archives");
+    let mut entries = Vec::new();
+    for name in ["api-rewrite", "locale-ja", "theme-sunset"] {
+        let archive = archives.join(format!("{name}.mitmora-plugin"));
+        let descriptor = pack_plugin(&examples.join(name), &archive).unwrap();
+        entries.push(serde_json::json!({
+            "id": descriptor.id().as_str(),
+            "name": name,
+            "version": descriptor.version().to_string(),
+            "downloadUrl": format!("https://plugins.mitmora.com/{name}.mitmora-plugin"),
+            "sha256": sha256_hex(&fs::read(&archive).unwrap()),
+        }));
+    }
+    let official_index = data_dir.join("official-index.json");
+    let index = serde_json::json!({ "schemaVersion": 1, "plugins": entries });
+    fs::write(&official_index, index.to_string()).unwrap();
 
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
@@ -70,12 +85,15 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
             },
             plugins_dir: Some(plugins_dir.clone()),
             plugin_data_dir: Some(data_dir.clone()),
+            official_plugin_repository: Some(format!("file://{}", official_index.display())),
             ..RuntimeConfig::default()
         })
         .unwrap(),
     );
 
-    let preview = runtime.inspect_plugin_archive(&archive_path).unwrap();
+    let preview = runtime
+        .inspect_plugin_archive(&archives.join("api-rewrite.mitmora-plugin"))
+        .unwrap();
     assert_eq!(preview.descriptor.id().as_str(), "com.mitmora.api-rewrite");
     assert!(preview.permissions.storage);
 
@@ -83,14 +101,26 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
     let proxy = runtime.start().await.unwrap();
     let proxy_addr = proxy.local_addr();
 
-    let installed_script = runtime.install_plugin_archive(&archive_path).unwrap();
+    let installed_script = runtime
+        .install_plugin_archive(&archives.join("api-rewrite.mitmora-plugin"))
+        .unwrap();
     assert_eq!(installed_script.status, PluginStatus::Loaded);
-    runtime
+    // Directories cannot be verified, so official ids only install from listed archives.
+    let refused = runtime
         .install_plugin_dir(&examples.join("locale-ja"))
-        .unwrap();
-    runtime
-        .install_plugin_dir(&examples.join("theme-sunset"))
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(refused.code, "plugin_install_failed");
+    for name in ["locale-ja", "theme-sunset"] {
+        let archive = archives.join(format!("{name}.mitmora-plugin"));
+        runtime.install_plugin_archive(&archive).unwrap();
+    }
+    // An archive that differs from the listed one is refused.
+    let altered = archives.join("altered.mitmora-plugin");
+    let mut bytes = fs::read(archives.join("theme-sunset.mitmora-plugin")).unwrap();
+    bytes.extend_from_slice(b"trailing");
+    fs::write(&altered, bytes).unwrap();
+    let refused = runtime.install_plugin_archive(&altered).unwrap_err();
+    assert_eq!(refused.code, "plugin_not_official");
 
     assert_eq!(runtime.plugin_locales().len(), 1);
     assert_eq!(runtime.plugin_locales()[0].decl.code, "ja");
@@ -153,7 +183,7 @@ async fn example_plugins_load_rewrite_and_support_dynamic_lifecycle() {
     upstream_task.abort();
     let _ = fs::remove_dir_all(&plugins_dir);
     let _ = fs::remove_dir_all(&data_dir);
-    let _ = fs::remove_dir_all(archive_path.parent().unwrap());
+    let _ = fs::remove_dir_all(&archives);
 }
 
 #[tokio::test]
@@ -282,4 +312,12 @@ async fn ten_installed_script_plugins_keep_unmatched_forwarding_overhead_low() {
     proxy.shutdown().await;
     upstream_task.abort();
     let _ = fs::remove_dir_all(&plugins_dir);
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }

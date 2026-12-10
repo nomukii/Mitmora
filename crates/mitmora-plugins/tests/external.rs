@@ -8,8 +8,8 @@ use bytes::Bytes;
 use mitmora_model::{Body, ClientConn, Flow, Headers, HttpFlow, Request, Response, ServerConn};
 use mitmora_plugin_api::{PluginId, UiNode};
 use mitmora_plugins::{
-    BusEvent, MessageBus, PluginFetchRequest, PluginFetchResponse, PluginFetcher, PluginHost,
-    PluginLogLevel, PluginStatus, ScriptError, ScriptHostCallbacks, ScriptLimits,
+    BusEvent, InstallTrust, MessageBus, PluginFetchRequest, PluginFetchResponse, PluginFetcher,
+    PluginHost, PluginLogLevel, PluginStatus, ScriptError, ScriptHostCallbacks, ScriptLimits,
     install_from_archive, pack_plugin,
 };
 use mitmora_proxy::Addon;
@@ -330,7 +330,7 @@ async fn packed_archive_installs_and_dynamically_replaces_live_hooks() {
     .unwrap();
 
     pack_plugin(&src, &archive).unwrap();
-    install_from_archive(&archive, &installed_root).unwrap();
+    install_from_archive(&archive, &installed_root, InstallTrust::VerifiedOfficial).unwrap();
 
     // Start with empty host, then hot-swap hooks from newly loaded host.
     let initial = PluginHost::builder().build();

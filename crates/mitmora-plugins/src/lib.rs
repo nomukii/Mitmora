@@ -26,8 +26,8 @@ pub use bus::{BusEvent, MessageBus};
 pub use dispatch::FlowHookAddon;
 pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
 pub use package::{
-    InstallPreview, InstalledPlugin, PackageError, inspect_archive, install_from_archive,
-    install_from_dir, pack_plugin, uninstall_plugin,
+    InstallPreview, InstallTrust, InstalledPlugin, PackageError, inspect_archive,
+    install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
 };
 pub use resolve::{LoadFailure, PluginStatus};
 pub use resources::{

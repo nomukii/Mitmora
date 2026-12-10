@@ -40,6 +40,13 @@ pub enum PackageError {
         /// Host API version.
         provided: Version,
     },
+    /// The plugin uses the official `com.mitmora` namespace but was not verified against the
+    /// official repository index.
+    #[error(
+        "plugin `{0}` uses the official `com.mitmora` namespace; install it from the official \
+         plugin repository"
+    )]
+    Unofficial(PluginId),
     /// Archive failed safety or completeness checks (missing referenced file, zip-slip, size cap).
     #[error("plugin package rejected: {0}")]
     Validation(String),
@@ -60,6 +67,24 @@ pub struct InstallPreview {
     pub file_count: usize,
     /// Total uncompressed bytes inside the archive.
     pub total_bytes: u64,
+}
+
+/// Whether an installation may use the official `com.mitmora` namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallTrust {
+    /// Any source: official plugin ids are rejected.
+    ThirdParty,
+    /// The caller verified the archive against the official repository index.
+    VerifiedOfficial,
+}
+
+impl InstallTrust {
+    fn check(self, id: &PluginId) -> Result<(), PackageError> {
+        match self {
+            Self::ThirdParty if id.is_official() => Err(PackageError::Unofficial(id.clone())),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Result of installing a plugin into the managed plugins directory.
@@ -108,13 +133,17 @@ pub fn inspect_archive(archive_path: &Path) -> Result<InstallPreview, PackageErr
 
 /// Installs a `.mitmora-plugin` zip archive into `<plugins_dir>/<plugin_id>`, verifying safety
 /// and compatibility first.
+///
+/// Plugins in the official `com.mitmora` namespace need [`InstallTrust::VerifiedOfficial`].
 pub fn install_from_archive(
     archive_path: &Path,
     plugins_dir: &Path,
+    trust: InstallTrust,
 ) -> Result<InstalledPlugin, PackageError> {
     let file = File::open(archive_path)?;
     let mut archive = ZipArchive::new(file)?;
     let preview = inspect_zip_archive(&mut archive)?;
+    trust.check(preview.descriptor.id())?;
     if preview
         .descriptor
         .check_compatibility(&API_VERSION)
@@ -167,6 +196,9 @@ pub fn install_from_archive(
 }
 
 /// Installs a plugin from a local directory by copying it into `<plugins_dir>/<plugin_id>`.
+///
+/// Directories cannot be verified, so plugins in the official `com.mitmora` namespace are
+/// rejected (load them with the development `--plugin <dir>` option instead).
 pub fn install_from_dir(
     source_dir: &Path,
     plugins_dir: &Path,
@@ -174,6 +206,7 @@ pub fn install_from_dir(
     let raw = fs::read_to_string(source_dir.join("plugin.json"))
         .map_err(|e| PackageError::Validation(format!("cannot read `plugin.json`: {e}")))?;
     let descriptor = Descriptor::parse(&raw, Origin::External)?;
+    InstallTrust::ThirdParty.check(descriptor.id())?;
     if descriptor.check_compatibility(&API_VERSION).is_err() {
         return Err(PackageError::Incompatible {
             plugin: descriptor.id().clone(),
@@ -404,7 +437,17 @@ mod tests {
         assert!(preview.permissions.storage);
         assert_eq!(preview.match_filters, vec!["~d demo.local"]);
 
-        let installed = install_from_archive(&archive, &plugins_dir).unwrap();
+        // Official ids install only after the caller verified the archive.
+        assert!(matches!(
+            install_from_archive(&archive, &plugins_dir, InstallTrust::ThirdParty),
+            Err(PackageError::Unofficial(_))
+        ));
+        assert!(matches!(
+            install_from_dir(&src, &plugins_dir),
+            Err(PackageError::Unofficial(_))
+        ));
+        let installed =
+            install_from_archive(&archive, &plugins_dir, InstallTrust::VerifiedOfficial).unwrap();
         assert!(installed.install_dir.join("plugin.json").exists());
         assert!(installed.install_dir.join("dist/index.js").exists());
 
