@@ -352,7 +352,7 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 tokens,
             ) {
                 ui.ctx().copy_text(proxy_addr.clone());
-                vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+                vm.notify(vm.i18n.t("mcp-copied"));
             }
             row_divider(ui, tokens);
             if copy_field_row(
@@ -363,7 +363,7 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 tokens,
             ) {
                 ui.ctx().copy_text(cert_url.clone());
-                vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+                vm.notify(vm.i18n.t("mcp-copied"));
             }
             row_divider(ui, tokens);
             system::cert_trust_row(ui, vm, tokens)

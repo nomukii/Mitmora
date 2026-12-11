@@ -402,19 +402,25 @@ impl Runtime {
         })
     }
 
+    /// The running regular or upstream mode that clients (and the system proxy) point at.
+    fn primary_proxy_mode(&self) -> Option<(ModeStatus, std::net::SocketAddr)> {
+        ModeService::modes(self).into_iter().find_map(|mode| {
+            let proxy = ModeSpec::parse(&mode.spec).is_ok_and(|spec| {
+                matches!(
+                    spec.mode(),
+                    mitmora_proxy::Mode::Regular | mitmora_proxy::Mode::Upstream(_)
+                )
+            });
+            let addr = mode
+                .listen_addr
+                .filter(|_| proxy && mode.state == ModeState::Running)?;
+            Some((mode, addr))
+        })
+    }
+
     pub(crate) fn primary_listen_addr(&self) -> String {
-        for mode in ModeService::modes(self) {
-            if mode.state == ModeState::Running
-                && ModeSpec::parse(&mode.spec).is_ok_and(|spec| {
-                    matches!(
-                        spec.mode(),
-                        mitmora_proxy::Mode::Regular | mitmora_proxy::Mode::Upstream(_)
-                    )
-                })
-                && let Some(addr) = mode.listen_addr
-            {
-                return addr.to_string();
-            }
+        if let Some((_, addr)) = self.primary_proxy_mode() {
+            return addr.to_string();
         }
         let opts = self
             .options_state
@@ -424,14 +430,37 @@ impl Runtime {
         format!("{}:{port}", opts.listen_host)
     }
 
-    /// Starts an upstream-chained proxy mode forwarding to `upstream_url` (e.g. an existing
-    /// Clash/VPN proxy detected before Mitmora enabled the system proxy, FR-MODE-004).
+    /// Forwards the proxy clients already use to `upstream_url` (e.g. an existing Clash/VPN
+    /// proxy detected before Mitmora enabled the system proxy, FR-MODE-004).
+    ///
+    /// The running regular (or upstream) mode is replaced by an upstream mode on the same
+    /// address, so the system proxy keeps pointing at Mitmora; if the new mode cannot start,
+    /// the previous one is restored.
     pub async fn start_chained_upstream(
         &self,
         upstream_url: &str,
     ) -> Result<ModeStatus, ServiceError> {
-        let spec = format!("upstream:{upstream_url}");
-        ModeService::start_mode(self, &spec).await
+        let Some((current, addr)) = self.primary_proxy_mode() else {
+            return ModeService::start_mode(self, &format!("upstream:{upstream_url}")).await;
+        };
+        let listen = format!("@{}:{}", addr.ip(), addr.port());
+        let spec = format!("upstream:{upstream_url}{listen}");
+        ModeSpec::parse(&spec).map_err(|err| ServiceError::new("invalid_mode", err.to_string()))?;
+        ModeService::stop_mode(self, &current.spec).await?;
+        let error = match ModeService::start_mode(self, &spec).await {
+            Ok(status) => return Ok(status),
+            Err(error) => error,
+        };
+        // Restore the previous mode on the very address the system proxy points at.
+        let previous = current
+            .spec
+            .rsplit_once('@')
+            .map_or(&*current.spec, |(head, _)| head);
+        let previous = format!("{previous}{listen}");
+        if let Err(restore) = ModeService::start_mode(self, &previous).await {
+            tracing::warn!(%restore, spec = %previous, "cannot restore the proxy mode");
+        }
+        Err(error)
     }
 
     /// Invokes a loaded script plugin's registered handler (e.g. `mcpTool`, `cliCommand`,

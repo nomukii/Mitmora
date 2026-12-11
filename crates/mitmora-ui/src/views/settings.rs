@@ -255,7 +255,7 @@ fn show_overview_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens)
             tokens,
         ) {
             ui.ctx().copy_text(cert_url);
-            vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+            vm.notify(vm.i18n.t("mcp-copied"));
         }
         row_divider(ui, tokens);
         ui.label(RichText::new(vm.i18n.t("settings-modes")).strong());

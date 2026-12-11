@@ -185,7 +185,7 @@ fn show_proxy_address(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens)
         .clicked()
     {
         ui.ctx().copy_text(format!("http://{addr}"));
-        vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+        vm.notify(vm.i18n.t("mcp-copied"));
     }
 }
 

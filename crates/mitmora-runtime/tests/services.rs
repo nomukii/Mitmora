@@ -246,3 +246,44 @@ async fn failed_har_export_leaves_no_file_and_bad_files_are_rejected() {
         "har_read_failed"
     );
 }
+
+#[tokio::test]
+async fn chaining_an_upstream_replaces_the_regular_mode_on_the_same_address() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let regular = runtime.start_mode("regular@127.0.0.1:0").await.unwrap();
+    let addr = regular.listen_addr.unwrap();
+    let running = || -> Vec<String> {
+        let modes = runtime.modes().into_iter();
+        modes
+            .filter(|m| m.state == ModeState::Running)
+            .map(|m| m.spec)
+            .collect()
+    };
+
+    // A spec that cannot be parsed leaves the running proxy alone.
+    let invalid = runtime.start_chained_upstream("").await.unwrap_err();
+    assert_eq!(invalid.code, "invalid_mode");
+    assert_eq!(running(), std::slice::from_ref(&regular.spec));
+
+    let chained = runtime
+        .start_chained_upstream("http://127.0.0.1:10809")
+        .await
+        .unwrap();
+    assert_eq!(chained.state, ModeState::Running);
+    assert_eq!(chained.listen_addr, Some(addr));
+    assert_eq!(
+        running(),
+        [format!("upstream:http://127.0.0.1:10809@{addr}")]
+    );
+
+    // Chaining again swaps the upstream, still on the same address.
+    let again = runtime
+        .start_chained_upstream("http://127.0.0.1:7890")
+        .await
+        .unwrap();
+    assert_eq!(again.listen_addr, Some(addr));
+    assert_eq!(
+        running(),
+        [format!("upstream:http://127.0.0.1:7890@{addr}")]
+    );
+}

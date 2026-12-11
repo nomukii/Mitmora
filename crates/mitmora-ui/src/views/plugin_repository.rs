@@ -74,7 +74,8 @@ fn show_catalog_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) 
                 failure.repository,
                 failure.error
             );
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(tokens.error_fg)).wrap());
+            let text = RichText::new(text).size(12.5).color(tokens.error_fg);
+            ui.add(egui::Label::new(text).wrap().selectable(true));
         }
         if catalog.plugins.is_empty() && catalog.failures.is_empty() {
             ui.add_space(tokens.spacing_sm);

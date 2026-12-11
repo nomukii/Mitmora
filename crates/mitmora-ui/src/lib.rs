@@ -31,8 +31,9 @@ pub use model::{
     ClickModifiers, DEFAULT_WIREGUARD_PORT, DetailCache, EditDraft, FileDialogRequest, FlowRow,
     FlowSelection, HarScope, HostList, HostSort, InstallPathKind, McpController, McpStatus,
     NoopMcpController, PendingInstall, PickedFiles, PluginNotice, PluginPage, PluginTab,
-    PluginTask, PluginTheme, QuickFilter, SettingsCategory, SortDirection, SystemNotice,
-    SystemState, ThemeChoice, UpdateState, WireGuardBind,
+    PluginTask, PluginTheme, ProcessGroup, ProcessPicker, ProcessTarget, QuickFilter,
+    SettingsCategory, SortDirection, SystemNotice, SystemState, ThemeChoice, Toast, ToastLevel,
+    Toasts, UpdateState, WireGuardBind,
 };
 pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
 pub use views::plugin_ui::render_ui_node;

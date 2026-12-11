@@ -21,7 +21,7 @@ pub(crate) fn show_flows_page(ctx: &egui::Context, vm: &mut AppViewModel, tokens
         )
         .show(ctx, |ui| {
             views::toolbar::show_toolbar(ui, vm, tokens);
-            views::panels::show_tls_failure_banner(ui, vm, tokens);
+            views::notices::show_tls_failure_banner(ui, vm, tokens);
             views::system::show_upstream_banner(ui, vm, tokens);
         });
 

@@ -15,6 +15,7 @@ use mitmora_runtime::{
 use tokio::sync::oneshot;
 
 use crate::model::state::AppViewModel;
+use crate::model::toast::ToastLevel;
 
 /// Fallback listener port when no proxy mode reports a bound address yet.
 const DEFAULT_PROXY_PORT: u16 = 8080;
@@ -243,7 +244,12 @@ impl AppViewModel {
     }
 
     fn report_system(&mut self, error: bool, message: String) {
-        self.status_toast = Some(message.clone());
+        let level = if error {
+            ToastLevel::Error
+        } else {
+            ToastLevel::Info
+        };
+        self.toasts.push(level, message.clone());
         self.system.notice = Some(SystemNotice { error, message });
     }
 }

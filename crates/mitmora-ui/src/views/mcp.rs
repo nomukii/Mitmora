@@ -103,7 +103,8 @@ fn show_status_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
         if let Some(err) = vm.mcp_status.last_error.clone() {
             ui.add_space(tokens.spacing_md);
             banner(ui, tokens.error_bg, tokens, |ui| {
-                ui.label(RichText::new(err).color(tokens.error_fg).size(12.5));
+                let err = RichText::new(err).color(tokens.error_fg).size(12.5);
+                ui.add(egui::Label::new(err).wrap().selectable(true));
             });
         }
     });
@@ -183,7 +184,7 @@ fn show_client_config_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTo
         );
         if copied {
             ui.ctx().copy_text(vm.mcp_status.client_config_json.clone());
-            vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+            vm.notify(vm.i18n.t("mcp-copied"));
         }
         ui.add_space(tokens.spacing_md);
         code_block(ui, &vm.mcp_status.client_config_json, tokens);

@@ -14,8 +14,10 @@ use mitmora_runtime::{CaptureProcess, ModeService, ModeState, ModeStatus, Runtim
 use qrcode::{Color, QrCode};
 use tokio::sync::oneshot;
 
+use crate::model::process_picker::ProcessPicker;
 use crate::model::state::AppViewModel;
 use crate::model::system::SystemNotice;
+use crate::model::toast::ToastLevel;
 
 /// Default WireGuard listen port (same as mitmproxy).
 pub const DEFAULT_WIREGUARD_PORT: u16 = 51820;
@@ -111,8 +113,8 @@ pub struct CaptureState {
     pub wg_bind: Option<WireGuardBind>,
     /// Editable WireGuard port.
     pub wg_port: String,
-    /// Process name or PID typed or picked for local capture.
-    pub local_target: String,
+    /// Processes picked for local capture.
+    pub picker: ProcessPicker,
     /// Whether this build/platform supports local process capture.
     pub local_available: bool,
     /// Last listed processes.
@@ -133,7 +135,7 @@ impl fmt::Debug for CaptureState {
         f.debug_struct("CaptureState")
             .field("wg_bind", &self.wg_bind)
             .field("wg_port", &self.wg_port)
-            .field("local_target", &self.local_target)
+            .field("picker", &self.picker)
             .field("local_available", &self.local_available)
             .field("processes", &self.processes.len())
             .field("busy", &self.task.as_ref().map(|t| t.kind))
@@ -147,7 +149,7 @@ impl CaptureState {
         Self {
             wg_bind: None,
             wg_port: DEFAULT_WIREGUARD_PORT.to_string(),
-            local_target: String::new(),
+            picker: ProcessPicker::default(),
             local_available: runtime.local_capture_available(),
             processes: Vec::new(),
             wg_notice: None,
@@ -232,11 +234,10 @@ impl AppViewModel {
 
     /// Local capture specification for the current target, or the i18n key of the problem.
     pub fn local_spec(&self) -> Result<String, &'static str> {
-        let target = self.capture.local_target.trim();
-        if target.is_empty() {
-            return Err("capture-local-empty-target");
+        match self.capture.picker.selector() {
+            Some(selector) => Ok(format!("local:{selector}")),
+            None => Err("capture-local-empty-target"),
         }
-        Ok(format!("local:{target}"))
     }
 
     /// Starts the mode of `kind` from the current inputs, or stops it if it is running.
@@ -388,7 +389,12 @@ impl AppViewModel {
     }
 
     fn report_capture(&mut self, kind: CaptureKind, error: bool, message: String) {
-        self.status_toast = Some(message.clone());
+        let level = if error {
+            ToastLevel::Error
+        } else {
+            ToastLevel::Info
+        };
+        self.toasts.push(level, message.clone());
         *self.notice_slot(kind) = Some(SystemNotice { error, message });
     }
 }

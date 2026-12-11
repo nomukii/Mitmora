@@ -148,7 +148,8 @@ fn show_notice(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
         )
     };
     banner(ui, fill, tokens, |ui| {
-        ui.add(egui::Label::new(RichText::new(format!("{icon} {}", notice.text)).color(fg)).wrap());
+        let text = RichText::new(format!("{icon} {}", notice.text)).color(fg);
+        ui.add(egui::Label::new(text).wrap().selectable(true));
         if let Some(detail) = &notice.detail {
             ui.add_space(2.0);
             ui.add(

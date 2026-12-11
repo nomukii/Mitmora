@@ -93,6 +93,20 @@ intercept-filter = Intercept filter
 tls-fail-banner = Client TLS handshake failed
 tls-fail-ignore = Ignore host
 tls-fail-dismiss = Dismiss
+tls-fail-summary = Client TLS handshake failed for { $count ->
+    [one] 1 host
+   *[other] { $count } hosts
+}
+tls-fail-latest = Latest: { $host }
+tls-fail-expand = Details
+tls-fail-collapse = Hide
+tls-fail-dismiss-all = Dismiss all
+tls-fail-ignored = Added to ignore_hosts: { $pattern }
+intercept-resumed-all = Resumed { $count ->
+    [one] 1 flow
+   *[other] { $count } flows
+}
+toast-close = Close
 cert-onboarding = HTTPS certificate
 copy-btn = Copy
 
@@ -421,11 +435,20 @@ capture-port-invalid = Port must be 1–65535
 capture-local-title = Local processes
 capture-local-desc = Capture only the selected apps; other traffic is untouched
 capture-local-target = Process
-capture-local-hint = Process name or PID
-capture-local-pick = Pick process
 capture-local-refresh = Refresh
 capture-local-none = No processes found
-capture-local-empty-target = Enter a process name or PID
+capture-local-loading = Reading the process list…
+capture-local-empty-target = Check the apps or processes to capture first
+capture-local-select-hint = Check an app below to capture all of its processes, or expand it and check a single PID
+capture-local-selected = { $count } selected
+capture-local-remove = Remove
+capture-local-clear = Clear
+capture-local-search = Search app name or PID
+capture-local-add-name = Add "{ $name }" (also captured once it starts)
+capture-local-process-count = { $count ->
+    [one] 1 process
+   *[other] { $count } processes
+}
 capture-local-unavailable = Windows only
 capture-local-elevation = Asks for administrator rights separately on start
 udp-flow-title = UDP datagrams
