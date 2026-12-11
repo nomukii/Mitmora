@@ -139,7 +139,7 @@ pub async fn start_server(
     })?;
 
     let read_only = config.read_only;
-    let session_manager = Arc::new(LocalSessionManager::default());
+    let session_manager = Arc::new(session_manager());
     let mut rmcp_config = StreamableHttpServerConfig::default();
     rmcp_config.json_response = true;
     let ct = rmcp_config.cancellation_token.clone();
@@ -232,4 +232,22 @@ fn text_response(status: StatusCode, body: &'static str) -> Response<BoxBody<Byt
         .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(body)
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()).boxed()))
+}
+
+/// Sessions never expire while the server runs. Agents often sit idle for long stretches
+/// between calls (the person is reading or thinking), and a client that does not re-initialize
+/// on `404` would then fail every later call. The server only listens on loopback behind a
+/// token, and every session ends when the server stops.
+fn session_manager() -> LocalSessionManager {
+    let mut manager = LocalSessionManager::default();
+    manager.session_config.keep_alive = None;
+    manager
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn idle_sessions_never_expire() {
+        assert_eq!(super::session_manager().session_config.keep_alive, None);
+    }
 }
