@@ -29,12 +29,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-pub use application_update::{ApplicationUpdate, PROJECT_URL};
+pub use application_update::{
+    ApplicationUpdate, PROJECT_URL, UpdateDownload, UpdatePackage, verify_update_digest,
+};
 pub use dns::{DnsAnswer, DnsPacket, decode_dns, dns_message_summary};
 pub use flow_file::FlowRecording;
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{
     ConsoleDump, DEFAULT_ONBOARDING_HOST, DumpOptions, Onboarding, RuleOptions, Rules,
+};
+#[cfg(windows)]
+pub use mitmora_platform::{
+    WindowsInstallation, install_windows_msi, wait_for_update_process, windows_installation,
 };
 pub use mitmora_plugin_api::Version;
 pub use plugins::catalog::{CatalogPlugin, PluginCatalog, RepositoryFailure};
@@ -301,6 +307,17 @@ impl Runtime {
         current: &str,
     ) -> Result<ApplicationUpdate, ServiceError> {
         application_update::check(self.plugins.fetcher(), current)
+    }
+
+    /// Downloads and verifies the newest stable Windows installer or portable executable.
+    /// Call from a blocking worker.
+    pub fn download_application_update(
+        &self,
+        current: &str,
+        version: &str,
+        package: UpdatePackage,
+    ) -> Result<UpdateDownload, ServiceError> {
+        application_update::download(self.plugins.fetcher(), current, version, package)
     }
 
     /// Builds the engine, store, bundled plugins and built-in addons. Loads (or creates) the CA

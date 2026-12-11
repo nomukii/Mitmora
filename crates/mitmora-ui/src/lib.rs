@@ -18,7 +18,7 @@ pub mod theme;
 mod views;
 
 pub use app::{
-    DesktopHost, Error, HostCommand, MitmoraApp, NoopDesktopHost, run_desktop,
+    DesktopHost, Error, HostCommand, MitmoraApp, NoopDesktopHost, UpdateStaged, run_desktop,
     run_desktop_with_host,
 };
 pub use extensions::{

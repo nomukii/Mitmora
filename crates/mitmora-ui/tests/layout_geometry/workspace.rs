@@ -2,7 +2,10 @@
 
 use egui_kittest::Harness;
 use mitmora_runtime::{ApplicationUpdate, PROJECT_URL, PluginService};
-use mitmora_ui::{APP_VERSION, Locale, UpdateState};
+use mitmora_ui::{
+    APP_VERSION, DesktopHost, HostCommand, Locale, SettingsCategory, UpdateStaged, UpdateState,
+};
+use std::sync::Mutex;
 
 use super::*;
 
@@ -11,7 +14,9 @@ const OFFICIAL: &str = "https://plugins.kittest.invalid/index.json";
 fn about_app(state: UpdateState, locale: Locale) -> MitmoraApp {
     let mut app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
     app.vm.i18n.set_locale(locale);
-    app.vm.set_active_page(ActivePage::About);
+    app.vm.set_active_page(ActivePage::Settings);
+    // Set the display fixture without starting the network worker.
+    app.vm.settings_category = SettingsCategory::About;
     app.vm.about.state = state;
     app
 }
@@ -20,6 +25,7 @@ fn available() -> UpdateState {
     UpdateState::Finished(ApplicationUpdate::Available {
         version: "9.9.0".into(),
         url: format!("{PROJECT_URL}/releases/tag/v9.9.0"),
+        notes: Some("## Changes\n\n- **Faster searches** with `filters`.\n- [Release details](https://example.invalid).".into()),
     })
 }
 
@@ -63,6 +69,24 @@ fn about_page_shows_the_version_and_each_update_state_inside_the_window() {
                 assert_inside_window(&items, size);
                 assert_stacked_column(&items, &[version, title.clone()]);
                 let button = find(&items, &button).rect;
+                let notes = items
+                    .iter()
+                    .find(|item| item.text.contains("Faster searches"));
+                if matches!(
+                    &state,
+                    UpdateState::Finished(ApplicationUpdate::Available { .. })
+                ) {
+                    let notes = notes.expect("release notes below the update status");
+                    assert!(notes.rect.top() >= button.bottom());
+                    assert!(
+                        notes
+                            .text
+                            .contains("Changes\n• Faster searches with filters.")
+                    );
+                    assert!(!notes.text.contains("example.invalid"));
+                } else {
+                    assert!(notes.is_none());
+                }
                 assert!(
                     button.top() >= find(&items, &title).rect.bottom(),
                     "{state:?}"
@@ -100,6 +124,63 @@ fn opening_the_release_page_hands_the_project_url_to_the_platform() {
         })
         .collect();
     assert_eq!(opened, [format!("{PROJECT_URL}/releases/tag/v9.9.0")]);
+}
+
+#[derive(Default)]
+struct UpdateHost {
+    request: Mutex<Option<(String, UpdateStaged)>>,
+}
+
+impl DesktopHost for UpdateHost {
+    fn poll_commands(&self) -> Vec<HostCommand> {
+        Vec::new()
+    }
+
+    fn supports_application_updates(&self) -> bool {
+        true
+    }
+
+    fn stage_application_update(&self, version: String, done: UpdateStaged) {
+        let replaced = self.request.lock().unwrap().replace((version, done));
+        assert!(
+            replaced.is_none(),
+            "only one update can be staged at a time"
+        );
+    }
+}
+
+#[test]
+fn update_button_uses_the_available_version_and_quits_only_after_staging() {
+    let host = Arc::new(UpdateHost::default());
+    let mut app =
+        MitmoraApp::new_with_host(build_runtime(), Arc::new(NoopMcpController), host.clone());
+    app.vm.i18n.set_locale(Locale::En);
+    app.vm.set_active_page(ActivePage::Settings);
+    app.vm.settings_category = SettingsCategory::About;
+    app.vm.about.state = available();
+    let button = app.vm.i18n.t("update-install");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(960.0, 640.0))
+        .build_state(|ctx, app: &mut MitmoraApp| app.render(ctx), app);
+    harness.run_steps(2);
+
+    for result in [Err("update-error-integrity"), Ok(())] {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, &button)
+            .click();
+        harness.step();
+        let (version, done) = host
+            .request
+            .lock()
+            .unwrap()
+            .take()
+            .expect("update was staged");
+        assert_eq!(version, "9.9.0");
+        assert!(!harness.state().is_quitting());
+        done(result);
+        harness.step();
+        assert_eq!(harness.state().is_quitting(), result.is_ok());
+    }
 }
 
 fn runtime_with_official() -> Arc<Runtime> {

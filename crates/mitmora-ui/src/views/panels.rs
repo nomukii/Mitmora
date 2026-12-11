@@ -41,16 +41,6 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
                 icons::GEAR_SIX,
                 "nav-settings",
             );
-            ui.add_space(4.0);
-            page_button(
-                ui,
-                vm,
-                tokens,
-                rail_left,
-                ActivePage::About,
-                icons::INFO,
-                "nav-about",
-            );
             ui.add_space(3.0);
             let (divider, _) = ui.allocate_exact_size(vec2(26.0, 1.0), Sense::hover());
             ui.painter().hline(

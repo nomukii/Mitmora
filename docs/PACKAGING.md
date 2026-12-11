@@ -16,7 +16,7 @@
 
 便携版和安装版是同一份代码，数据目录也相同：都放在当前用户的 `%APPDATA%\Mitmora`
 （和 Charles、Fiddler Everywhere 等桌面应用一致），换位置、换版本或删除 exe 都不会丢 CA 和
-WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标明产物类型。
+WireGuard 密钥。编译期 feature `portable` 用于标明产物类型，也是应用内更新选择便携包的依据。
 
 ## 2. 单文件的实现要点
 
@@ -39,8 +39,8 @@ WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标�
 
 - 单一来源：根 `Cargo.toml` 的 `[workspace.package] version`，所有 crate 用 `version.workspace = true`；
   安装包脚本（NSIS/WiX）中的版本由 `xtask dist` 在构建时从 workspace 版本注入，不手写。
-- 在根 `Cargo.toml` 设置版本并更新 `Cargo.lock`，完成 CI 后合并发布提交。在该提交打与 workspace 版本相同的 tag，
-  工作流会创建草稿 Release。
+- 在根 `Cargo.toml` 设置版本并更新 `Cargo.lock`，同时写好该版本的 `docs/release-notes-<version>.md`，例如 `docs/release-notes-1.0.0.md`。
+  完成 CI 后合并并推送对应的 tag，工作流会用该版本的说明创建草稿 Release。软件更新页使用已发布的同一份说明。
 - release 工作流第一步校验 tag 与 workspace 版本一致，不一致直接失败。
 - 预发布：`v0.3.0-beta.1` 形式的 tag 发布为 pre-release。
 
@@ -60,6 +60,7 @@ WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标�
   （默认保留，CA 私钥在里面）；卸载前若系统代理指向本程序，先恢复。
 - MSI 用 WiX 4 生成中英文版本，供管理员安装至 `%ProgramFiles%\Mitmora`。双击后显示标准安装向导（欢迎、MIT 许可、安装目录、进度、完成页可勾选「启动 Mitmora」），并创建开始菜单快捷方式。重新构建的同版本 MSI 会替换已安装的版本。MSI 卸载保留用户数据。
 - 升级前从托盘退出软件，再运行对应安装包。
+- 应用内更新会根据便携版、NSIS 或已安装的 MSI 语言选择对应附件，校验 GitHub 发布的 SHA256，再退出并安装。MSI 走 Windows Installer，可出现管理员权限确认。
 - 两种形态都不在安装时自动导入证书或修改系统代理，由用户在程序内操作。
 
 ## 7. 本地复现

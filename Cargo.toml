@@ -64,6 +64,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 memchr = "2.8"
 p12-keystore = "0.4.2"
 pem = "4"
+pulldown-cmark = { version = "0.13", default-features = false }
 raw-window-handle = "0.6"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem", "x509-parser"] }
 regex = "1.13"

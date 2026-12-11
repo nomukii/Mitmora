@@ -54,7 +54,8 @@ External plugins (resource packs and sandboxed QuickJS script plugins, managed o
 - TypeScript SDK definitions and examples live in `plugins/sdk/` and `plugins/examples/` (API rewrite script, Japanese locale pack, Sunset Dark theme).
 - Official plugin registry: <https://github.com/nomukii/Mitmora-Plugins>, built into the desktop app's repository list.
 
-The desktop About page shows the version. Updates are checked against GitHub's stable releases only when you click "Check for updates"; nothing is downloaded or installed automatically.
+In the desktop app, open Settings → About to check for stable updates or click Check for updates.
+When a newer version is available, read its release notes and click Update to download, install, and restart Mitmora.
 
 HTTPS: on first start Mitmora creates a mitmproxy-compatible CA (`mitmproxy-ca.pem`,
 `mitmproxy-ca-cert.pem/.cer`, and PKCS#12 `.p12` bundles) in its data directory (`%APPDATA%\Mitmora`
@@ -104,7 +105,7 @@ cargo xtask checksums target/dist
 ## Documentation
 
 - [User guide (Chinese)](docs/user-guide.md)
-- [1.0 release notes (Chinese)](docs/release-notes-1.0.md)
+- [1.0.0 release notes (Chinese)](docs/release-notes-1.0.0.md)
 
 Design documents are written in Chinese:
 [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md),
