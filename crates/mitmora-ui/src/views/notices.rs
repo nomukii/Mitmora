@@ -1,5 +1,5 @@
 //! Notices that must be seen: toasts floating over the window for the results of actions, and
-//! the compact banner of client TLS handshake failures (FR-TLS-006).
+//! the toolbar badge of client TLS handshake failures (FR-TLS-006).
 
 use std::time::Instant;
 
@@ -9,14 +9,16 @@ use mitmora_runtime::TlsFailureRecord;
 
 use crate::model::{AppViewModel, ToastLevel};
 use crate::theme::DesignTokens;
-use crate::views::widgets::{banner, subtle_button};
+use crate::views::widgets::{CONTROL_HEIGHT, subtle_button};
 
 /// Width of a toast.
 const TOAST_WIDTH: f32 = 360.0;
 /// Gap between the toasts and the window's top-right corner (below the page toolbar).
 const TOAST_OFFSET: egui::Vec2 = egui::vec2(-16.0, 64.0);
-/// Height of the expanded TLS failure list before it scrolls.
-const TLS_LIST_HEIGHT: f32 = 140.0;
+/// Height of the TLS failure list before it scrolls.
+const TLS_LIST_HEIGHT: f32 = 260.0;
+/// Width of the TLS failure list.
+const TLS_POPUP_WIDTH: f32 = 460.0;
 
 /// Draws the toasts in the top-right corner, newest at the bottom, and schedules the repaint
 /// that removes the next one to expire.
@@ -76,52 +78,53 @@ pub(crate) fn show_toasts(ctx: &egui::Context, vm: &mut AppViewModel, tokens: &D
     }
 }
 
-/// What the TLS failure banner asked for this frame.
+/// What the TLS failure list asked for this frame.
 enum TlsAction {
-    Toggle,
     DismissAll,
     Ignore(String, u16),
     Dismiss(String, u16),
 }
 
-/// One line summing up client TLS handshake failures, expandable to the list with per-host
-/// "ignore host" and "dismiss" buttons, and a "dismiss all" button.
-pub(crate) fn show_tls_failure_banner(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+/// A warning badge with the number of hosts whose client TLS handshake failed; clicking it
+/// opens the list with per-host "ignore host" and "dismiss" buttons and "dismiss all". It
+/// stays out of the way of the flow list instead of taking a row above it.
+pub(crate) fn show_tls_failure_badge(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let active: Vec<TlsFailureRecord> = vm.active_tls_failures().into_iter().cloned().collect();
-    let Some(latest) = active.first() else {
+    if active.is_empty() {
         return;
-    };
-    let expanded = vm.tls_banner_expanded;
-    let t = |key: &str| vm.i18n.t(key);
-    ui.add_space(8.0);
+    }
+    let summary = vm
+        .i18n
+        .t_with("tls-fail-summary", &[("count", active.len() as i64)]);
+    let label = format!("{} {}", icons::WARNING, active.len());
+    let button = egui::Button::new(RichText::new(label).color(tokens.warning_fg).strong())
+        .fill(tokens.warning_bg)
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            tokens.warning_fg.gamma_multiply(0.35),
+        ))
+        .corner_radius(tokens.radius_sm as u8)
+        .min_size(egui::vec2(0.0, CONTROL_HEIGHT));
+    let badge = ui.add(button).on_hover_text(&summary);
     let mut action = None;
-    banner(ui, tokens.error_bg, tokens, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new(icons::WARNING_CIRCLE).color(tokens.error_fg));
-            let summary = vm
-                .i18n
-                .t_with("tls-fail-summary", &[("count", active.len() as i64)]);
-            ui.label(RichText::new(summary).color(tokens.error_fg).strong());
-            if !expanded {
-                let host = format!("{}:{}", latest.host, latest.port);
-                let text = vm.i18n.t_text("tls-fail-latest", &[("host", &host)]);
-                ui.label(RichText::new(text).color(tokens.error_fg).size(12.0));
-            }
-            let toggle = if expanded {
-                t("tls-fail-collapse")
-            } else {
-                t("tls-fail-expand")
-            };
-            if subtle_button(ui, &toggle, false, tokens).clicked() {
-                action = Some(TlsAction::Toggle);
-            }
-            if subtle_button(ui, &t("tls-fail-dismiss-all"), false, tokens).clicked() {
-                action = Some(TlsAction::DismissAll);
-            }
-        });
-        if expanded {
-            ui.add_space(6.0);
+    egui::Popup::menu(&badge)
+        .id(egui::Id::new("tls_failure_list"))
+        .width(TLS_POPUP_WIDTH)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_width(TLS_POPUP_WIDTH);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icons::WARNING_CIRCLE).color(tokens.error_fg));
+                ui.label(RichText::new(&summary).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if subtle_button(ui, &vm.i18n.t("tls-fail-dismiss-all"), false, tokens)
+                        .clicked()
+                    {
+                        action = Some(TlsAction::DismissAll);
+                    }
+                });
+            });
+            ui.add_space(4.0);
             ScrollArea::vertical()
                 .max_height(TLS_LIST_HEIGHT)
                 .auto_shrink([false, true])
@@ -132,10 +135,8 @@ pub(crate) fn show_tls_failure_banner(ui: &mut Ui, vm: &mut AppViewModel, tokens
                         }
                     }
                 });
-        }
-    });
+        });
     match action {
-        Some(TlsAction::Toggle) => vm.tls_banner_expanded = !expanded,
         Some(TlsAction::DismissAll) => vm.dismiss_all_tls_failures(),
         Some(TlsAction::Ignore(host, port)) => vm.ignore_tls_failure(&host, port),
         Some(TlsAction::Dismiss(host, port)) => vm.dismiss_tls_failure(&host, port),

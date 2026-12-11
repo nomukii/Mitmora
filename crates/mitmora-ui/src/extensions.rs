@@ -55,38 +55,44 @@ pub struct ActionEntry {
 /// Flow list table columns (FR-VIEW-001; user can toggle visibility and sort).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FlowColumnId {
-    /// Sequence index.
+    /// Sequence index, led by the marker or the "held" icon.
     Index,
-    /// Marker emoji/text.
-    Mark,
     /// HTTP method or `TCP`.
     Method,
-    /// Hostname.
-    Host,
-    /// Request path.
-    Path,
     /// HTTP status code or state.
     Status,
+    /// Host and path.
+    Url,
     /// Content MIME type.
     ContentType,
-    /// Response / total body size.
+    /// Response (or request) body size.
     Size,
-    /// Request-to-response duration.
+    /// Request to response end.
     Duration,
-    /// Creation timestamp.
+    /// Local time the flow started.
     Time,
 }
 
 impl FlowColumnId {
-    /// Default column ordering.
+    /// Every column, in display order.
     pub const ALL: &'static [Self] = &[
         Self::Index,
-        Self::Mark,
         Self::Method,
-        Self::Host,
-        Self::Path,
         Self::Status,
+        Self::Url,
         Self::ContentType,
+        Self::Size,
+        Self::Duration,
+        Self::Time,
+    ];
+
+    /// Columns shown until the user changes them (the type column is off: the quick filters
+    /// and the detail already tell it).
+    pub const DEFAULT: &'static [Self] = &[
+        Self::Index,
+        Self::Method,
+        Self::Status,
+        Self::Url,
         Self::Size,
         Self::Duration,
         Self::Time,
@@ -96,11 +102,9 @@ impl FlowColumnId {
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Index => "col-index",
-            Self::Mark => "col-mark",
             Self::Method => "col-method",
-            Self::Host => "col-host",
-            Self::Path => "col-path",
             Self::Status => "col-status",
+            Self::Url => "col-url",
             Self::ContentType => "col-type",
             Self::Size => "col-size",
             Self::Duration => "col-duration",
@@ -111,16 +115,14 @@ impl FlowColumnId {
     /// Default pixel width.
     pub fn default_width(self) -> f32 {
         match self {
-            Self::Index => 46.0,
-            Self::Mark => 36.0,
-            Self::Method => 64.0,
-            Self::Host => 170.0,
-            Self::Path => 240.0,
-            Self::Status => 62.0,
-            Self::ContentType => 110.0,
-            Self::Size => 74.0,
-            Self::Duration => 72.0,
-            Self::Time => 78.0,
+            Self::Index => 44.0,
+            Self::Method => 62.0,
+            Self::Status => 52.0,
+            Self::Url => 320.0,
+            Self::ContentType => 96.0,
+            Self::Size => 70.0,
+            Self::Duration => 70.0,
+            Self::Time => 74.0,
         }
     }
 }
@@ -129,9 +131,9 @@ impl FlowColumnId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum DetailTabId {
     /// Summary, marker, comment and quick actions.
-    #[default]
     Overview,
     /// Request headers + contentview body + edit mode.
+    #[default]
     Request,
     /// Response headers + contentview body + edit mode.
     Response,
@@ -152,15 +154,15 @@ pub enum DetailTabId {
 impl DetailTabId {
     /// All built-in detail tabs in display order.
     pub const ALL: &'static [Self] = &[
-        Self::Overview,
         Self::Request,
         Self::Response,
+        Self::WebSocket,
         Self::Cookies,
         Self::Query,
         Self::Timeline,
         Self::Tls,
-        Self::WebSocket,
         Self::Diff,
+        Self::Overview,
     ];
 
     /// Fluent i18n label key.

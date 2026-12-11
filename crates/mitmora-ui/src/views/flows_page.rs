@@ -8,10 +8,15 @@ use crate::views;
 
 /// Smallest height of the detail panel below the flow table.
 const DETAIL_MIN_HEIGHT: f32 = 180.0;
+/// Window width from which the detail sits right of the table instead of below it.
+pub(crate) const DETAIL_BESIDE_WIDTH: f32 = 1100.0;
+/// Smallest width of the detail panel beside the table.
+const DETAIL_MIN_WIDTH: f32 = 380.0;
 
-/// Flows workspace: toolbar on top, the selected flow's detail across the full width at
-/// the bottom (resizable, or maximized over the list), the host list on the left and the
-/// flow table in the center. Panels touch edge to edge, separated by hairlines only.
+/// Flows workspace: toolbar on top, the host list on the left, the flow table in the center
+/// and the selected flow's detail on the right, so the table keeps its full height while a
+/// flow is inspected. Below [`DETAIL_BESIDE_WIDTH`] the detail moves under the table. It is
+/// resizable or maximized over the list. Panels touch edge to edge, separated by hairlines.
 pub(crate) fn show_flows_page(ctx: &egui::Context, vm: &mut AppViewModel, tokens: &DesignTokens) {
     egui::TopBottomPanel::top("mitmora_toolbar")
         .frame(
@@ -21,7 +26,6 @@ pub(crate) fn show_flows_page(ctx: &egui::Context, vm: &mut AppViewModel, tokens
         )
         .show(ctx, |ui| {
             views::toolbar::show_toolbar(ui, vm, tokens);
-            views::notices::show_tls_failure_banner(ui, vm, tokens);
             views::system::show_upstream_banner(ui, vm, tokens);
         });
 
@@ -38,8 +42,17 @@ pub(crate) fn show_flows_page(ctx: &egui::Context, vm: &mut AppViewModel, tokens
             .show(ctx, |ui| views::detail::show_detail(ui, vm, tokens));
         return;
     }
-    if has_detail {
-        let height = ctx.content_rect().height();
+    let window = ctx.content_rect();
+    if has_detail && window.width() >= DETAIL_BESIDE_WIDTH {
+        let width = window.width();
+        egui::SidePanel::right("mitmora_detail_side")
+            .resizable(true)
+            .default_width((width * 0.38).max(DETAIL_MIN_WIDTH))
+            .width_range(DETAIL_MIN_WIDTH..=(width * 0.65).max(DETAIL_MIN_WIDTH))
+            .frame(detail_frame)
+            .show(ctx, |ui| views::detail::show_detail(ui, vm, tokens));
+    } else if has_detail {
+        let height = window.height();
         egui::TopBottomPanel::bottom("mitmora_detail_panel")
             .resizable(true)
             .default_height((height * 0.45).max(DETAIL_MIN_HEIGHT))

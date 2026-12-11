@@ -240,6 +240,8 @@ pub struct AppViewModel {
     /// When paused, incoming flow events are ignored by the table view.
     pub capture_paused: bool,
 
+    /// The single search box: plain text searches, `~…` is a filter expression.
+    pub query_text: String,
     /// Active mitmproxy filter expression input.
     pub filter_text: String,
     /// Parse error (with column offset) for `filter_text`, if invalid (FR-VIEW-005).
@@ -298,8 +300,6 @@ pub struct AppViewModel {
     pub plugins: Vec<PluginSummary>,
     /// Recent client TLS handshake failures (FR-TLS-006).
     pub tls_failures: Vec<TlsFailureRecord>,
-    /// Whether the TLS failure banner lists every host instead of a one-line summary.
-    pub tls_banner_expanded: bool,
 
     /// Current MCP server status.
     pub mcp_status: McpStatus,
@@ -366,11 +366,12 @@ impl AppViewModel {
             next_seq: 1,
             visible: Vec::new(),
             capture_paused: false,
+            query_text: String::new(),
             filter_text: String::new(),
             filter_error: None,
             quick_filter: QuickFilter::All,
             search_text: String::new(),
-            visible_columns: FlowColumnId::ALL.iter().copied().collect(),
+            visible_columns: FlowColumnId::DEFAULT.iter().copied().collect(),
             sort_column: FlowColumnId::Index,
             sort_direction: SortDirection::Asc,
             selected_flow: None,
@@ -378,7 +379,7 @@ impl AppViewModel {
             hosts: HostList::default(),
             files: FileTasks::default(),
             detail_maximized: false,
-            detail_tab: DetailTabId::Overview,
+            detail_tab: DetailTabId::default(),
             detail_cache: DetailCache {
                 req_view_id: "auto".into(),
                 resp_view_id: "auto".into(),
@@ -397,7 +398,6 @@ impl AppViewModel {
             modes,
             plugins,
             tls_failures,
-            tls_banner_expanded: false,
             mcp_status,
             mcp_port_input,
             mcp_read_only_input,
@@ -557,6 +557,26 @@ impl AppViewModel {
         self.selected_flow = None;
     }
 
+    /// Updates the search box. Text starting with `~`, `!` or `(` is a mitmproxy filter
+    /// expression (FR-VIEW-005); anything else searches URLs, headers and bodies (FR-VIEW-007).
+    pub fn set_query(&mut self, text: String) {
+        let expression = is_filter_expression(&text);
+        self.query_text = text.clone();
+        self.search_text = if expression {
+            String::new()
+        } else {
+            text.clone()
+        };
+        self.filter_text = if expression { text } else { String::new() };
+        self.filter_error = self.runtime.validate_filter(&self.filter_text).err();
+        self.rebuild_visible();
+    }
+
+    /// Whether the search box currently holds a filter expression.
+    pub fn query_is_expression(&self) -> bool {
+        is_filter_expression(&self.query_text)
+    }
+
     /// Updates the mitmproxy filter expression, validating syntax and rebuilding visible rows.
     pub fn set_filter_text(&mut self, expr: String) {
         self.filter_text = expr;
@@ -650,10 +670,8 @@ impl AppViewModel {
             let rb = &rows[b];
             let ord = match col {
                 FlowColumnId::Index => ra.index.cmp(&rb.index),
-                FlowColumnId::Mark => ra.mark.cmp(&rb.mark),
                 FlowColumnId::Method => ra.method.cmp(&rb.method),
-                FlowColumnId::Host => ra.host.cmp(&rb.host),
-                FlowColumnId::Path => ra.path.cmp(&rb.path),
+                FlowColumnId::Url => (&ra.host, &ra.path).cmp(&(&rb.host, &rb.path)),
                 FlowColumnId::Status => ra.status.cmp(&rb.status),
                 FlowColumnId::ContentType => ra.content_type.cmp(&rb.content_type),
                 FlowColumnId::Size => ra.size.cmp(&rb.size),
@@ -956,7 +974,6 @@ impl AppViewModel {
             }
         }
         self.tls_failures = self.runtime.tls_failures();
-        self.tls_banner_expanded = false;
     }
 
     /// Updates a runtime option from the settings page.
@@ -1079,4 +1096,9 @@ fn parse_headers_text(text: &str) -> Vec<(String, String)> {
             Some((k.to_owned(), v.trim().to_owned()))
         })
         .collect()
+}
+
+/// Whether search box text is a filter expression rather than plain search text.
+fn is_filter_expression(text: &str) -> bool {
+    text.trim_start().starts_with(['~', '!', '('])
 }

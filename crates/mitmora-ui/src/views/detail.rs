@@ -15,9 +15,6 @@ use crate::views::widgets::{
     banner, pill_badge, primary_button, split_row, subtle_button, underline_tab,
 };
 
-/// Panel width from which request and response are shown side by side.
-pub(crate) const SIDE_BY_SIDE_WIDTH: f32 = 760.0;
-
 /// Renders the detail inspector for the currently selected flow.
 pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let Some(flow) = vm.selected_flow_data() else {
@@ -35,20 +32,10 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
     }
     show_action_bar(ui, vm, flow.id(), tokens);
     ui.add_space(6.0);
-    let side_by_side = ui.available_width() >= SIDE_BY_SIDE_WIDTH;
     if let Flow::Http(http) = flow.as_ref() {
-        if side_by_side && vm.detail_tab == DetailTabId::Response {
-            vm.detail_tab = DetailTabId::Request;
-        }
-        show_tabs(ui, vm, http, side_by_side, tokens);
-        ui.add_space(10.0);
-        if side_by_side && vm.detail_tab == DetailTabId::Request {
-            show_exchange(ui, vm, http, tokens);
-            return;
-        }
-    } else {
-        ui.add_space(10.0);
+        show_tabs(ui, vm, http, tokens);
     }
+    ui.add_space(10.0);
 
     ScrollArea::vertical()
         .id_salt("detail_scroll")
@@ -99,32 +86,6 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
             }
             _ => {}
         });
-}
-
-/// Request and response in two independently scrolling columns.
-fn show_exchange(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {
-    ui.columns(2, |columns| {
-        for (is_response, column) in [false, true].into_iter().zip(columns.iter_mut()) {
-            let key = if is_response {
-                "detail-tab-response"
-            } else {
-                "detail-tab-request"
-            };
-            column.label(
-                RichText::new(vm.i18n.t(key))
-                    .strong()
-                    .size(12.5)
-                    .color(tokens.text_muted),
-            );
-            column.add_space(6.0);
-            ScrollArea::vertical()
-                .id_salt(("detail_exchange", is_response))
-                .auto_shrink([false, false])
-                .show(column, |ui| {
-                    crate::views::detail_tabs::show_message(ui, vm, http, is_response, tokens)
-                });
-        }
-    });
 }
 
 fn show_empty(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
@@ -178,7 +139,7 @@ fn show_intercept_banner(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
     });
 }
 
-/// One-line summary (method, status, URL, timing) with maximize and close buttons.
+/// Method, status and timing with maximize and close buttons; the full URL below them.
 fn show_header(ui: &mut Ui, vm: &mut AppViewModel, flow: &Flow, tokens: &DesignTokens) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -209,6 +170,10 @@ fn show_header(ui: &mut Ui, vm: &mut AppViewModel, flow: &Flow, tokens: &DesignT
             });
         });
     });
+    if let Flow::Http(http) = flow {
+        ui.add_space(4.0);
+        show_url(ui, http, tokens);
+    }
 }
 
 fn show_http_summary(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
@@ -220,17 +185,16 @@ fn show_http_summary(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
         let text = format!("{} {}", resp.status_code, resp.reason_str());
         pill_badge(ui, text.trim(), color, tokens.soft_tint(color));
     }
+}
+
+/// The request URL in full: wrapped and selectable, so it can be read and copied.
+fn show_url(ui: &mut Ui, http: &HttpFlow, tokens: &DesignTokens) {
     let url = http.request.pretty_url();
-    ui.add(
-        egui::Label::new(
-            RichText::new(url.as_str())
-                .monospace()
-                .size(12.0)
-                .color(tokens.text_primary),
-        )
-        .truncate(),
-    )
-    .on_hover_text(url.as_str());
+    let text = RichText::new(url.as_str())
+        .monospace()
+        .size(12.0)
+        .color(tokens.text_primary);
+    ui.add(egui::Label::new(text).wrap().selectable(true));
 }
 
 /// Maximize/restore and close buttons of the detail panel.
@@ -321,15 +285,7 @@ fn show_action_bar(
 }
 
 /// Underline tabs; WebSocket and Diff only appear when they have something to show.
-/// With `side_by_side`, the Request tab shows request and response together and the
-/// Response tab is folded into it.
-fn show_tabs(
-    ui: &mut Ui,
-    vm: &mut AppViewModel,
-    http: &HttpFlow,
-    side_by_side: bool,
-    tokens: &DesignTokens,
-) {
+fn show_tabs(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {
     // Reserve the baseline shape first so the selected tab's indicator paints above it.
     let baseline = ui.painter().add(egui::Shape::Noop);
     let row = ui.horizontal_wrapped(|ui| {
@@ -338,19 +294,13 @@ fn show_tabs(
             let relevant = match tab {
                 DetailTabId::WebSocket => http.websocket.is_some(),
                 DetailTabId::Diff => vm.diff_left.is_some(),
-                DetailTabId::Response => !side_by_side,
                 _ => true,
             };
             if !relevant && vm.detail_tab != tab {
                 continue;
             }
             let selected = vm.detail_tab == tab;
-            let key = if side_by_side && tab == DetailTabId::Request {
-                "detail-tab-exchange"
-            } else {
-                tab.label_key()
-            };
-            if underline_tab(ui, selected, &vm.i18n.t(key), tokens).clicked() {
+            if underline_tab(ui, selected, &vm.i18n.t(tab.label_key()), tokens).clicked() {
                 vm.detail_tab = tab;
                 if tab == DetailTabId::Diff {
                     vm.refresh_diff();
