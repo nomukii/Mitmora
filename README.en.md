@@ -8,23 +8,28 @@ components of [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs), ships a
 (and English) native GUI with a built-in MCP server for other agents, and runs on Windows as a
 single executable.
 
-> Early development (milestone M7 done: HTTP/HTTPS/HTTP2/WebSocket/TCP proxy, rules & interception, native desktop GUI, MCP server, external plugin system and Windows desktop integration / release pipeline). There is no release yet.
+## Download Mitmora 1.0
 
-## Planned features
+Get Mitmora for Windows x64 from [GitHub Releases](https://github.com/nomukii/Mitmora/releases/latest).
+Run the portable executable directly or use `_x64-setup.exe` for a per-user installation.
+MSI packages are available in English and Chinese for managed deployments. Download the CLI archive
+for headless use. See the [user guide](docs/user-guide.md) for setup.
+
+## Features
 
 - HTTPS interception for HTTP/1, HTTP/2 and WebSocket, compatible with mitmproxy's CA files,
   flow files and filter expressions
 - Intercept and edit, replay, map local/remote, rewrite rules
 - One-click system proxy and certificate installation, phone capture through WireGuard via a QR
   code, per-process local capture
-- Native GUI (egui): no browser or WebView, smooth scrolling through 100,000 flows; a host
-  sidebar to filter by domain, and a full-width detail pane with request and response side by side
+- Native GUI (egui) with a domain filter sidebar. Flow details open beside the list in wide windows
+  and below it in narrow windows, with separate Request and Response tabs.
 - Export selected, filtered or all flows as HAR 1.2; import HAR files or drop them onto the window
 - Native MCP support: other agents can query, mark, resume and replay flows, and the GUI reflects
   their actions live
 - Portable single-file exe, NSIS/MSI installers and a command-line build
 
-## Trying it (desktop & command line)
+## Trying the desktop and CLI from source
 
 ```powershell
 cargo run -p mitmora-desktop                            # launch native egui desktop UI (default 127.0.0.1:8080)
@@ -99,6 +104,7 @@ cargo xtask checksums target/dist
 ## Documentation
 
 - [User guide (Chinese)](docs/user-guide.md)
+- [1.0 release notes (Chinese)](docs/release-notes-1.0.md)
 
 Design documents are written in Chinese:
 [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md),

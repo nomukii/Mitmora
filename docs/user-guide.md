@@ -2,7 +2,7 @@
 
 ## 安装与启动
 
-Windows x64 用户可以直接运行便携版 `Mitmora_*_x64-portable.exe`，或使用 `Mitmora_*_x64-setup.exe` 安装到当前账户。需要在多台电脑统一部署时，管理员可用对应语言的 MSI，安装后从 `%ProgramFiles%\Mitmora` 运行。
+从 [GitHub Releases](https://github.com/nomukii/Mitmora/releases/latest) 下载 Windows x64 版本。可以直接运行便携版 `Mitmora_*_x64-portable.exe`，或使用 `Mitmora_*_x64-setup.exe` 安装到当前账户。需要在多台电脑统一部署时，管理员可用对应语言的 MSI，安装后从 `%ProgramFiles%\Mitmora` 运行。CLI 压缩包解压后可在终端里运行 `mitmora.exe`。
 
 便携版和安装版均使用 `%APPDATA%\Mitmora`，CA 证书、插件和设置（`settings.json`：改过的选项、主题、语言、置顶域名、插件开关与仓库）都在这里，升级或重装后保留。退出软件后再替换便携版、升级或卸载。关闭窗口通常会保留托盘进程，需要停止抓包时使用托盘菜单的「退出」。
 
@@ -10,10 +10,14 @@ Windows x64 用户可以直接运行便携版 `Mitmora_*_x64-portable.exe`，或
 
 1. 打开 Mitmora，在「设置 → 系统集成」启用系统代理。需要手动配置代理的客户端可使用状态栏显示的地址，默认是 `127.0.0.1:8080`。
 2. 需要看到 HTTPS 正文时，在同一页为当前 Windows 用户安装 Mitmora 根证书。也可通过首次使用引导安装。
-3. 用要调试的应用发起请求，从流量列表查看请求与响应。可用域名列表筛选，或多选导出 HAR。
+3. 用要调试的应用发起请求，点击流量列表中的一条记录，在详情里切换「请求」和「响应」。窗口较宽时详情显示在列表右侧，窗口较窄时显示在下方。拖动分隔条可调整大小。
 4. 调试结束后，通过同一设置停止系统代理。如果只为本次调试安装了根证书，可以在设置里卸载它。
 
 公开证书可在「设置 → TLS 与证书」查看。文件 `mitmproxy-ca.pem` 和 `mitmproxy-ca.p12` 含私钥。需要在设备安装证书时，使用 `mitmproxy-ca-cert.cer`。
+
+## 只抓指定的 Windows 软件
+
+在侧栏打开「抓包方式」，在「本机进程」里勾选软件，或展开软件只勾选需要的 PID。点「启动」后按提示授予管理员权限。流量会出现在「抓包流量」页，结束后回到「抓包方式」点「停止」。
 
 ## 手机扫码抓包
 
@@ -34,7 +38,11 @@ CLI 用户可以运行 `mitmora run --mcp --mcp-show-config`，启动时会在�
 
 ## 保存或离线读取抓包
 
-桌面版可导出选中、筛选或全部 HTTP 流量为 HAR，也可拖入 HAR 文件。命令行的 `mitmora run -w capture.mitm` 会逐条保存已完成的流量，`mitmora run -r capture.mitm` 可离线读取。
+先用左侧域名列表或顶部搜索框筛选。可以输入普通文字搜索 URL、头部和包体，也可以输入以 `~`、`!` 或 `(` 开头的过滤表达式，如 `~m POST`。
+
+用 Ctrl 或 Shift 多选流量，再从右键菜单导出所选记录为 HAR。工具栏的「更多」菜单也能导出筛选结果或全部 HTTP 流量。导入时可把 HAR 文件拖入窗口。
+
+命令行的 `mitmora run -w capture.mitm` 会逐条保存已完成的流量，`mitmora run -r capture.mitm` 可离线读取。
 
 HTTP 包体默认超过 16 MiB 会流式转发，流量详情只保存开头。需要完整保存时，可在代理选项中开启保留流式包体。
 

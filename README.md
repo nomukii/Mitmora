@@ -6,19 +6,22 @@
 复用 [mitmproxy_rs](https://github.com/mitmproxy/mitmproxy_rs) 的底层组件，中文优先的现代化原生界面，
 内置 MCP 服务器供其他 agent 使用，Windows 上一个 exe 开箱即用。
 
-> 项目处于早期开发阶段（已完成里程碑 M7：HTTP/HTTPS/HTTP2/WebSocket/TCP 代理、规则与拦截、原生桌面界面、MCP 服务器、外部插件系统与 Windows 桌面集成/打包流水线），尚无正式发布版本。
+## 下载 Mitmora 1.0
 
-## 计划功能
+在 [GitHub Releases](https://github.com/nomukii/Mitmora/releases/latest) 下载 Windows x64 版本。
+日常使用可双击便携版，或用 `_x64-setup.exe` 安装到当前账户。批量部署可选中英文 MSI，无界面使用可下载 CLI 压缩包。首次使用参见[使用指南](docs/user-guide.md)。
+
+## 主要功能
 
 - HTTP/1、HTTP/2、WebSocket 的 HTTPS 拦截，兼容 mitmproxy 的 CA、流量文件和过滤语法
 - 拦截修改、重放、Map Local/Remote、改写规则
 - 一键系统代理与证书安装，手机扫码通过 WireGuard 抓包，按进程本机抓包
-- 原生界面（egui），不依赖浏览器或 WebView，10 万条流量流畅滚动；左侧域名列表筛选，详情在下方全宽显示、请求与响应并排
+- 原生界面（egui），无需 WebView；左侧按域名筛选，详情随窗口宽度放在列表右侧或下方，请求和响应各有独立标签
 - 多选流量导出 HAR 1.2（所选/筛选结果/全部），导入 HAR 或直接把 .har 拖进窗口
 - 原生支持 MCP：其他 agent 可以直接查询、标记、拦截放行、重放流量，操作实时反映在界面上
 - 便携版单文件 exe、NSIS/MSI 安装包、命令行版
 
-## 试用（桌面版与命令行）
+## 从源码试用桌面版与命令行
 
 ```powershell
 cargo run -p mitmora-desktop                            # 启动原生 egui 桌面界面（默认监听 127.0.0.1:8080）
@@ -87,7 +90,7 @@ cargo xtask checksums target/dist
 ## 文档
 
 - [使用指南](docs/user-guide.md)
-
+- [1.0 发布说明](docs/release-notes-1.0.md)
 - [需求](docs/REQUIREMENTS.md)
 - [架构](docs/ARCHITECTURE.md)
 - [路线图](docs/ROADMAP.md)

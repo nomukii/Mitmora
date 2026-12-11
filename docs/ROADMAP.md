@@ -138,7 +138,8 @@
 - [x] 侧栏拆分为抓包流量、抓包方式、插件、关于、设置；「关于」页手动检查 GitHub 正式版本；插件页内置[官方插件仓库](https://github.com/nomukii/Mitmora-Plugins)
 - [x] 七个 fuzz 目标已运行并完成[安全自查](security-review.md)。
 - [x] 已接入可选的 Windows 签名与产物验证，并补齐[发布说明](release-notes-1.0.md)和[用户指南](user-guide.md)。实际签名由发布环境配置证书后执行。
-- [ ] 1.0.0 tag，GitHub Release
+- [x] 抓包页按窗口宽度放置详情，请求和响应分标签；统一搜索框与过滤输入。
+- [x] [1.0.0 GitHub Release](https://github.com/nomukii/Mitmora/releases/tag/v1.0.0)
 
 ## 1.0 之后（候选）
 
