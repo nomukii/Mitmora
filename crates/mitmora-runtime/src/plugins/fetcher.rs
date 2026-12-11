@@ -18,6 +18,10 @@ use tokio_rustls::TlsConnector;
 const MAX_FETCH_BYTES: usize = 2 << 20;
 /// Hard timeout for a single plugin fetch or repository check (8 seconds).
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
+/// Hard timeout for one plugin archive download (60 seconds).
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Redirects followed by [`RuntimePluginFetcher::get_bytes`].
+const MAX_REDIRECTS: usize = 5;
 
 /// Sync [`PluginFetcher`] implementation backed by an internal single-purpose Tokio runtime
 /// handle (safe to call from dedicated QuickJS threads).
@@ -60,6 +64,56 @@ impl RuntimePluginFetcher {
 
 impl PluginFetcher for RuntimePluginFetcher {
     fn fetch(&self, req: PluginFetchRequest) -> Result<PluginFetchResponse, String> {
+        let response = self.request(req, MAX_FETCH_BYTES, FETCH_TIMEOUT)?;
+        Ok(PluginFetchResponse {
+            status: response.status,
+            headers: response.headers,
+            body: String::from_utf8_lossy(&response.body).into_owned(),
+        })
+    }
+}
+
+impl RuntimePluginFetcher {
+    /// Downloads `url` as bytes, following up to [`MAX_REDIRECTS`] redirects (release assets
+    /// are served from a CDN), and fails on non-2xx answers or bodies above `limit` bytes.
+    pub(crate) fn get_bytes(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        let mut url = url.to_owned();
+        for _ in 0..=MAX_REDIRECTS {
+            let response = self.request(
+                PluginFetchRequest {
+                    url: url.clone(),
+                    method: "GET".to_owned(),
+                    headers: BTreeMap::new(),
+                    body: None,
+                },
+                limit,
+                DOWNLOAD_TIMEOUT,
+            )?;
+            match response.status {
+                200..=299 => return Ok(response.body),
+                301 | 302 | 303 | 307 | 308 => {
+                    url = response
+                        .headers
+                        .get("location")
+                        .filter(|next| next.starts_with("https://") || next.starts_with("http://"))
+                        .ok_or_else(|| {
+                            format!("HTTP {} without an absolute Location", response.status)
+                        })?
+                        .clone();
+                }
+                status => return Err(format!("HTTP {status}")),
+            }
+        }
+        Err(format!("more than {MAX_REDIRECTS} redirects"))
+    }
+
+    /// Performs one request on a private current-thread runtime.
+    fn request(
+        &self,
+        req: PluginFetchRequest,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<RawResponse, String> {
         let tls = Arc::clone(&self.tls_config);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -67,7 +121,7 @@ impl PluginFetcher for RuntimePluginFetcher {
             .map_err(|e| format!("cannot start fetch runtime: {e}"))?;
         let run = move || {
             rt.block_on(async move {
-                tokio::time::timeout(FETCH_TIMEOUT, perform_fetch(req, tls))
+                tokio::time::timeout(timeout, perform_fetch(req, tls, limit))
                     .await
                     .map_err(|_| "fetch timed out".to_owned())?
             })
@@ -89,7 +143,8 @@ impl PluginFetcher for RuntimePluginFetcher {
 async fn perform_fetch(
     req: PluginFetchRequest,
     tls_config: Arc<rustls::ClientConfig>,
-) -> Result<PluginFetchResponse, String> {
+    limit: usize,
+) -> Result<RawResponse, String> {
     let uri: http::Uri = req
         .url
         .parse()
@@ -123,10 +178,10 @@ async fn perform_fetch(
             .connect(server_name, tcp)
             .await
             .map_err(|e| format!("TLS handshake with {host}:{port} failed: {e}"))?;
-        send_and_read(&mut tls_stream, &raw_req).await?
+        send_and_read(&mut tls_stream, &raw_req, limit).await?
     } else {
         let mut tcp = tcp;
-        send_and_read(&mut tcp, &raw_req).await?
+        send_and_read(&mut tcp, &raw_req, limit).await?
     };
 
     parse_http1_response(&raw_resp)
@@ -172,6 +227,7 @@ fn build_http1_request(
 async fn send_and_read<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     request: &[u8],
+    limit: usize,
 ) -> Result<Vec<u8>, String> {
     stream
         .write_all(request)
@@ -192,15 +248,22 @@ async fn send_and_read<S: AsyncRead + AsyncWrite + Unpin>(
         if n == 0 {
             break;
         }
-        if buf.len().saturating_add(n) > MAX_FETCH_BYTES {
-            return Err(format!("response exceeded {MAX_FETCH_BYTES} byte limit"));
+        if buf.len().saturating_add(n) > limit {
+            return Err(format!("response exceeded {limit} byte limit"));
         }
         buf.extend_from_slice(&chunk[..n]);
     }
     Ok(buf)
 }
 
-fn parse_http1_response(raw: &[u8]) -> Result<PluginFetchResponse, String> {
+/// A response with its body as bytes.
+pub(crate) struct RawResponse {
+    pub(crate) status: u16,
+    pub(crate) headers: BTreeMap<String, String>,
+    pub(crate) body: Vec<u8>,
+}
+
+fn parse_http1_response(raw: &[u8]) -> Result<RawResponse, String> {
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -236,10 +299,10 @@ fn parse_http1_response(raw: &[u8]) -> Result<PluginFetchResponse, String> {
         body_slice.to_vec()
     };
 
-    Ok(PluginFetchResponse {
+    Ok(RawResponse {
         status,
         headers,
-        body: String::from_utf8_lossy(&body_bytes).into_owned(),
+        body: body_bytes,
     })
 }
 

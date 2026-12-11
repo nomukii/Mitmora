@@ -7,6 +7,7 @@ pub mod clock;
 pub mod files;
 pub mod flow_row;
 pub mod hosts;
+pub mod plugin_catalog;
 pub mod plugins;
 pub mod preferences;
 pub mod selection;
@@ -19,8 +20,9 @@ pub use capture::{CaptureKind, CaptureState, DEFAULT_WIREGUARD_PORT, QrMatrix, W
 pub use clock::format_clock;
 pub use files::{FileDialogRequest, FileTasks, HarScope, PickedFiles};
 pub use hosts::{HostList, HostSort, HostStats};
+pub use plugin_catalog::CatalogAction;
 pub use plugins::{
-    InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTask, reorder,
+    InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTab, PluginTask, reorder,
     validate_repository_url,
 };
 pub use preferences::UiPreferences;

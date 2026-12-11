@@ -13,8 +13,8 @@ use mitmora_model::FlowId;
 use mitmora_runtime::{FlowFileImportSummary, FlowService, ServiceError};
 use tokio::sync::oneshot;
 
-use crate::model::AppViewModel;
 use crate::model::clock::file_stamp;
+use crate::model::{ActivePage, AppViewModel, PluginTab};
 
 /// Which flows a HAR export contains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,11 +51,23 @@ pub enum FileDialogRequest {
     },
     /// Choose one or more HAR files to import.
     OpenHar,
+    /// Choose a `.mitmora-plugin` package to install.
+    OpenPluginArchive,
+    /// Choose a plugin directory (installed, or loaded in place in development mode).
+    OpenPluginFolder,
 }
 
 /// What a picked path is used for.
 #[derive(Debug)]
 enum Pending {
+    Work(FileWork),
+    PluginArchive,
+    PluginFolder { dev_mode: bool },
+}
+
+/// HAR work run on a blocking worker.
+#[derive(Debug)]
+enum FileWork {
     Export(Vec<FlowId>),
     Import,
 }
@@ -138,7 +150,7 @@ impl AppViewModel {
             return;
         }
         let stamp = time_stamp(self.rows.iter().map(|row| row.timestamp_created));
-        self.files.pending = Some(Pending::Export(ids));
+        self.files.pending = Some(Pending::Work(FileWork::Export(ids)));
         self.files.dialog = Some(FileDialogRequest::SaveHar {
             file_name: format!("mitmora-{stamp}.har"),
         });
@@ -149,18 +161,46 @@ impl AppViewModel {
         if self.files.busy() {
             return;
         }
-        self.files.pending = Some(Pending::Import);
+        self.files.pending = Some(Pending::Work(FileWork::Import));
         self.files.dialog = Some(FileDialogRequest::OpenHar);
     }
 
-    /// Imports HAR files dropped onto the window (non-HAR files are ignored).
+    /// Asks for a plugin package, or a plugin directory (`folder`), to install. In development
+    /// mode a directory is loaded in place instead of copied.
+    pub fn request_plugin_install(&mut self, folder: bool, dev_mode: bool) {
+        if self.files.busy() || self.plugin_page.is_busy() {
+            return;
+        }
+        let (pending, request) = if folder {
+            (
+                Pending::PluginFolder { dev_mode },
+                FileDialogRequest::OpenPluginFolder,
+            )
+        } else {
+            (Pending::PluginArchive, FileDialogRequest::OpenPluginArchive)
+        };
+        self.files.pending = Some(pending);
+        self.files.dialog = Some(request);
+    }
+
+    /// Imports HAR files dropped onto the window; a dropped plugin package opens its
+    /// permission preview on the Plugins page. Other files are ignored.
     pub fn import_dropped_files(&mut self, paths: Vec<PathBuf>) {
+        let has_extension = |path: &PathBuf, wanted: &str| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(wanted))
+        };
+        if let Some(plugin) = paths
+            .iter()
+            .find(|path| has_extension(path, "mitmora-plugin"))
+        {
+            self.set_active_page(ActivePage::Plugins);
+            self.plugin_page.tab = PluginTab::Installed;
+            self.install_plugin_from_path(&plugin.to_string_lossy(), false);
+        }
         let paths: Vec<PathBuf> = paths
             .into_iter()
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("har"))
-            })
+            .filter(|path| has_extension(path, "har"))
             .collect();
         if paths.is_empty() {
             return;
@@ -169,7 +209,7 @@ impl AppViewModel {
             self.status_toast = Some(self.i18n.t("har-busy"));
             return;
         }
-        self.spawn_file_task(Pending::Import, paths);
+        self.spawn_file_task(FileWork::Import, paths);
     }
 
     /// Starts work for picked paths and collects finished work. Returns `true` if state
@@ -178,8 +218,14 @@ impl AppViewModel {
         let mut changed = false;
         while let Ok(paths) = self.files.picked_rx.try_recv() {
             changed = true;
-            match self.files.pending.take() {
-                Some(pending) if !paths.is_empty() => self.spawn_file_task(pending, paths),
+            match (self.files.pending.take(), paths.first()) {
+                (Some(Pending::PluginArchive), Some(path)) => {
+                    self.install_plugin_from_path(&path.to_string_lossy(), false);
+                }
+                (Some(Pending::PluginFolder { dev_mode }), Some(path)) => {
+                    self.install_plugin_from_path(&path.to_string_lossy(), dev_mode);
+                }
+                (Some(Pending::Work(work)), Some(_)) => self.spawn_file_task(work, paths),
                 _ => {}
             }
         }
@@ -199,14 +245,14 @@ impl AppViewModel {
         true
     }
 
-    fn spawn_file_task(&mut self, pending: Pending, paths: Vec<PathBuf>) {
+    fn spawn_file_task(&mut self, work: FileWork, paths: Vec<PathBuf>) {
         let runtime = Arc::clone(self.runtime());
-        let work = move || match pending {
-            Pending::Export(ids) => Outcome::Exported(match paths.first() {
+        let work = move || match work {
+            FileWork::Export(ids) => Outcome::Exported(match paths.first() {
                 Some(path) => runtime.export_har(&ids, path),
                 None => Ok(0),
             }),
-            Pending::Import => {
+            FileWork::Import => {
                 Outcome::Imported(paths.iter().map(|path| runtime.import_har(path)).collect())
             }
         };

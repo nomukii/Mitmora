@@ -1,4 +1,4 @@
-//! Layout geometry of Settings → Plugins / Appearance with external example plugins loaded,
+//! Layout geometry of the Plugins page and Settings → Appearance with external example plugins loaded,
 //! and of the declarative plugin UI renderer.
 
 use std::cell::RefCell;
@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use egui_kittest::kittest::Queryable;
 use egui_phosphor::regular as icons;
-use mitmora_runtime::{PluginId, PluginService, PluginUpdate, TextTone, UiNode};
-use mitmora_ui::{I18n, Locale, ThemeChoice, render_ui_node};
+use mitmora_runtime::{
+    CatalogPlugin, PluginCatalog, PluginId, PluginService, RepositoryFailure, RepositoryPlugin,
+    TextTone, UiNode,
+};
+use mitmora_ui::{I18n, Locale, PluginTab, ThemeChoice, render_ui_node};
 
 use super::*;
 
@@ -42,30 +45,66 @@ fn plugins_app() -> MitmoraApp {
         .set_plugin_repositories(vec![REPOSITORY.to_owned()]);
     app.vm.refresh_plugins();
     app.vm.toggle_plugin_details(&id(REWRITER));
-    app.vm.plugin_page.updates = Some(vec![PluginUpdate {
-        id: id(SUNSET),
-        installed: "1.0.0".parse().unwrap(),
-        available: "1.2.0".parse().unwrap(),
-        download_url: "https://plugins.mitmora.com/sunset-1.2.0.mitmora-plugin".into(),
-        repository_url: REPOSITORY.into(),
-    }]);
     app
 }
 
+fn listed(plugin_id: &str, version: &str, official: bool, repository: &str) -> CatalogPlugin {
+    CatalogPlugin {
+        repository: repository.into(),
+        official,
+        compatible: true,
+        plugin: RepositoryPlugin {
+            id: id(plugin_id),
+            name: format!("Listed {plugin_id}"),
+            version: version.parse().unwrap(),
+            description: Some("Listed by a repository".into()),
+            api_version: "^1.0.0".parse().unwrap(),
+            download_url: format!("https://plugins.mitmora.com/{plugin_id}.mitmora-plugin"),
+            sha256: None,
+        },
+    }
+}
+
+/// The Repository tab with a catalog already read: the installed theme has an update, a
+/// third-party plugin can be installed, the rewriter is current and one repository failed.
+fn repository_app() -> MitmoraApp {
+    let mut app = plugins_app();
+    app.vm.plugin_page.tab = PluginTab::Repository;
+    let mut incompatible = listed("io.github.tester.future", "3.0.0", false, REPOSITORY);
+    incompatible.compatible = false;
+    app.vm.plugin_page.catalog = Some(PluginCatalog {
+        plugins: vec![
+            listed(SUNSET, "1.2.0", true, OFFICIAL_INDEX),
+            listed(REWRITER, "1.0.0", true, OFFICIAL_INDEX),
+            listed("io.github.tester.dusk", "1.0.0", false, REPOSITORY),
+            incompatible,
+        ],
+        failures: vec![RepositoryFailure {
+            repository: "https://down.mitmora.com/index.json".into(),
+            error: "HTTP 503".into(),
+        }],
+    });
+    app
+}
+
+const OFFICIAL_INDEX: &str = "https://plugins.mitmora.com/official.json";
+
 #[test]
-fn plugins_page_stacks_install_list_and_repository_cards() {
+fn plugins_page_has_tabs_and_file_install_in_one_row_above_the_installed_list() {
     for size in SIZES {
         let app = plugins_app();
         let t = |key: &str| app.vm.i18n.t(key);
-        let list_title = format!("{} · {}", t("plugin-list-title"), app.vm.plugins.len());
-        let cards = [
-            t("plugin-install-title"),
-            list_title,
-            t("plugin-repo-title"),
-        ];
-        let nav_proxy = t("settings-group-proxy");
+        let installed_tab = format!("{} · {}", t("plugin-tab-installed"), app.vm.plugins.len());
+        let repository_tab = t("plugin-tab-repository");
+        let install = format!(
+            "{} {} {}",
+            icons::DOWNLOAD_SIMPLE,
+            t("plugin-install-from-file"),
+            icons::CARET_DOWN
+        );
         let reload = format!("{} {}", icons::ARROWS_CLOCKWISE, t("plugin-reload-all"));
-        let install_dir = format!("{} {}", icons::DOWNLOAD_SIMPLE, t("plugin-install-dir"));
+        let list_title = t("plugin-list-desc");
+        let repo_card = t("plugin-repo-title");
         let sunset = app.vm.plugin(&id(SUNSET)).unwrap().name.clone();
         let sunset_toggle = format!("{} {sunset}", t("plugin-enable"));
         let sunset_tag = format!("{SUNSET} · v1.0.0");
@@ -75,19 +114,19 @@ fn plugins_page_stacks_install_list_and_repository_cards() {
 
         assert_no_test_content(&items);
         assert_inside_window(&items, size);
-        assert_stacked_column(&items, &cards);
-        assert!(
-            find_all(&items, &nav_proxy).is_empty(),
-            "no settings navigation"
-        );
-        for card in &cards {
-            assert!(
-                find(&items, card).rect.left() >= ACTIVITY_BAR_WIDTH,
-                "{card:?}"
-            );
+        let row = [&installed_tab, &repository_tab, &install, &reload]
+            .map(|text| find(&items, text).rect);
+        for pair in row.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{size:?}: {row:?}");
+            assert!((pair[0].center().y - pair[1].center().y).abs() < 4.0);
         }
-        // Install actions stay on one line, the reload button right of them.
-        assert!(find(&items, &reload).rect.left() >= find(&items, &install_dir).rect.right());
+        let list = find(&items, &list_title).rect;
+        assert!(list.top() >= row[0].bottom());
+        assert!(list.left() >= ACTIVITY_BAR_WIDTH);
+        assert!(
+            find_all(&items, &repo_card).is_empty(),
+            "sources live in the other tab"
+        );
 
         // Plugin row: name above its tag line, switch right of the name, kind badges shown.
         let name = find(&items, &sunset);
@@ -126,24 +165,41 @@ fn expanded_plugin_shows_permissions_logs_and_uninstall_without_overlap() {
 }
 
 #[test]
-fn repository_card_lists_urls_and_available_updates() {
-    for size in SIZES {
-        let app = plugins_app();
+fn repository_tab_offers_install_update_and_lists_sources() {
+    for size in SIZES.into_iter().chain([(800.0, 600.0)]) {
+        let app = repository_app();
         let t = |key: &str| app.vm.i18n.t(key);
+        let button = |key: &str, icon: &str| format!("{icon} {}", t(key));
+        let update = button("plugin-action-update", icons::ARROW_CIRCLE_UP);
+        let install = button("plugin-action-install", icons::DOWNLOAD_SIMPLE);
+        let installed = button("plugin-action-installed", icons::CHECK);
+        let incompatible = button("plugin-action-incompatible", icons::PROHIBIT);
+        let cards = [t("plugin-catalog-title"), t("plugin-repo-title")];
+        let failed = t("plugin-catalog-failed");
         let remove = t("plugin-repo-remove");
-        let sunset = app.vm.plugin(&id(SUNSET)).unwrap().name.clone();
-        let update_title = format!("{sunset}1.0.0 → 1.2.0");
-        let copy = format!("{} {}", icons::COPY, t("plugin-copy-download"));
-        let check = format!("{} {}", icons::CLOUD_ARROW_DOWN, t("plugin-check-updates"));
+        let sunset = format!("Listed {SUNSET}");
         let items = render_items(app, size);
 
         assert_no_test_content(&items);
         assert_inside_window(&items, size);
+        assert_stacked_column(&items, &cards);
+        for action in [&update, &install, &installed, &incompatible] {
+            assert_eq!(find_all(&items, action).len(), 1, "{action:?}");
+        }
+        let name = find(&items, &sunset).rect;
+        let update = find(&items, &update).rect;
+        assert!(update.left() >= name.right(), "{size:?}");
+        assert!(
+            update.top() < name.bottom() + 24.0,
+            "button beside its plugin"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.text.contains(&failed) && item.text.contains("HTTP 503"))
+        );
         let url = find(&items, REPOSITORY);
         assert!(find(&items, &remove).rect.left() >= url.rect.right());
-        let update = find(&items, &update_title);
-        assert!(update.rect.top() >= find(&items, &check).rect.bottom() - 0.5);
-        assert!(find(&items, &copy).rect.left() >= update.rect.right());
     }
 }
 

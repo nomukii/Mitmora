@@ -14,7 +14,7 @@ use crate::model::{AppViewModel, format_clock};
 use crate::theme::DesignTokens;
 use crate::views::plugins::{detail_pair, permission_list};
 use crate::views::widgets::{
-    card_header, pill_badge, row_divider, section_card, split_row, subtle_button, toggle_switch,
+    pill_badge, row_divider, section_card, split_row, subtle_button, toggle_switch,
 };
 
 /// Width of the right-hand control cluster (up, down, switch).
@@ -35,8 +35,13 @@ enum ListAction {
 pub(crate) fn show_installed_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let mut action = None;
     section_card(ui, tokens, |ui| {
-        let title = format!("{} · {}", vm.i18n.t("plugin-list-title"), vm.plugins.len());
-        card_header(ui, &title, Some(&vm.i18n.t("plugin-list-desc")), tokens);
+        // The tab already names the list and counts it; only the ordering rule is added here.
+        ui.label(
+            RichText::new(vm.i18n.t("plugin-list-desc"))
+                .size(12.5)
+                .color(tokens.text_muted),
+        );
+        ui.add_space(tokens.spacing_sm);
         let last = vm.plugins.len().saturating_sub(1);
         for (idx, plugin) in vm.plugins.iter().enumerate() {
             if idx > 0 {

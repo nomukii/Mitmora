@@ -20,6 +20,7 @@ use tokio::sync::broadcast;
 
 use crate::Runtime;
 use crate::capture::RunningCapture;
+use crate::plugins::catalog::PluginCatalog;
 use crate::service::{
     EventService, MCP_RESTRICTED_OPTIONS, ModeService, ModeState, ModeStatus, OptionGroup,
     OptionKind, OptionMeta, OptionService, OptionValue, PluginService, PluginSummary, ServiceError,
@@ -822,5 +823,17 @@ impl PluginService for Runtime {
 
     fn check_plugin_updates(&self) -> Vec<PluginUpdate> {
         self.plugins.check_updates()
+    }
+
+    fn browse_plugin_repositories(&self) -> PluginCatalog {
+        self.plugins.browse()
+    }
+
+    fn download_repository_plugin(
+        &self,
+        repository: &str,
+        id: &PluginId,
+    ) -> Result<PathBuf, ServiceError> {
+        self.plugins.download(repository, id)
     }
 }

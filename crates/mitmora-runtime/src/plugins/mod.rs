@@ -1,6 +1,7 @@
 //! Bundled and external plugin management, live hot-reloading and rule-pack file resolution
 //! (ADR-0010, FR-PLUG-001~015).
 
+pub(crate) mod catalog;
 pub(crate) mod fetcher;
 pub(crate) mod official;
 
