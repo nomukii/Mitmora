@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. It is generated
 [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/)
 (`cliff.toml`); do not edit released sections by hand.
 
+## [1.0.1] - 2026-12-11
+
+### Features
+
+- In-app updates with release notes; move About into Settings
+
+### Miscellaneous
+
+- Release 1.0.1
+
 ## [1.0.0] - 2026-12-11
 
 ### Miscellaneous
