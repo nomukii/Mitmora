@@ -7,213 +7,34 @@
 use std::sync::Arc;
 
 use mitmora_model::FlowId;
-use mitmora_runtime::{
-    ContentViewOutput, PluginId, PluginService, PluginText, ServiceError, UiNode,
-};
+use mitmora_runtime::{ContentViewOutput, PluginId, ServiceError, UiNode};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use crate::i18n::I18n;
-use crate::model::AppViewModel;
+use crate::model::{ActivePage, AppViewModel};
 
-/// Prefix of the content view ids of plugin views, followed by `<plugin id>/<view id>`.
-pub const PLUGIN_VIEW_PREFIX: &str = "plugin:";
+mod action;
+mod column;
+mod contributions;
+pub(crate) mod job;
+#[cfg(test)]
+mod tests;
+mod tool;
 
-/// A plugin action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginActionItem {
-    /// The plugin.
-    pub plugin: PluginId,
-    /// The action id.
-    pub id: String,
-    /// Translated label.
-    pub label: String,
-    /// Translated tooltip.
-    pub description: Option<String>,
-    /// Listed in the flow context menu.
-    pub in_context_menu: bool,
-    /// Listed in the detail toolbar.
-    pub in_detail_toolbar: bool,
-}
-
-/// A plugin detail tab (`mitmora.flowDetailTab`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginDetailTab {
-    /// The plugin.
-    pub plugin: PluginId,
-    /// The `onUiRender` handler id.
-    pub id: String,
-    /// The tab label.
-    pub title: String,
-}
-
-/// A plugin body view (`mitmora.contentView`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginContentView {
-    /// `plugin:<plugin id>/<view id>`, as stored in the detail cache.
-    pub key: String,
-    /// The plugin.
-    pub plugin: PluginId,
-    /// The `onContentView` handler id.
-    pub id: String,
-    /// Shown in the view picker.
-    pub name: String,
-    /// Media types (`text/event-stream`, `application/graphql*`) the view is picked for
-    /// automatically.
-    pub content_types: Vec<String>,
-}
-
-impl PluginContentView {
-    /// Whether the view is picked automatically for `content_type`.
-    pub fn handles(&self, content_type: &str) -> bool {
-        let media = content_type
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        self.content_types.iter().any(|pattern| {
-            let pattern = pattern.to_ascii_lowercase();
-            match pattern.strip_suffix('*') {
-                Some(prefix) => media.starts_with(prefix),
-                None => media == pattern,
-            }
-        })
-    }
-}
-
-/// Everything loaded plugins add to the Flows page.
-#[derive(Debug, Clone, Default)]
-pub struct PluginContributions {
-    /// Actions, in load order.
-    pub actions: Vec<PluginActionItem>,
-    /// Detail tabs, in load order.
-    pub detail_tabs: Vec<PluginDetailTab>,
-    /// Body views, in load order.
-    pub content_views: Vec<PluginContentView>,
-    /// The interface language the labels were translated to.
-    pub language: String,
-}
-
-impl PluginContributions {
-    /// Reads the contributions of the loaded plugins, translating labels with `i18n`.
-    pub fn load(plugins: &dyn PluginService, i18n: &I18n) -> Self {
-        let text = |text: &PluginText| match text {
-            PluginText::Literal(text) => text.clone(),
-            PluginText::Localized { key, default } => {
-                let translated = i18n.t(key);
-                if translated == *key {
-                    default.clone()
-                } else {
-                    translated
-                }
-            }
-        };
-        let actions = plugins
-            .plugin_actions()
-            .into_iter()
-            .map(|(plugin, action)| {
-                let in_group = |group: &str| action.groups.iter().any(|g| g == group);
-                PluginActionItem {
-                    id: action.id.to_string(),
-                    label: text(&action.text),
-                    description: action.description.as_ref().map(text),
-                    in_context_menu: in_group("FlowContextMenu"),
-                    in_detail_toolbar: in_group("FlowDetailToolbar"),
-                    plugin,
-                }
-            })
-            .collect();
-        let string = |ext: &serde_json::Map<String, Value>, key: &str| {
-            ext.get(key).and_then(Value::as_str).map(str::to_owned)
-        };
-        let detail_tabs = plugins
-            .extensions("mitmora.flowDetailTab")
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(plugin, ext)| {
-                let id = string(&ext, "id")?;
-                let title = string(&ext, "title").unwrap_or_else(|| id.clone());
-                Some(PluginDetailTab { plugin, id, title })
-            })
-            .collect();
-        let content_views = plugins
-            .extensions("mitmora.contentView")
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(plugin, ext)| {
-                let id = string(&ext, "id")?;
-                let content_types = ext
-                    .get("contentTypes")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|t| t.as_str().map(str::to_owned))
-                    .collect();
-                Some(PluginContentView {
-                    key: format!("{PLUGIN_VIEW_PREFIX}{plugin}/{id}"),
-                    name: string(&ext, "name").unwrap_or_else(|| id.clone()),
-                    plugin,
-                    id,
-                    content_types,
-                })
-            })
-            .collect();
-        Self {
-            actions,
-            detail_tabs,
-            content_views,
-            language: i18n.language_code().to_owned(),
-        }
-    }
-
-    /// The view with `key`.
-    pub fn content_view(&self, key: &str) -> Option<&PluginContentView> {
-        self.content_views.iter().find(|view| view.key == key)
-    }
-
-    /// The first view picked automatically for `content_type`.
-    pub fn auto_content_view(&self, content_type: Option<&str>) -> Option<&PluginContentView> {
-        let content_type = content_type?;
-        self.content_views
-            .iter()
-            .find(|view| view.handles(content_type))
-    }
-}
-
-/// What a plugin action asked the interface to do.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ActionEffects {
-    /// Show this as a toast.
-    pub notify: Option<String>,
-    /// Put this on the clipboard.
-    pub copy: Option<String>,
-    /// Offer to save this file: suggested name and content.
-    pub save_file: Option<(String, String)>,
-}
-
-impl ActionEffects {
-    /// Reads the effects from a handler's return value; anything else is ignored.
-    pub fn from_value(value: &Value) -> Self {
-        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-        let save_file = value.get("saveFile").and_then(|file| {
-            let name = file.get("name").and_then(Value::as_str)?;
-            let text = file.get("text").and_then(Value::as_str)?;
-            Some((name.to_owned(), text.to_owned()))
-        });
-        Self {
-            notify: text("notify"),
-            copy: text("copy"),
-            save_file,
-        }
-    }
-}
+pub use action::ActionEffects;
+use action::{ActionContext, ActionResult};
+pub use contributions::{
+    PLUGIN_VIEW_PREFIX, PluginActionItem, PluginContentView, PluginContributions, PluginDetailTab,
+};
+pub use tool::PluginTool;
+use tool::ToolSession;
 
 /// A finished plugin call.
 enum Outcome {
+    Column(column::ColumnBatch),
     Action {
-        label: String,
-        result: Result<Value, ServiceError>,
+        tool_generation: Option<u64>,
+        action: ActionResult,
     },
     ContentView {
         for_response: bool,
@@ -224,6 +45,10 @@ enum Outcome {
     Tab {
         flow: FlowId,
         tab: usize,
+        result: Result<UiNode, ServiceError>,
+    },
+    ToolView {
+        generation: u64,
         result: Result<UiNode, ServiceError>,
     },
 }
@@ -245,12 +70,29 @@ pub struct PluginTasks {
     pending: Vec<oneshot::Receiver<Outcome>>,
     /// Content views being rendered: `(for_response, flow, key)`.
     rendering: Vec<(bool, FlowId, String)>,
+    deferred_body: [Option<BodyViewRequest>; 2],
+    wanted_body: [Option<(FlowId, String)>; 2],
     /// The tab being rendered: `(flow, tab)`.
     tab_pending: Option<(FlowId, usize)>,
+    tab_action: Option<(FlowId, usize)>,
+    pub(crate) live_tab_dirty: bool,
     /// The latest rendered tab.
     pub tab_view: Option<PluginTabView>,
     /// Text to put on the clipboard on the next frame.
     pub clipboard: Option<String>,
+    tool: Option<ToolSession>,
+    tool_generation: u64,
+    pub(crate) palette: Option<String>,
+    pub(crate) jobs: Vec<job::PluginJob>,
+    pub(crate) show_jobs: bool,
+    pub(crate) columns: column::PluginColumns,
+}
+
+struct BodyViewRequest {
+    flow: FlowId,
+    key: String,
+    bytes: Vec<u8>,
+    content_type: String,
 }
 
 impl std::fmt::Debug for PluginTasks {
@@ -265,7 +107,7 @@ impl std::fmt::Debug for PluginTasks {
 impl PluginTasks {
     /// Whether a plugin call is running.
     pub fn busy(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || self.jobs.iter().any(job::PluginJob::active)
     }
 
     /// Whether the content view `key` is being rendered for `flow`.
@@ -306,7 +148,28 @@ impl AppViewModel {
     /// Reloads what plugins add to the interface (after a plugin change).
     pub fn refresh_plugin_contributions(&mut self) {
         self.plugin_contributions = PluginContributions::load(self.runtime().as_ref(), &self.i18n);
+        let filtered = self.plugin_tasks.columns.filter.is_some();
+        self.plugin_tasks.columns.reset();
+        if let Some((key, _)) = &self.plugin_tasks.columns.filter
+            && !self
+                .plugin_contributions
+                .columns
+                .iter()
+                .any(|column| column.key == *key)
+        {
+            self.plugin_tasks.columns.filter = None;
+        }
+        if filtered {
+            self.rebuild_visible();
+        }
         self.plugin_tasks.tab_view = None;
+        if let Some(tool) = &self.plugin_tasks.tool
+            && self.active_plugin_tool().is_some()
+        {
+            self.open_plugin_tool_with_flows(&tool.key.clone(), tool.flows.clone());
+        } else if self.active_page == ActivePage::PluginTool {
+            self.set_active_page(ActivePage::Flows);
+        }
         // A tab whose plugin went away falls back to the request.
         if let crate::extensions::DetailTabId::Plugin(tab) = self.detail_tab
             && usize::from(tab) >= self.plugin_contributions.detail_tabs.len()
@@ -320,20 +183,51 @@ impl AppViewModel {
         let Some(action) = self.plugin_contributions.actions.get(index).cloned() else {
             return;
         };
-        let runtime = Arc::clone(self.runtime());
-        let ids: Vec<String> = flows.iter().map(ToString::to_string).collect();
-        let label = action.label.clone();
-        let locale = self.i18n.language_code().to_owned();
-        let spawned = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowIds": ids, "locale": locale });
-            let result = runtime
-                .invoke_plugin_action(&action.plugin, &action.id, &context)
-                .await;
-            Outcome::Action { label, result }
-        });
-        if spawned.is_err() {
+        if action.requires_selection && flows.is_empty() {
+            return;
+        }
+        let context = self.plugin_action_context(flows);
+        if !self.invoke_plugin_command(action.plugin, action.id, action.label, context, None) {
             self.notify_error(self.i18n.t("system-chain-no-runtime"));
         }
+    }
+
+    fn plugin_action_context(&self, flow_ids: Vec<FlowId>) -> ActionContext {
+        ActionContext {
+            flow_ids,
+            locale: self.i18n.language_code().to_owned(),
+            tool_window_id: None,
+            settings_page_id: None,
+            detail_tab_id: None,
+            values: Default::default(),
+        }
+    }
+
+    fn invoke_plugin_command(
+        &mut self,
+        plugin: PluginId,
+        id: String,
+        label: String,
+        context: ActionContext,
+        tool_generation: Option<u64>,
+    ) -> bool {
+        let runtime = Arc::clone(self.runtime());
+        self.plugin_tasks
+            .spawn(async move {
+                let result = runtime
+                    .invoke_plugin_action(&plugin, &id, &json!(context))
+                    .await;
+                Outcome::Action {
+                    tool_generation,
+                    action: ActionResult {
+                        plugin,
+                        label,
+                        context,
+                        result,
+                    },
+                }
+            })
+            .is_ok()
     }
 
     /// Starts rendering the plugin content view `key` for the selected flow's body.
@@ -350,9 +244,18 @@ impl AppViewModel {
         ) else {
             return;
         };
+        let slot = usize::from(for_response);
+        self.plugin_tasks.wanted_body[slot] = Some((flow, key.clone()));
         if self.plugin_tasks.rendering(for_response, flow, &key) {
+            self.plugin_tasks.deferred_body[slot] = Some(BodyViewRequest {
+                flow,
+                key,
+                bytes: body,
+                content_type,
+            });
             return;
         }
+        self.plugin_tasks.deferred_body[slot] = None;
         let runtime = Arc::clone(self.runtime());
         let task_key = key.clone();
         let spawned = self.plugin_tasks.spawn(async move {
@@ -371,6 +274,12 @@ impl AppViewModel {
         }
     }
 
+    pub(crate) fn clear_pending_plugin_view(&mut self, for_response: bool) {
+        let slot = usize::from(for_response);
+        self.plugin_tasks.wanted_body[slot] = None;
+        self.plugin_tasks.deferred_body[slot] = None;
+    }
+
     /// The selected flow's rendering of plugin tab `tab`, starting it if needed.
     pub fn plugin_tab_view(&mut self, tab: usize) -> Option<&PluginTabView> {
         let flow = self.selected_flow?;
@@ -379,7 +288,16 @@ impl AppViewModel {
             .tab_view
             .as_ref()
             .is_some_and(|view| view.flow == flow && view.tab == tab);
-        if !current && !self.plugin_tasks.tab_rendering(flow, tab) {
+        let live_update = self.plugin_tasks.live_tab_dirty
+            && self
+                .plugin_contributions
+                .detail_tabs
+                .get(tab)
+                .is_some_and(|tab| tab.live);
+        if (!current || live_update)
+            && self.plugin_tasks.tab_pending.is_none()
+            && self.plugin_tasks.tab_action.is_none()
+        {
             self.render_plugin_tab(flow, tab);
         }
         self.plugin_tasks
@@ -403,30 +321,37 @@ impl AppViewModel {
         });
         if spawned.is_ok() {
             self.plugin_tasks.tab_pending = Some((flow, tab));
+            self.plugin_tasks.live_tab_dirty = false;
         }
     }
 
     /// A button in plugin tab `tab` was clicked: runs the plugin's `onAction(action)` for the
     /// selected flow, then draws the tab again.
     pub fn plugin_tab_button(&mut self, tab: usize, action: &str) {
+        self.plugin_tab_form(tab, action.to_owned(), Default::default());
+    }
+
+    pub(crate) fn plugin_tab_form(
+        &mut self,
+        tab: usize,
+        action: String,
+        values: serde_json::Map<String, Value>,
+    ) {
         let (Some(flow), Some(detail)) = (
             self.selected_flow,
             self.plugin_contributions.detail_tabs.get(tab).cloned(),
         ) else {
             return;
         };
-        let runtime = Arc::clone(self.runtime());
-        let label = detail.title.clone();
-        let action = action.to_owned();
-        let locale = self.i18n.language_code().to_owned();
-        let _ = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowIds": [flow.to_string()], "locale": locale });
-            let result = runtime
-                .invoke_plugin_action(&detail.plugin, &action, &context)
-                .await;
-            Outcome::Action { label, result }
-        });
-        self.plugin_tasks.tab_view = None;
+        if self.plugin_tasks.tab_action.is_some() {
+            return;
+        }
+        let mut context = self.plugin_action_context(vec![flow]);
+        context.values = values;
+        context.detail_tab_id = Some(detail.id);
+        if self.invoke_plugin_command(detail.plugin, action, detail.title, context, None) {
+            self.plugin_tasks.tab_action = Some((flow, tab));
+        }
     }
 
     /// Collects finished plugin calls. Returns `true` when something changed.
@@ -450,27 +375,36 @@ impl AppViewModel {
         for outcome in finished {
             self.apply_plugin_outcome(outcome);
         }
-        changed
+        self.poll_column_filter();
+        changed | self.poll_plugin_jobs()
     }
 
     fn apply_plugin_outcome(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Action { label, result } => match result {
-                Ok(value) => {
-                    let effects = ActionEffects::from_value(&value);
-                    if let Some(text) = effects.notify {
-                        self.notify(text);
-                    }
-                    if let Some(text) = effects.copy {
-                        self.plugin_tasks.clipboard = Some(text);
-                        self.notify(self.i18n.t("mcp-copied"));
-                    }
-                    if let Some((name, text)) = effects.save_file {
-                        self.request_save_text(name, text);
-                    }
+            Outcome::Column(batch) => self.finish_plugin_column(batch),
+            Outcome::Action {
+                tool_generation,
+                action,
+            } => {
+                if tool_generation == Some(self.plugin_tasks.tool_generation)
+                    && let Some(session) = &mut self.plugin_tasks.tool
+                {
+                    session.pending = false;
                 }
-                Err(error) => self.notify_error(format!("{label}: {}", error.message)),
-            },
+                if action.context.detail_tab_id.is_some() {
+                    self.plugin_tasks.tab_action = None;
+                    self.plugin_tasks.tab_view = None;
+                }
+                self.apply_plugin_action_result(action);
+            }
+            Outcome::ToolView { generation, result } => {
+                if generation == self.plugin_tasks.tool_generation
+                    && let Some(session) = &mut self.plugin_tasks.tool
+                {
+                    session.pending = false;
+                    session.view = Some(result.map_err(|error| error.message));
+                }
+            }
             Outcome::ContentView {
                 for_response,
                 flow,
@@ -480,7 +414,13 @@ impl AppViewModel {
                 self.plugin_tasks
                     .rendering
                     .retain(|(r, f, k)| !(*r == for_response && *f == flow && *k == key));
-                if self.selected_flow != Some(flow) {
+                let side = usize::from(for_response);
+                let wanted = &self.plugin_tasks.wanted_body[side];
+                if self.selected_flow != Some(flow)
+                    || !wanted
+                        .as_ref()
+                        .is_some_and(|(id, view)| *id == flow && *view == key)
+                {
                     return;
                 }
                 let rendered = match result {
@@ -495,7 +435,13 @@ impl AppViewModel {
                 } else {
                     &mut self.detail_cache.req_rendered
                 };
-                *slot = Some((key, rendered));
+                *slot = Some((key.clone(), rendered));
+                if let Some(request) = self.plugin_tasks.deferred_body[side].take()
+                    && request.flow == flow
+                    && request.key == key
+                {
+                    self.render_plugin_view(for_response, key, request.bytes, request.content_type);
+                }
             }
             Outcome::Tab { flow, tab, result } => {
                 if self.plugin_tasks.tab_pending == Some((flow, tab)) {
@@ -508,40 +454,5 @@ impl AppViewModel {
                 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn content_views_match_media_types_and_actions_read_their_effects() {
-        let view = PluginContentView {
-            key: "plugin:a/sse".into(),
-            plugin: "io.github.tester.sse".parse().unwrap(),
-            id: "sse".into(),
-            name: "SSE".into(),
-            content_types: vec!["text/event-stream".into(), "application/graphql*".into()],
-        };
-        assert!(view.handles("text/event-stream; charset=utf-8"));
-        assert!(view.handles("application/graphql-response+json"));
-        assert!(!view.handles("application/json"));
-
-        let effects = ActionEffects::from_value(&json!({
-            "notify": "done",
-            "saveFile": {"name": "redacted.har", "text": "{}"},
-            "unknown": 1,
-        }));
-        assert_eq!(effects.notify.as_deref(), Some("done"));
-        assert_eq!(effects.copy, None);
-        assert_eq!(
-            effects.save_file,
-            Some(("redacted.har".into(), "{}".into()))
-        );
-        assert_eq!(
-            ActionEffects::from_value(&Value::Null),
-            ActionEffects::default()
-        );
     }
 }

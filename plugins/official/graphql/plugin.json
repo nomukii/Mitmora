@@ -9,6 +9,12 @@
   "permissions": { "flows": "read" },
   "extensions": {
     "mitmora.flowDetailTab": [{ "id": "graphql", "title": "GraphQL" }],
+    "mitmora.flowColumn": [
+      { "id": "operation", "title": { "key": "graphql-operation-column", "default": "GraphQL operation" } }
+    ],
+    "mitmora.locale": [
+      { "code": "zh-CN", "name": "简体中文", "resource": "locales/zh-CN.ftl" }
+    ],
     "mitmora.contentView": [
       { "id": "document", "name": "GraphQL", "contentTypes": ["application/graphql"] }
     ]

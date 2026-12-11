@@ -24,9 +24,10 @@ pub use clock::format_clock;
 pub use files::{FileDialogRequest, FileTasks, HarScope, PickedFiles};
 pub use hosts::{HostList, HostSort, HostStats};
 pub use plugin_catalog::CatalogAction;
+pub(crate) use plugin_ext::job::JobStatus;
 pub use plugin_ext::{
     ActionEffects, PLUGIN_VIEW_PREFIX, PluginActionItem, PluginContentView, PluginContributions,
-    PluginDetailTab, PluginTabView, PluginTasks,
+    PluginDetailTab, PluginTabView, PluginTasks, PluginTool,
 };
 pub use plugins::{
     InstallPathKind, PendingInstall, PluginNotice, PluginPage, PluginTab, PluginTask, reorder,

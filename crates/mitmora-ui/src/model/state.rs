@@ -176,6 +176,8 @@ pub enum ActivePage {
     Capture,
     /// Plugin management and repositories.
     Plugins,
+    /// A tool contributed by an enabled plugin.
+    PluginTool,
     /// Grouped settings page including the embedded MCP server.
     Settings,
 }
@@ -260,6 +262,9 @@ pub struct AppViewModel {
 
     /// Flow shown in the detail panel (the most recently clicked selected row).
     pub selected_flow: Option<FlowId>,
+    /// A flow opened from a plugin result, temporarily visible through filters.
+    revealed_flow: Option<FlowId>,
+    pub(crate) scroll_to_flow: Option<FlowId>,
     /// Rows selected for bulk actions such as HAR export.
     pub selection: FlowSelection,
     /// Host sidebar counts and host filter.
@@ -380,6 +385,8 @@ impl AppViewModel {
             sort_column: FlowColumnId::Index,
             sort_direction: SortDirection::Asc,
             selected_flow: None,
+            revealed_flow: None,
+            scroll_to_flow: None,
             selection: FlowSelection::default(),
             hosts: HostList::default(),
             files: FileTasks::default(),
@@ -519,6 +526,7 @@ impl AppViewModel {
             self.rebuild_visible();
         }
         if selected_changed {
+            self.plugin_tasks.live_tab_dirty = true;
             self.refresh_selected_detail();
         }
         changed | self.poll_plugin_tasks()
@@ -526,6 +534,7 @@ impl AppViewModel {
 
     /// Replaces the local row table from the store's full snapshot list.
     pub fn reload_all_flows(&mut self) {
+        self.plugin_tasks.columns.reset();
         self.rows.clear();
         self.row_index_by_id.clear();
         self.hosts.reset();
@@ -552,6 +561,7 @@ impl AppViewModel {
 
     fn upsert_row(&mut self, flow: &Flow) {
         let id = flow.id();
+        self.plugin_tasks.columns.invalidate(id);
         if let Some(&idx) = self.row_index_by_id.get(&id) {
             let row = FlowRow::from_flow(self.rows[idx].index, flow);
             self.hosts.observe(Some(&self.rows[idx]), &row);
@@ -568,6 +578,7 @@ impl AppViewModel {
 
     /// Drops every row after the store was cleared.
     fn forget_rows(&mut self) {
+        self.plugin_tasks.columns.reset();
         self.rows.clear();
         self.row_index_by_id.clear();
         self.visible.clear();
@@ -579,6 +590,7 @@ impl AppViewModel {
     /// Updates the search box. Text starting with `~`, `!` or `(` is a mitmproxy filter
     /// expression (FR-VIEW-005); anything else searches URLs, headers and bodies (FR-VIEW-007).
     pub fn set_query(&mut self, text: String) {
+        self.revealed_flow = None;
         let expression = is_filter_expression(&text);
         self.query_text = text.clone();
         self.search_text = if expression {
@@ -606,6 +618,7 @@ impl AppViewModel {
     /// Sets the quick filter pill and rebuilds visible rows.
     pub fn set_quick_filter(&mut self, quick: QuickFilter) {
         if self.quick_filter != quick {
+            self.revealed_flow = None;
             self.quick_filter = quick;
             self.rebuild_visible();
         }
@@ -657,6 +670,10 @@ impl AppViewModel {
         self.visible.clear();
         self.visible.reserve(self.rows.len());
         for (idx, row) in self.rows.iter().enumerate() {
+            if Some(row.id) == self.revealed_flow && self.selected_flow == Some(row.id) {
+                self.visible.push(idx);
+                continue;
+            }
             if !row.matches_quick(self.quick_filter) || !self.hosts.accepts(&row.host) {
                 continue;
             }
@@ -675,6 +692,16 @@ impl AppViewModel {
                 }
             }
             self.visible.push(idx);
+        }
+        self.plugin_tasks
+            .columns
+            .apply_filter(&self.rows, &mut self.visible);
+        if let Some(id) = self.revealed_flow
+            && self.selected_flow == Some(id)
+            && let Some(&index) = self.row_index_by_id.get(&id)
+            && !self.visible.contains(&index)
+        {
+            self.visible.push(index);
         }
         self.retain_visible_selection();
         self.sort_visible();
@@ -721,6 +748,20 @@ impl AppViewModel {
         self.refresh_diff();
     }
 
+    pub(crate) fn reveal_flow(&mut self, id: FlowId) {
+        // An imported or recently captured flow may not have reached the table yet.
+        if !self.row_index_by_id.contains_key(&id)
+            && let Some(flow) = self.runtime.get(id)
+        {
+            self.upsert_row(&flow);
+        }
+        self.detail_maximized = false;
+        self.select_flow(Some(id));
+        self.revealed_flow = Some(id);
+        self.scroll_to_flow = Some(id);
+        self.rebuild_visible();
+    }
+
     /// Returns the full [`Flow`] snapshot for the currently selected flow.
     pub fn selected_flow_data(&self) -> Option<Arc<Flow>> {
         self.selected_flow.and_then(|id| self.runtime.get(id))
@@ -737,6 +778,10 @@ impl AppViewModel {
         let Some(flow) = self.runtime.get(id) else {
             return;
         };
+        if self.detail_cache.flow_id != Some(id) {
+            self.detail_cache.req_rendered = None;
+            self.detail_cache.resp_rendered = None;
+        }
         self.detail_cache.flow_id = Some(id);
         let Flow::Http(http) = flow.as_ref() else {
             self.detail_cache.req_rendered = None;
@@ -763,6 +808,7 @@ impl AppViewModel {
             bytes.to_vec()
         } else {
             self.detail_cache.resp_rendered = None;
+            self.clear_pending_plugin_view(true);
             Vec::new()
         };
 
@@ -816,14 +862,26 @@ impl AppViewModel {
         };
         let rendered = match plugin_view {
             Some(key) => {
+                let slot = if for_response {
+                    &mut self.detail_cache.resp_rendered
+                } else {
+                    &mut self.detail_cache.req_rendered
+                };
+                if slot.as_ref().is_some_and(|(view, _)| *view != key) {
+                    *slot = None;
+                }
                 let content_type = content_type.unwrap_or_default().to_owned();
                 self.render_plugin_view(for_response, key, bytes.to_vec(), content_type);
-                None
+                return;
             }
-            None => self
-                .runtime
-                .render_content(Some(chosen), bytes, content_type, grpc)
-                .ok(),
+            None => {
+                let rendered = self
+                    .runtime
+                    .render_content(Some(chosen), bytes, content_type, grpc)
+                    .ok();
+                self.clear_pending_plugin_view(for_response);
+                rendered
+            }
         };
         if for_response {
             self.detail_cache.resp_rendered = rendered;
@@ -1073,6 +1131,9 @@ impl AppViewModel {
 
     /// Switches top-level workspace page, refreshing backing snapshots as needed.
     pub fn set_active_page(&mut self, page: ActivePage) {
+        if page != ActivePage::PluginTool {
+            self.close_plugin_tool();
+        }
         let reopening_about = self.active_page != page
             && page == ActivePage::Settings
             && self.settings_category == SettingsCategory::About;
@@ -1090,7 +1151,7 @@ impl AppViewModel {
                 self.refresh_system_state();
             }
             ActivePage::Plugins => self.refresh_plugins(),
-            ActivePage::Flows => {}
+            ActivePage::Flows | ActivePage::PluginTool => {}
         }
         if reopening_about {
             self.check_for_update();

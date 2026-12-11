@@ -324,17 +324,24 @@ impl MitmoraApp {
                         views::settings::show_settings_content(ui, &mut self.vm, &tokens);
                     });
             }
-            ActivePage::Capture | ActivePage::Plugins => {
+            ActivePage::Capture | ActivePage::Plugins | ActivePage::PluginTool => {
                 egui::CentralPanel::default()
                     .frame(Frame::new().fill(tokens.bg_canvas))
                     .show(ctx, |ui| {
-                        views::workspace::show_workspace_page(ui, &mut self.vm, &tokens)
+                        if self.vm.active_page == ActivePage::PluginTool {
+                            views::plugin_tool::show(ui, &mut self.vm, &tokens);
+                        } else {
+                            views::workspace::show_workspace_page(ui, &mut self.vm, &tokens);
+                        }
                     });
             }
         }
 
         if self.vm.show_onboarding {
             views::onboarding::show_onboarding(ctx, &mut self.vm, &tokens);
+        } else {
+            views::plugin_jobs::show(ctx, &mut self.vm, &tokens);
+            views::plugin_actions::palette(ctx, &mut self.vm);
         }
         views::notices::show_toasts(ctx, &mut self.vm, &tokens);
         self.dispatch_file_work(ctx);
@@ -420,6 +427,15 @@ impl MitmoraApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let palette = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+        if !self.vm.plugin_contributions.actions.is_empty()
+            && ctx.input_mut(|input| input.consume_shortcut(&palette))
+        {
+            self.vm.plugin_tasks.palette = Some(String::new());
+        }
+        if self.vm.plugin_tasks.palette.is_some() {
+            return;
+        }
         if ctx.wants_keyboard_input() {
             return;
         }

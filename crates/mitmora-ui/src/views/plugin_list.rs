@@ -29,6 +29,7 @@ enum ListAction {
     Details(PluginId),
     ClearLogs(PluginId),
     Uninstall(PluginId),
+    Settings(String),
 }
 
 /// Card listing every plugin known to the host.
@@ -71,6 +72,17 @@ pub(crate) fn show_installed_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
                 if let Some(next) = plugin_details(ui, plugin, &ctx) {
                     action = Some(next);
                 }
+                for page in vm
+                    .plugin_contributions
+                    .settings_pages
+                    .iter()
+                    .filter(|page| page.plugin == plugin.id)
+                {
+                    let label = format!("{} {}", icons::GEAR_SIX, page.title);
+                    if subtle_button(ui, &label, false, tokens).clicked() {
+                        action = Some(ListAction::Settings(page.key.clone()));
+                    }
+                }
             }
         }
         if vm.plugins.is_empty() {
@@ -83,6 +95,7 @@ pub(crate) fn show_installed_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
         Some(ListAction::Details(id)) => vm.toggle_plugin_details(&id),
         Some(ListAction::ClearLogs(id)) => vm.clear_plugin_logs_from_ui(&id),
         Some(ListAction::Uninstall(id)) => vm.request_uninstall(&id),
+        Some(ListAction::Settings(key)) => vm.open_plugin_tool(&key),
         None => {}
     }
 }

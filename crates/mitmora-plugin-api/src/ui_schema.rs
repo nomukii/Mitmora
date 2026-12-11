@@ -53,6 +53,28 @@ pub enum UiNode {
         /// Callback identifier passed back to the plugin.
         action: String,
     },
+    /// Inputs submitted together to one callback.
+    Form {
+        /// Stable identity of the form on its surface.
+        id: String,
+        /// Editable values.
+        fields: Vec<FormField>,
+        /// Submit button text.
+        label: String,
+        /// Callback identifier.
+        action: String,
+    },
+    /// Rows that can dispatch a callback with their stable value.
+    ActionTable {
+        /// Column headings, with an optional empty heading for the action.
+        columns: Vec<String>,
+        /// Rows to display.
+        rows: Vec<ActionRow>,
+        /// Label of each row's button.
+        label: String,
+        /// Callback identifier.
+        action: String,
+    },
     /// Horizontal divider line.
     Divider,
     /// Vertical stack of child nodes.
@@ -65,6 +87,59 @@ pub enum UiNode {
         /// Child nodes in left-to-right order.
         children: Vec<UiNode>,
     },
+}
+
+/// A labeled input in a plugin form.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormField {
+    /// Key in the submitted values.
+    pub id: String,
+    /// The label for this control.
+    pub label: String,
+    /// Control and its initial value.
+    #[serde(flatten)]
+    pub control: FormControl,
+}
+
+/// Controls supported in a plugin form.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum FormControl {
+    /// A single line of text.
+    Text {
+        /// Initial text.
+        value: String,
+    },
+    /// A boolean checkbox.
+    Checkbox {
+        /// Initial checked state.
+        value: bool,
+    },
+    /// A selection among named options.
+    Select {
+        /// Initial option value.
+        value: String,
+        /// Available options.
+        options: Vec<SelectOption>,
+    },
+}
+
+/// An option in a plugin form.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SelectOption {
+    /// The value sent to the plugin.
+    pub value: String,
+    /// The text shown to the user.
+    pub label: String,
+}
+
+/// A row in an interactive table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionRow {
+    /// Data cells.
+    pub cells: Vec<String>,
+    /// Stable value sent to the action as `values.row`.
+    pub value: String,
 }
 
 /// Semantic text/badge color tone mapped to active theme tokens.

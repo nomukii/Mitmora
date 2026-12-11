@@ -5,15 +5,13 @@
 //! The client configuration (with its private key) is shown as a QR code and offered for
 //! copying, never rendered as text.
 
-use egui::{
-    Color32, Margin, Popup, PopupCloseBehavior, Rect, RichText, ScrollArea, Sense, TextEdit,
-    TextWrapMode, Ui, WidgetInfo, WidgetText, WidgetType, vec2,
-};
+use egui::{Color32, Margin, RichText, Sense, TextEdit, Ui, vec2};
 use egui_phosphor::regular as icons;
 use mitmora_runtime::{ModeState, ModeStatus};
 
 use crate::model::{AppViewModel, CaptureKind, QrMatrix, WireGuardBind};
 use crate::theme::DesignTokens;
+use crate::views::dropdown::drop_down;
 use crate::views::process_picker::show_process_picker;
 use crate::views::system::badge;
 use crate::views::widgets::{
@@ -132,30 +130,21 @@ fn bind_row(
         |ui| title_block(ui, &vm.i18n.t("capture-wg-bind"), None, "", tokens),
         |ui| {
             let selected = bind.map_or_else(|| vm.i18n.t("capture-wg-no-bind"), label);
-            let max_height = ui.spacing().combo_height;
-            drop_down(
-                ui,
-                "capture_wg_bind",
-                selected,
-                170.0,
-                max_height,
-                |_| {},
-                |ui| {
-                    let choices = vm
-                        .system
-                        .lan_addresses
-                        .iter()
-                        .map(|ip| WireGuardBind::Lan(*ip));
-                    for choice in choices.chain([WireGuardBind::AllInterfaces]) {
-                        if ui
-                            .selectable_value(&mut chosen, Some(choice), label(choice))
-                            .clicked()
-                        {
-                            ui.close();
-                        }
+            drop_down(ui, "capture_wg_bind", selected, 170.0, |ui| {
+                let choices = vm
+                    .system
+                    .lan_addresses
+                    .iter()
+                    .map(|ip| WireGuardBind::Lan(*ip));
+                for choice in choices.chain([WireGuardBind::AllInterfaces]) {
+                    if ui
+                        .selectable_value(&mut chosen, Some(choice), label(choice))
+                        .clicked()
+                    {
+                        ui.close();
                     }
-                },
-            );
+                }
+            });
         },
     );
     chosen
@@ -325,60 +314,6 @@ fn local_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) -> Opti
     let action = status_row(ui, vm, CaptureKind::Local, tokens);
     notice(ui, vm, CaptureKind::Local, tokens);
     action
-}
-
-/// A combo-box-like drop-down: a fixed `header` above a scrolling list of `rows`.
-///
-/// `egui::ComboBox` is not used on purpose. Its popup is an `Area` whose content is laid out
-/// inside the size the area had on the previous frame, and its built-in `ScrollArea` never
-/// grows past that. A list that is empty (loading) or short when the popup first opens, or
-/// when it is reopened, would stay that short and show a row or two of a longer list. Here
-/// the list viewport is sized from `max_height` and the room beside `anchor` every frame, and
-/// still shrinks to fit short lists.
-fn drop_down<R>(
-    ui: &mut Ui,
-    id_salt: &str,
-    selected_text: impl Into<WidgetText>,
-    width: f32,
-    max_height: f32,
-    header: impl FnOnce(&mut Ui),
-    rows: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    let selected_text = selected_text.into();
-    let info_text = selected_text.text().to_owned();
-    let button = ui.add(
-        egui::Button::new(selected_text)
-            .right_text(icons::CARET_DOWN)
-            .min_size(vec2(width, 0.0)),
-    );
-    button.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, ui.is_enabled(), &info_text));
-    let anchor = button.rect;
-    Popup::menu(&button)
-        .id(ui.make_persistent_id(id_salt).with("popup"))
-        .width(anchor.width())
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(ui.available_width());
-            ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-            header(ui);
-            let height = list_height(ui, anchor, max_height);
-            ScrollArea::vertical()
-                .max_height(height)
-                .min_scrolled_height(height)
-                .show(ui, rows)
-                .inner
-        })
-        .map(|shown| shown.inner)
-}
-
-/// Height of a drop-down's list viewport: `max_height`, limited so the whole popup fits on the
-/// roomier side (below or above) of `anchor` within the visible window.
-fn list_height(ui: &Ui, anchor: Rect, max_height: f32) -> f32 {
-    let window = ui.ctx().content_rect();
-    let room = (window.bottom() - anchor.bottom()).max(anchor.top() - window.top());
-    let header = ui.cursor().top() - ui.min_rect().top();
-    let chrome = ui.spacing().menu_margin.sum().y + 2.0 * ui.visuals().window_stroke.width;
-    max_height.min(room - header - chrome).max(0.0)
 }
 
 fn notice(ui: &mut Ui, vm: &AppViewModel, kind: CaptureKind, tokens: &DesignTokens) {

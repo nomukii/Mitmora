@@ -27,7 +27,7 @@ pub use body::{MAX_SCRIPT_BODY_BYTES, ScriptBody};
 pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
 pub use bus::{BusEvent, MessageBus};
 pub use dispatch::FlowHookAddon;
-pub use flows::{MAX_EXPORTED_FLOWS, MAX_LISTED_FLOWS, PluginFlowSource};
+pub use flows::{FlowBodies, MAX_EXPORTED_FLOWS, MAX_LISTED_FLOWS, PluginFlowSource};
 pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
 pub use package::{
     InstallPreview, InstallTrust, InstalledPlugin, PackageError, inspect_archive,

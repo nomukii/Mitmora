@@ -11,6 +11,18 @@ pub const MAX_LISTED_FLOWS: usize = 1000;
 /// Most flows `mitmora.flows.har` exports in one call.
 pub const MAX_EXPORTED_FLOWS: usize = 1000;
 
+/// Which decoded message bodies to include in a flow snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FlowBodies {
+    /// Include both request and response bodies.
+    #[default]
+    All,
+    /// Include the request body.
+    Request,
+    /// Include metadata and headers only.
+    None,
+}
+
 /// Captured flows as plugins see them.
 pub trait PluginFlowSource: Send + Sync {
     /// Summaries (id, type, method, URL, status, content type, size, time) of the newest
@@ -20,7 +32,7 @@ pub trait PluginFlowSource: Send + Sync {
 
     /// One flow in full: request and response with headers and decoded bodies, or `None`
     /// if there is no flow with that id.
-    fn get(&self, id: &str) -> Result<Option<Value>, String>;
+    fn get(&self, id: &str, bodies: FlowBodies) -> Result<Option<Value>, String>;
 
     /// The HTTP flows among `ids` as a HAR 1.2 document (decoded bodies).
     fn har(&self, ids: &[String]) -> Result<String, String>;
@@ -69,7 +81,12 @@ fn call(source: &dyn PluginFlowSource, op: &str, args: &Value) -> Result<Value, 
         }
         "get" => {
             let id = args.get("id").and_then(Value::as_str).unwrap_or_default();
-            source.get(id).map(Option::unwrap_or_default)
+            let bodies = match args.get("body").and_then(Value::as_str) {
+                Some("none") => FlowBodies::None,
+                Some("request") => FlowBodies::Request,
+                _ => FlowBodies::All,
+            };
+            source.get(id, bodies).map(Option::unwrap_or_default)
         }
         "har" => {
             let ids: Vec<String> = args

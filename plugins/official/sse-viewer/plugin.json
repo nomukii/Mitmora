@@ -12,9 +12,9 @@
       {
         "id": "events",
         "name": "Events",
-        "contentTypes": ["text/event-stream", "application/x-ndjson", "application/jsonl"]
+        "contentTypes": ["text/event-stream", "application/x-ndjson", "application/ndjson", "application/jsonl"]
       }
     ],
-    "mitmora.flowDetailTab": [{ "id": "llm", "title": "LLM" }]
+    "mitmora.flowDetailTab": [{ "id": "llm", "title": "LLM", "live": true }]
   }
 }

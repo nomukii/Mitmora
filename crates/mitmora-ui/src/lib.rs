@@ -32,7 +32,7 @@ pub use model::{
     FlowSelection, HarScope, HostList, HostSort, InstallPathKind, McpController, McpStatus,
     NoopMcpController, PLUGIN_VIEW_PREFIX, PendingInstall, PickedFiles, PluginActionItem,
     PluginContentView, PluginContributions, PluginDetailTab, PluginNotice, PluginPage, PluginTab,
-    PluginTask, PluginTheme, ProcessGroup, ProcessPicker, ProcessTarget, QuickFilter,
+    PluginTask, PluginTheme, PluginTool, ProcessGroup, ProcessPicker, ProcessTarget, QuickFilter,
     SettingsCategory, SortDirection, SystemNotice, SystemState, ThemeChoice, Toast, ToastLevel,
     Toasts, UpdateState, WireGuardBind,
 };

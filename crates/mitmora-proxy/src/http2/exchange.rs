@@ -17,7 +17,7 @@ use mitmora_proto::http2::{request_from_h2, response_to_h2};
 use super::announced;
 use super::body::{H2Body, H2Sink};
 use super::servers::{ResponseBody, Sent, Servers};
-use crate::body::{BodyLimits, BodySink, PendingBody, Received, RelayError, receive};
+use crate::body::{BodyLimits, BodySink, LiveResponse, PendingBody, Received, RelayError, receive};
 use crate::clock::now;
 use crate::http1::{Destination, Failure, SERVER_NAME};
 use crate::server::Context;
@@ -185,15 +185,22 @@ impl Stream {
         flow.response = Some(response);
         self.connection.context.addons.response_headers(flow).await;
         Failure::unless_killed(flow)?;
+        let connection = Arc::clone(&self.connection);
+        let preview = LiveResponse::new(flow, &connection.context.addons);
         let Some(response) = flow.response.as_mut() else {
             return Err(Failure::respond(502, "An addon removed the response."));
         };
         let length = body.announced_length(response);
-        let received = receive(&mut body, length, response.stream, limits)
-            .await
-            .map_err(|error| {
-                Failure::respond(502, format!("Cannot read HTTP response body: {error}"))
-            })?;
+        let received = receive(
+            &mut body,
+            length,
+            response.stream || preview.is_some(),
+            limits,
+        )
+        .await
+        .map_err(|error| {
+            Failure::respond(502, format!("Cannot read HTTP response body: {error}"))
+        })?;
         let streamed = match received {
             Received::Complete { body, trailers } => {
                 response.body = body.into();
@@ -202,7 +209,8 @@ impl Stream {
             }
             Received::Streaming(pending) => {
                 response.stream = true;
-                let relayed = self.stream_response(response, pending, &mut body, limits);
+                let relayed =
+                    self.stream_response(response, pending, &mut body, limits, preview.as_ref());
                 let relayed = relayed.await?;
                 response.body = relayed.body;
                 response.trailers = relayed.trailers;
@@ -219,9 +227,12 @@ impl Stream {
         pending: PendingBody,
         body: &mut ResponseBody,
         limits: BodyLimits,
+        preview: Option<&LiveResponse<'_>>,
     ) -> Result<crate::body::Relayed, Failure> {
         let stream = self.send_head(response, false)?;
-        let relayed = pending.relay(body, &mut H2Sink::new(stream), limits).await;
+        let relayed = pending
+            .relay_response(body, &mut H2Sink::new(stream), limits, preview)
+            .await;
         relayed.map_err(|error| match error {
             RelayError::Read(error) => {
                 Failure::silent(format!("Server connection failed: {error}"))

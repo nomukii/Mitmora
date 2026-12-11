@@ -21,6 +21,7 @@ use crate::views::widgets::{
 
 /// Minimum width the URL column keeps before lower-priority columns are hidden.
 const URL_MIN_WIDTH: f32 = 180.0;
+const PLUGIN_COLUMN_WIDTH: f32 = 134.0;
 
 /// Columns hidden first (left to right) when the table is too narrow to show them all.
 const DROP_PRIORITY: [FlowColumnId; 5] = [
@@ -64,11 +65,15 @@ pub(crate) fn fit_columns(
 
 /// Renders either the onboarding empty state or the virtual-scrolled flow table.
 pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    crate::views::plugin_columns::filter_bar(ui, vm, tokens);
     if vm.rows.is_empty() {
         show_empty_state(ui, vm, tokens);
         return;
     }
     if vm.visible.is_empty() {
+        if vm.plugin_tasks.columns.filter_pending() {
+            return;
+        }
         ui.add_space((ui.available_height() * 0.35).max(24.0));
         ui.vertical_centered(|ui| {
             ui.label(
@@ -89,19 +94,48 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
         .collect();
     let spacing = ui.spacing().item_spacing.x;
     let available = ui.available_width();
-    let active_columns = fit_columns(&visible, available, spacing);
+    let mut active_columns = fit_columns(&visible, available, spacing);
+    let mut plugin_columns = Vec::new();
+    let mut table_width = available;
+    for column in &vm.plugin_contributions.columns {
+        if vm.plugin_tasks.columns.hidden.contains(&column.key) {
+            continue;
+        }
+        let remaining = table_width - PLUGIN_COLUMN_WIDTH - spacing;
+        let fitted = fit_columns(&visible, remaining, spacing);
+        if required_width(&fitted, spacing) > remaining {
+            break;
+        }
+        table_width = remaining;
+        active_columns = fitted;
+        plugin_columns.push((column.key.clone(), column.title.clone()));
+    }
 
     let mut sort_clicked: Option<FlowColumnId> = None;
     let mut clicked: Option<(FlowId, ClickModifiers)> = None;
     let mut context_action: Option<(FlowId, RowAction)> = None;
+    let mut filter = None;
+    let mut drawn = Vec::new();
 
     let mut builder = TableBuilder::new(ui)
-        .id_salt(("flow_table", active_columns.len()))
+        .id_salt((
+            "flow_table",
+            &active_columns,
+            plugin_columns
+                .iter()
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>(),
+        ))
         .striped(true)
         .resizable(true)
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .sense(Sense::click());
 
+    if let Some(id) = vm.scroll_to_flow.take()
+        && let Some(row) = vm.visible.iter().position(|&index| vm.rows[index].id == id)
+    {
+        builder = builder.scroll_to_row(row, Some(egui::Align::Center));
+    }
     for &col in &active_columns {
         builder = builder.column(match col {
             FlowColumnId::Url => Column::remainder().at_least(URL_MIN_WIDTH).clip(true),
@@ -109,6 +143,13 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                 .at_least(36.0)
                 .clip(true),
         });
+    }
+    for _ in &plugin_columns {
+        builder = builder.column(
+            Column::initial(PLUGIN_COLUMN_WIDTH)
+                .at_least(60.0)
+                .clip(true),
+        );
     }
 
     let sort_col = vm.sort_column;
@@ -162,6 +203,15 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                     });
                 });
             }
+            for (key, title) in &plugin_columns {
+                header.col(|ui| {
+                    ui.menu_button(title, |ui| {
+                        if let Some(query) = crate::views::plugin_columns::input(ui, vm, key) {
+                            filter = Some((key.clone(), query));
+                        }
+                    });
+                });
+            }
         })
         .body(|body| {
             body.rows(28.0, row_count, |mut row_ui| {
@@ -173,6 +223,9 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                     return;
                 };
                 let id = row.id;
+                if !plugin_columns.is_empty() {
+                    drawn.push(id);
+                }
                 let in_selection = vm.selection.contains(id);
                 row_ui.set_selected(in_selection || selected_id == Some(id));
 
@@ -231,6 +284,14 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                         }
                     });
                 }
+                for (key, _) in &plugin_columns {
+                    row_ui.col(|ui| {
+                        if let Some(value) = vm.plugin_tasks.columns.value(key, id) {
+                            ui.add(egui::Label::new(value).truncate())
+                                .on_hover_text(value);
+                        }
+                    });
+                }
 
                 let resp = row_ui.response();
                 if resp.clicked() {
@@ -253,6 +314,12 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
             });
         });
 
+    for (key, _) in &plugin_columns {
+        vm.request_plugin_column(key, drawn.iter().copied());
+    }
+    if let Some((key, query)) = filter {
+        vm.set_plugin_column_filter(key, query);
+    }
     if let Some(col) = sort_clicked {
         vm.toggle_sort(col);
     }

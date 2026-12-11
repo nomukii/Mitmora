@@ -43,6 +43,7 @@ pub use mitmora_platform::{
     WindowsInstallation, install_windows_msi, wait_for_update_process, windows_installation,
 };
 pub use mitmora_plugin_api::{Action as PluginAction, Text as PluginText, Version};
+pub use mitmora_plugin_api::{ActionRow, FormControl, FormField};
 pub use plugins::catalog::{CatalogPlugin, PluginCatalog, RepositoryFailure};
 /// The official registry enabled by the desktop application.
 pub const OFFICIAL_PLUGIN_REPOSITORY: &str =

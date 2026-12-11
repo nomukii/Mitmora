@@ -1,4 +1,20 @@
 app-title = Mitmora
+plugin-flow-unavailable = This flow is no longer available.
+plugin-action-search = Search plugin actions
+plugin-action-no-results = No matching actions
+plugin-jobs = Background tasks
+plugin-job-cancel = Cancel task
+plugin-job-cancelling = Cancelling…
+plugin-job-cancelled = Cancelled
+plugin-job-finished = Finished
+plugin-job-results = Results
+plugin-job-interrupted = The task stopped before it finished.
+plugin-job-limit = Too many background tasks are running.
+plugin-job-item-limit = A task needs between 1 and 500 items.
+plugin-columns = Plugin columns
+plugin-column-filter = Filter column
+plugin-column-apply = Apply filter
+plugin-column-clear = Clear column filter
 
 nav-flows = Traffic
 nav-capture = Capture

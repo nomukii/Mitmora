@@ -27,11 +27,20 @@
       },
       "groups": [
         "FlowContextMenu",
-        "FlowDetailToolbar"
-      ]
+        "FlowDetailToolbar",
+        "MainToolbar"
+      ],
+      "requiresSelection": true
     }
   ],
   "extensions": {
+    "mitmora.toolWindow": [
+      {
+        "id": "redactedHar",
+        "title": { "key": "redact-export-tool", "default": "Redacted HAR" },
+        "icon": "shield"
+      }
+    ],
     "mitmora.locale": [
       {
         "code": "zh-CN",

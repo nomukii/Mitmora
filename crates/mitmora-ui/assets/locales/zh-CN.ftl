@@ -1,4 +1,20 @@
 app-title = Mitmora
+plugin-flow-unavailable = 这条流量已不存在。
+plugin-action-search = 搜索插件动作
+plugin-action-no-results = 没有匹配的动作
+plugin-jobs = 后台任务
+plugin-job-cancel = 取消任务
+plugin-job-cancelling = 正在取消…
+plugin-job-cancelled = 已取消
+plugin-job-finished = 已完成
+plugin-job-results = 结果
+plugin-job-interrupted = 任务在完成前中断了。
+plugin-job-limit = 同时运行的后台任务过多。
+plugin-job-item-limit = 一个任务需要包含 1 至 500 项。
+plugin-columns = 插件列
+plugin-column-filter = 筛选此列
+plugin-column-apply = 应用筛选
+plugin-column-clear = 清除列筛选
 
 nav-flows = 抓包流量
 nav-capture = 抓包方式

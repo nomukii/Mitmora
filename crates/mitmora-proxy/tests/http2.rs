@@ -30,6 +30,7 @@ struct Reply {
     status: u16,
     body: Bytes,
     trailers: Option<HeaderMap>,
+    content_type: Option<&'static str>,
 }
 
 impl Reply {
@@ -38,6 +39,7 @@ impl Reply {
             status: 200,
             body: body.into(),
             trailers: None,
+            content_type: None,
         }
     }
 }
@@ -105,10 +107,11 @@ async fn answer(
         respond.send_reset(h2::Reason::INTERNAL_ERROR);
         return;
     };
-    let head = http::Response::builder()
-        .status(reply.status)
-        .body(())
-        .unwrap();
+    let mut head = http::Response::builder().status(reply.status);
+    if let Some(value) = reply.content_type {
+        head = head.header(http::header::CONTENT_TYPE, value);
+    }
+    let head = head.body(()).unwrap();
     let mut stream = respond.send_response(head, false).unwrap();
     stream
         .send_data(reply.body, reply.trailers.is_none())
@@ -339,6 +342,46 @@ async fn large_bodies_are_streamed_both_ways() {
     assert!(matches!(&flow.request.body, Body::Truncated { size, .. } if *size == 200 * 1024));
     assert!(matches!(&response.body, Body::Truncated { prefix, size }
         if *size == LARGE as u64 && prefix.len() == 64 * 1024));
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn tiny_http2_event_stream_publishes_a_live_preview() {
+    struct Observe(tokio::sync::mpsc::UnboundedSender<(bool, Body)>);
+    #[async_trait]
+    impl Addon for Observe {
+        fn name(&self) -> &str {
+            "observe_preview"
+        }
+        fn response_body_progress(&self, flow: &HttpFlow, body: Body) {
+            self.0.send((flow.live, body)).unwrap();
+        }
+    }
+
+    let server_ca = authority("test server CA");
+    let handler: Handler = Arc::new(|_, _| {
+        Some(Reply {
+            content_type: Some("text/event-stream"),
+            ..Reply::ok("data: hello\n\n")
+        })
+    });
+    let upstream = H2Upstream::start(handler, &server_ca).await;
+    let (updates, mut views) = tokio::sync::mpsc::unbounded_channel();
+    let options = Options {
+        stream_large_bodies: None,
+        ..Options::default()
+    };
+    let (proxy, roots) =
+        intercepting_proxy(options, vec![Arc::new(Observe(updates))], &server_ca).await;
+    let client = h2_client(&proxy, upstream.port, roots).await;
+    let request = Request::get("https://localhost/events").body(()).unwrap();
+    let fetched = fetch(&client, request, b"").await;
+    let (live, prefix) = tokio::time::timeout(std::time::Duration::from_secs(2), views.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(live);
+    assert_eq!(prefix.as_bytes(), fetched.body.as_ref());
     proxy.shutdown().await;
 }
 

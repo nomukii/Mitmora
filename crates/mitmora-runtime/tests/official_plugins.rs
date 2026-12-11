@@ -80,9 +80,17 @@ fn strings(value: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
-    let names = ["token-decoder", "graphql", "redact-export", "sse-viewer"];
+    let names = [
+        "token-decoder",
+        "graphql",
+        "redact-export",
+        "sse-viewer",
+        "flow-compare",
+    ];
+    let plugin_data = tempfile::tempdir().unwrap();
     let runtime = Runtime::build(RuntimeConfig {
         dev_plugin_dirs: names.iter().map(|name| official(name)).collect(),
+        plugin_data_dir: Some(plugin_data.path().to_owned()),
         ..RuntimeConfig::default()
     })
     .unwrap();
@@ -171,6 +179,40 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
         view["lines"][0]["spans"][0],
         json!({"kind": "keyword", "text": "query"})
     );
+    let operation = call(
+        "com.mitmora.graphql",
+        "flowColumn",
+        "operation",
+        json!({"flowIds": [graphql, tokens], "locale": "en"}),
+    )
+    .await;
+    assert_eq!(operation, json!(["GetUser", null]));
+
+    let settings = call(
+        "com.mitmora.flow-compare",
+        "uiRender",
+        "preferences",
+        json!({"settingsPageId": "preferences", "flowIds": [], "locale": "en"}),
+    )
+    .await;
+    assert_eq!(settings["fields"][0]["value"], true);
+    call(
+        "com.mitmora.flow-compare",
+        "action",
+        "savePreferences",
+        json!({"settingsPageId": "preferences", "flowIds": [], "locale": "en",
+            "values": {"showDelta": false}}),
+    )
+    .await;
+    let view = call(
+        "com.mitmora.flow-compare",
+        "uiRender",
+        "compare",
+        json!({"toolWindowId": "compare", "flowIds": [graphql, tokens], "locale": "en"}),
+    )
+    .await;
+    assert_eq!(view["children"][0]["rows"].as_array().unwrap().len(), 2);
+    assert!(!strings(&view).contains(&"Δ time (ms)".to_owned()));
 
     // Redacted export: no secret survives, the rest of the exchange does.
     let secret_jwt = jwt(&json!({"sub": "leak"}));
@@ -191,11 +233,59 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
         ],
         response_body: &response_body,
     }));
-    let exported = call(
+    let context = json!({
+        "flowIds": [redact], "locale": "en", "toolWindowId": "redactedHar",
+        "values": {"scope": "selected"}
+    });
+    let launch = call(
         "com.mitmora.redact-export",
         "action",
         "exportRedacted",
-        json!({"flowIds": [redact], "locale": "en"}),
+        context.clone(),
+    )
+    .await;
+    assert_eq!(
+        launch["navigate"],
+        json!({"type": "tool", "id": "redactedHar"})
+    );
+    let preview = call(
+        "com.mitmora.redact-export",
+        "action",
+        "previewRedacted",
+        context.clone(),
+    )
+    .await;
+    assert!(preview.get("saveFile").is_none());
+    let items = preview["job"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let item = call(
+        "com.mitmora.redact-export",
+        "jobStep",
+        "redactEntry",
+        json!({"item": items[0], "index": 0, "context": context}),
+    )
+    .await;
+    call(
+        "com.mitmora.redact-export",
+        "jobFinish",
+        "preparePreview",
+        json!({"context": context, "results": [item["value"]]}),
+    )
+    .await;
+    let view = call(
+        "com.mitmora.redact-export",
+        "uiRender",
+        "redactedHar",
+        context.clone(),
+    )
+    .await;
+    let shown = strings(&view).join("\n");
+    assert!(shown.contains("[REDACTED]") && !shown.contains("q-secret"));
+    let exported = call(
+        "com.mitmora.redact-export",
+        "action",
+        "savePreview",
+        context,
     )
     .await;
     let file = exported["saveFile"]["text"].as_str().unwrap();
@@ -228,8 +318,8 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
     let empty = call(
         "com.mitmora.redact-export",
         "action",
-        "exportRedacted",
-        json!({"flowIds": [], "locale": "zh-CN"}),
+        "previewRedacted",
+        json!({"flowIds": [], "locale": "zh-CN", "values": {"scope": "selected"}}),
     )
     .await;
     assert_eq!(empty["notify"], "没有可导出的 HTTP 流量");

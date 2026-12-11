@@ -1,7 +1,7 @@
 //! Actions and action groups (FR-PLUG-005): commands that the interface places in menus,
 //! toolbars and context menus, can bind to shortcuts and finds in the action search.
 //!
-//! Like IntelliJ's `AnAction`, an action is declared once and added to any number of groups.
+//! An action is declared once and can appear in any number of groups.
 //! Plugins add actions to the core groups ([`CORE_ACTION_GROUPS`]) and to their own groups.
 
 use std::fmt;
@@ -40,6 +40,9 @@ pub struct Action {
     /// Ids of the groups the action is added to: core groups or the plugin's own.
     #[serde(default)]
     pub groups: Vec<String>,
+    /// Whether the action requires one or more selected flows.
+    #[serde(default)]
+    pub requires_selection: bool,
     /// The default shortcut; keymaps can change it.
     #[serde(default)]
     pub shortcut: Option<Shortcut>,

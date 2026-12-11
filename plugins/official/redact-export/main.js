@@ -139,17 +139,111 @@ function redactHar(har) {
   return hits.count;
 }
 
-mitmora.onAction("exportRedacted", (context) => {
-  const t = text(context.locale);
-  const har = JSON.parse(mitmora.flows.har(context.flowIds || []));
-  const entries = (har.log && har.log.entries) || [];
-  if (entries.length === 0) return { notify: t.none };
-  const count = redactHar(har);
+function saveResult(har, count, locale) {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
   return {
     saveFile: { name: "mitmora-redacted-" + stamp + ".har", text: JSON.stringify(har, null, 2) },
-    notify: t.done(count),
+    notify: text(locale).done(count),
   };
+}
+
+const RECENT_LIMIT = 50;
+let preview;
+let pendingPreview = 0;
+let nextPreview = 0;
+
+mitmora.onAction("exportRedacted", () => ({ navigate: { type: "tool", id: "redactedHar" } }));
+
+mitmora.onAction("previewRedacted", (context) => {
+  const settings = context.values || {};
+  const ids = settings.scope === "selected"
+    ? context.flowIds.slice(0, 500)
+    : mitmora.flows.list("~http", Number(settings.scope) || RECENT_LIMIT).map((flow) => flow.id);
+  if (!ids.length) return { notify: text(context.locale).none };
+  preview = undefined;
+  pendingPreview = ++nextPreview;
+  return {
+    job: {
+      label: isChinese(context) ? "预览脱敏 HAR" : "Preview redacted HAR",
+      step: "redactEntry",
+      items: ids.map((id) => ({ id, preview: pendingPreview })),
+      finish: "preparePreview",
+    },
+  };
+});
+
+mitmora.onJobStep("redactEntry", ({ item, context }) => {
+  const har = JSON.parse(mitmora.flows.har([item.id]));
+  const entry = (har.log && har.log.entries || [])[0];
+  if (!entry) return {};
+  const hits = counter();
+  redactEntry(entry, hits);
+  return {
+    summary: entry.request.method + " " + entry.request.url + " · " + text(context.locale).done(hits.count),
+    value: { entry, hits: hits.count, preview: item.preview },
+  };
+});
+
+mitmora.onJobFinish("preparePreview", ({ context, results }) => {
+  const rows = results.filter(Boolean);
+  if (!rows.length) return { notify: text(context.locale).none };
+  if (rows[0].preview !== pendingPreview) return {};
+  preview = {
+    ids: JSON.stringify(context.flowIds),
+    scope: context.values.scope,
+    rows,
+    count: rows.reduce((sum, row) => sum + row.hits, 0),
+  };
+  return {};
+});
+
+mitmora.onAction("savePreview", (context) => {
+  if (!preview || preview.ids !== JSON.stringify(context.flowIds)) return {};
+  const sample = JSON.parse(mitmora.flows.har([]));
+  sample.log.entries = preview.rows.map((row) => row.entry);
+  return saveResult(sample, preview.count, context.locale);
+});
+
+function isChinese(context) {
+  return text(context.locale) === TEXT.zh;
+}
+
+mitmora.onUiRender("redactedHar", (context) => {
+  const zh = isChinese(context);
+  const count = context.flowIds.length;
+  const options = [];
+  if (count) {
+    options.push({
+      value: "selected",
+      label: zh ? "所选流量（" + Math.min(count, 500) + "）" : "Selected flows (" + Math.min(count, 500) + ")",
+    });
+  }
+  for (const limit of [10, RECENT_LIMIT, 200]) options.push({
+    value: String(limit),
+    label: zh ? "最近 " + limit + " 条 HTTP 流量" : "Latest " + limit + " HTTP flows",
+  });
+  const current = preview && preview.ids === JSON.stringify(context.flowIds) ? preview : undefined;
+  const children = [{
+    type: "form", id: "scope", label: zh ? "预览脱敏结果" : "Preview redaction",
+    action: "previewRedacted", fields: [{
+      id: "scope", label: zh ? "导出范围" : "Export scope", type: "select",
+      value: current ? current.scope : options[0].value, options,
+    }],
+  }];
+  if (current) {
+    children.push({ type: "divider" });
+    const scope = options.find((option) => option.value === current.scope);
+    const summary = [scope && scope.label, text(context.locale).done(current.count)].filter(Boolean);
+    children.push({ type: "text", text: summary.join(" · ") });
+    children.push({
+      type: "table", columns: ["HTTP", "URL", zh ? "已脱敏字段" : "Redacted values"],
+      rows: current.rows.map(({ entry, hits }) => [
+        entry.request.method, entry.request.url, String(hits),
+      ]),
+    });
+    children.push({ type: "button", label: zh ? "保存 HAR…" : "Save HAR…", action: "savePreview" });
+  }
+  return { type: "column", children };
 });
 
 // MCP tool `redact_har`: lets agents redact a HAR before sharing it.

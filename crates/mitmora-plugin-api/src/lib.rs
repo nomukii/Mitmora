@@ -4,8 +4,7 @@
 //! permissions, compatibility ranges, declarative UI component schema, theme tokens and keymaps,
 //! plus descriptor parsing and validation. Pure data, no IO (ADR-0010).
 //!
-//! The model follows the IntelliJ Platform plugin system: the core defines extension points and
-//! nearly every feature, built-in or third-party, is an extension.
+//! Built-in and external plugins use the same extension points.
 //!
 //! See `docs/ARCHITECTURE.md` for the layering rules this crate follows.
 #![forbid(unsafe_code)]
@@ -40,4 +39,4 @@ pub use repository::{PluginUpdate, RepositoryIndex, RepositoryPlugin};
 pub use resources::{KeymapDecl, KeymapFile, LocaleDecl, ThemeDecl};
 pub use rule::{RuleAction, RuleDecl};
 pub use semver::{Version, VersionReq};
-pub use ui_schema::{TextTone, UiNode};
+pub use ui_schema::{ActionRow, FormControl, FormField, SelectOption, TextTone, UiNode};

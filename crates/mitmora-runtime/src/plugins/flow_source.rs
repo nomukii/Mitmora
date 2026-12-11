@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mitmora_filter::Filter;
 use mitmora_model::{Body, Flow, FlowId, Headers, HttpFlow};
-use mitmora_plugins::{PluginFlowSource, ScriptBody};
+use mitmora_plugins::{FlowBodies, PluginFlowSource, ScriptBody};
 use mitmora_store::FlowStore;
 use serde_json::{Value, json};
 
@@ -33,11 +33,11 @@ impl PluginFlowSource for RuntimeFlowSource {
         Ok(flows)
     }
 
-    fn get(&self, id: &str) -> Result<Option<Value>, String> {
+    fn get(&self, id: &str, bodies: FlowBodies) -> Result<Option<Value>, String> {
         let Ok(id) = id.parse::<FlowId>() else {
             return Ok(None);
         };
-        Ok(self.store.get(id).map(|flow| self.detail(&flow)))
+        Ok(self.store.get(id).map(|flow| self.detail(&flow, bodies)))
     }
 
     fn har(&self, ids: &[String]) -> Result<String, String> {
@@ -63,6 +63,8 @@ fn summary(flow: &Flow) -> Value {
                 "contentType": response.and_then(|r| r.headers.get_str("content-type")),
                 "size": response.map_or(http.request.body.size(), |r| r.body.size()),
                 "timestamp": http.timestamp_created,
+                "durationMs": http.request.timestamp_start.zip(response.and_then(|r| r.timestamp_end))
+                    .map(|(start, end)| ((end - start) * 1000.0).max(0.0)),
                 "mark": http.marked,
                 "comment": http.comment,
                 "error": http.error.as_ref().map(|e| &e.msg),
@@ -76,12 +78,12 @@ fn summary(flow: &Flow) -> Value {
 }
 
 impl RuntimeFlowSource {
-    fn detail(&self, flow: &Flow) -> Value {
+    fn detail(&self, flow: &Flow, bodies: FlowBodies) -> Value {
         let Flow::Http(http) = flow else {
             return summary(flow);
         };
         let mut detail = summary(flow);
-        detail["request"] = self.request(http);
+        detail["request"] = self.request(http, bodies != FlowBodies::None);
         detail["response"] = http.response.as_ref().map_or(Value::Null, |response| {
             let mut value = json!({
                 "statusCode": response.status_code,
@@ -90,13 +92,15 @@ impl RuntimeFlowSource {
                 "headers": header_pairs(&response.headers),
                 "bodySize": response.body.size(),
             });
-            self.attach_body(&mut value, &response.headers, &response.body);
+            if bodies == FlowBodies::All {
+                self.attach_body(&mut value, &response.headers, &response.body);
+            }
             value
         });
         detail
     }
 
-    fn request(&self, http: &HttpFlow) -> Value {
+    fn request(&self, http: &HttpFlow, include_body: bool) -> Value {
         let request = &http.request;
         let mut value = json!({
             "method": request.method_str(),
@@ -105,7 +109,9 @@ impl RuntimeFlowSource {
             "headers": header_pairs(&request.headers),
             "bodySize": request.body.size(),
         });
-        self.attach_body(&mut value, &request.headers, &request.body);
+        if include_body {
+            self.attach_body(&mut value, &request.headers, &request.body);
+        }
         value
     }
 

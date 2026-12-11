@@ -88,6 +88,15 @@ function describe(op) {
   };
 }
 
+mitmora.onFlowColumn("operation", ({ flowIds, locale }) => flowIds.map((id) => {
+  const flow = mitmora.flows.get(id, { body: "request" });
+  if (!flow) return null;
+  const list = operations(flow);
+  return list.length
+    ? list.map((op) => describe(op).name || text(locale).anonymous).join(", ")
+    : null;
+}));
+
 function limit(value, t) {
   return value.length > MAX_CODE ? value.slice(0, MAX_CODE) + "\n" + t.truncated : value;
 }

@@ -7,9 +7,26 @@
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use mitmora_runtime::{TextTone, UiNode};
+use serde_json::{Map, Value, json};
 
 use crate::theme::DesignTokens;
 use crate::views::widgets::{pill_badge, split_row, subtle_button};
+
+mod form;
+
+pub(crate) struct UiEvent {
+    pub(crate) action: String,
+    pub(crate) values: Map<String, Value>,
+}
+
+impl UiEvent {
+    fn new(action: &str, values: Map<String, Value>) -> Self {
+        Self {
+            action: action.to_owned(),
+            values,
+        }
+    }
+}
 
 /// Deepest nesting of `column` / `row` nodes rendered; deeper children are skipped.
 pub(crate) const MAX_DEPTH: usize = 16;
@@ -24,6 +41,15 @@ pub fn render_ui_node(
     tokens: &DesignTokens,
     mut on_action: impl FnMut(&str),
 ) {
+    render_plugin_interaction(ui, node, tokens, |event| on_action(&event.action));
+}
+
+pub(crate) fn render_plugin_interaction(
+    ui: &mut Ui,
+    node: &UiNode,
+    tokens: &DesignTokens,
+    mut on_action: impl FnMut(UiEvent),
+) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
         render(ui, node, tokens, &mut on_action, 0);
     });
@@ -33,7 +59,7 @@ fn render(
     ui: &mut Ui,
     node: &UiNode,
     tokens: &DesignTokens,
-    on_action: &mut dyn FnMut(&str),
+    on_action: &mut dyn FnMut(UiEvent),
     depth: usize,
 ) {
     match node {
@@ -49,7 +75,35 @@ fn render(
         }
         UiNode::Button { label, action } => {
             if subtle_button(ui, label, false, tokens).clicked() {
-                on_action(action);
+                on_action(UiEvent::new(action, Map::new()));
+            }
+        }
+        UiNode::Form {
+            id,
+            fields,
+            label,
+            action,
+        } => {
+            if let Some(values) = form::show(ui, id, fields, label, tokens) {
+                on_action(UiEvent::new(action, values));
+            }
+        }
+        UiNode::ActionTable {
+            columns,
+            rows,
+            label,
+            action,
+        } => {
+            if let Some(layout) = table_header(ui, columns, tokens) {
+                for row in rows.iter().take(MAX_TABLE_ROWS) {
+                    if table_row(ui, &row.cells, layout, tokens, Some(label)) {
+                        on_action(UiEvent::new(
+                            action,
+                            Map::from_iter([("row".into(), json!(row.value))]),
+                        ));
+                    }
+                }
+                table_footer(ui, rows.len(), tokens);
             }
         }
         UiNode::Divider => divider(ui, tokens),
@@ -148,20 +202,34 @@ fn key_values(ui: &mut Ui, rows: &[(String, String)], tokens: &DesignTokens) {
 }
 
 fn table(ui: &mut Ui, columns: &[String], rows: &[Vec<String>], tokens: &DesignTokens) {
-    if columns.is_empty() {
+    let Some(layout) = table_header(ui, columns, tokens) else {
         return;
-    }
-    let cell_width = ui.available_width() / columns.len() as f32;
-    let layout = TableLayout {
-        count: columns.len(),
-        cell_width,
     };
-    table_row(ui, columns, layout, tokens, true);
-    divider(ui, tokens);
     for row in rows.iter().take(MAX_TABLE_ROWS) {
-        table_row(ui, row, layout, tokens, false);
+        table_row(ui, row, layout, tokens, None);
     }
-    if rows.len() > MAX_TABLE_ROWS {
+    table_footer(ui, rows.len(), tokens);
+}
+
+fn table_header(ui: &mut Ui, columns: &[String], tokens: &DesignTokens) -> Option<TableLayout> {
+    let count = columns.len().min(16);
+    if count == 0 {
+        return None;
+    }
+    let layout = TableLayout {
+        count,
+        cell_width: ui.available_width() / count as f32,
+    };
+    ui.scope(|ui| {
+        ui.visuals_mut().override_text_color = Some(tokens.text_muted);
+        table_row(ui, columns, layout, tokens, None);
+    });
+    divider(ui, tokens);
+    Some(layout)
+}
+
+fn table_footer(ui: &mut Ui, len: usize, tokens: &DesignTokens) {
+    if len > MAX_TABLE_ROWS {
         ui.label(RichText::new("…").color(tokens.text_muted));
     }
 }
@@ -180,9 +248,10 @@ fn table_row(
     cells: &[String],
     layout: TableLayout,
     tokens: &DesignTokens,
-    head: bool,
-) {
+    button: Option<&str>,
+) -> bool {
     let cell_width = layout.cell_width;
+    let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for idx in 0..layout.count {
@@ -192,17 +261,24 @@ fn table_row(
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.set_width(cell_width);
-                    let mut rich = RichText::new(text).size(12.5);
-                    rich = if head {
-                        rich.strong().color(tokens.text_muted)
+                    if let Some(label) = button.filter(|_| idx + 1 == layout.count) {
+                        clicked |= ui.add(egui::Button::new(label).truncate()).clicked();
                     } else {
-                        rich.color(tokens.text_primary)
-                    };
-                    ui.add(egui::Label::new(rich).truncate());
+                        let color = ui
+                            .visuals()
+                            .override_text_color
+                            .unwrap_or(tokens.text_primary);
+                        ui.add(
+                            egui::Label::new(RichText::new(text).size(12.5).color(color))
+                                .truncate(),
+                        )
+                        .on_hover_text(text);
+                    }
                 },
             );
         }
     });
+    clicked
 }
 
 fn divider(ui: &mut Ui, tokens: &DesignTokens) {

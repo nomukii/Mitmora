@@ -144,7 +144,7 @@ All notable changes to this project are documented in this file. It is generated
 - Add ADR-0001 to ADR-0005 and mark milestone M0 done
 - **adr**: Switch to a native egui UI with MCP as the external interface (ADR-0009)
 - **roadmap**: Move MCP server from M8 to M5 alongside the native UI
-- **adr**: Add IntelliJ-style plugin system (ADR-0010) and plugin crate skeletons
+- **adr**: Define plugin extension points (ADR-0010) and add plugin crate skeletons
 - Document HTTPS interception and complete M2
 - **adr**: Record M5 egui backend, font, IME and tray spike
 - Document M8 capture, the Windows capture helper ADR and manual tests

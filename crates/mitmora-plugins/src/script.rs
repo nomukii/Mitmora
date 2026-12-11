@@ -393,7 +393,9 @@ const BOOTSTRAP_JS: &str = r#"
       list: function(filter, limit) {
         return __flows("list", { filter: filter == null ? null : String(filter), limit: limit });
       },
-      get: function(id) { return __flows("get", { id: String(id) }); },
+      get: function(id, options) {
+        return __flows("get", { id: String(id), body: options && options.body });
+      },
       har: function(ids) { return __flows("har", { ids: Array.prototype.map.call(ids || [], String) }); },
     },
     clipboard: {
@@ -412,6 +414,9 @@ const BOOTSTRAP_JS: &str = r#"
     onCodeGenerator: function(id, fn) { __reg("codeGenerator", String(id), fn); },
     onAction: function(id, fn) { __reg("action", String(id), fn); },
     onUiRender: function(id, fn) { __reg("uiRender", String(id), fn); },
+    onFlowColumn: function(id, fn) { __reg("flowColumn", String(id), fn); },
+    onJobStep: function(id, fn) { __reg("jobStep", String(id), fn); },
+    onJobFinish: function(id, fn) { __reg("jobFinish", String(id), fn); },
     onMcpTool: function(id, fn) { __reg("mcpTool", String(id), fn); },
     onMcpPrompt: function(id, fn) { __reg("mcpPrompt", String(id), fn); },
     onMcpResource: function(id, fn) { __reg("mcpResource", String(id), fn); },

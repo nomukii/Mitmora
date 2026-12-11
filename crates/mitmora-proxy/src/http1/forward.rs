@@ -11,7 +11,9 @@ use super::request::Failure;
 use super::transfer::{Http1Body, Http1Sink, announced_length};
 use super::upstream::Upstream;
 use super::{Delivery, Destination, Session, reusable};
-use crate::body::{BodyLimits, PendingBody, ReadError, Received, RelayError, receive};
+use crate::body::{
+    BodyLimits, LiveResponse, PendingBody, ReadError, Received, RelayError, receive,
+};
 use crate::clock::now;
 
 /// Why a round trip to the upstream server failed.
@@ -154,6 +156,7 @@ impl Session {
         flow.response = Some(response);
         self.context.addons.response_headers(flow).await;
         Failure::unless_killed(flow).map_err(RoundTripError::Failed)?;
+        let preview = LiveResponse::new(flow, &self.context.addons);
         let Some(response) = flow.response.as_mut() else {
             return Err(bad_gateway("An addon removed the response.".to_owned()));
         };
@@ -170,14 +173,19 @@ impl Session {
             decoder: &mut decoder,
             streaming: false,
         };
-        let received = receive(&mut source, announced_length(size), response.stream, limits)
-            .await
-            .map_err(|error| match error {
-                ReadError::TooLarge => {
-                    bad_gateway("Response body exceeds the body_size_limit option.".to_owned())
-                }
-                other => bad_gateway(format!("Cannot read HTTP response body: {other}")),
-            })?;
+        let received = receive(
+            &mut source,
+            announced_length(size),
+            response.stream || preview.is_some(),
+            limits,
+        )
+        .await
+        .map_err(|error| match error {
+            ReadError::TooLarge => {
+                bad_gateway("Response body exceeds the body_size_limit option.".to_owned())
+            }
+            other => bad_gateway(format!("Cannot read HTTP response body: {other}")),
+        })?;
         let delivery = match received {
             Received::Complete { body, trailers } => {
                 response.body = body.into();
@@ -195,7 +203,9 @@ impl Session {
                         size,
                     };
                     source.streaming = true;
-                    pending.relay(&mut source, &mut sink, limits).await
+                    pending
+                        .relay_response(&mut source, &mut sink, limits, preview.as_ref())
+                        .await
                 };
                 let relayed = relayed.await.map_err(|error| {
                     let message = match error {

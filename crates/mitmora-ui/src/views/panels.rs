@@ -29,6 +29,7 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
             page_button(ui, vm, tokens, rail_left, page, icon, key);
             ui.add_space(4.0);
         }
+        show_plugin_tools(ui, vm, tokens, rail_left);
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.add_space(10.0);
@@ -80,6 +81,52 @@ pub(crate) fn show_activity_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
             }
         });
     });
+}
+
+fn show_plugin_tools(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens, rail_left: f32) {
+    let height = ui.available_height() - 160.0; // Keep Settings, theme and language in view.
+    if vm.plugin_contributions.tools.is_empty() || height < NAV_BUTTON {
+        return;
+    }
+    let active = vm.active_plugin_tool().map(|tool| tool.key.as_str());
+    let mut clicked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("plugin-tool-navigation")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                for tool in &vm.plugin_contributions.tools {
+                    let selected = active == Some(tool.key.as_str());
+                    let nav = NavButton {
+                        icon: match tool.icon.as_deref() {
+                            Some("chart") => icons::CHART_BAR,
+                            Some("code") => icons::CODE,
+                            Some("shield") => icons::SHIELD_CHECK,
+                            Some("stream") => icons::WAVEFORM,
+                            Some("search") => icons::MAGNIFYING_GLASS,
+                            _ => icons::WRENCH,
+                        },
+                        label: &tool.title,
+                        active: selected,
+                        rail_left,
+                    };
+                    if ui
+                        .push_id(&tool.key, |ui| nav.show(ui, tokens))
+                        .inner
+                        .clicked()
+                        && !selected
+                    {
+                        clicked = Some(tool.key.clone());
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+        });
+    if let Some(key) = clicked {
+        vm.open_plugin_tool(&key);
+    }
 }
 
 fn page_button(
@@ -203,6 +250,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
             if mcp_status_link(ui, vm, tokens).clicked() {
                 vm.open_mcp_settings();
             }
+            crate::views::plugin_jobs::status(ui, vm);
         });
     });
 }
