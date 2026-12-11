@@ -168,7 +168,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
 | FR-MCP-001 | 内置 MCP 服务器（Streamable HTTP，默认 `127.0.0.1:8000/mcp`，可改端口），桌面版界面一键开关、一键复制接入配置；CLI 用 `mitmora run --mcp` 开启 | P0 | M5 |
-| FR-MCP-002 | 工具集与 mitmproxy-MCP `addon.py` 对齐：list/get/count/diff 流量、标记/备注、拦截与放行/丢弃、重放/复制/还原/删除/清空、导入/导出、列出/读取/设置选项 | P0 | M5/M9 |
+| FR-MCP-002 | 工具集与 mitmproxy-MCP `addon.py` 对齐：list/get/count/diff 流量、标记/备注、拦截与放行/丢弃、重放/复制/还原/删除/清空、导入/导出、列出/读取/设置选项。`get_flow` 对 TCP/UDP 返回各条消息内容（文本或 base64），对 DNS 返回解码后的问题与应答记录；`list_flows` 中的 DNS 流量带查询摘要 | P0 | M5/M9 |
 | FR-MCP-003 | 只读模式：只暴露查询类工具 | P0 | M5 |
 | FR-MCP-004 | `set_option` 禁止修改高风险选项（模式、监听地址/端口、证书目录、`ignore_hosts`/`allow_hosts`） | P0 | M5 |
 | FR-MCP-005 | 访问令牌：默认开启，接入配置里自带令牌；可在设置中关闭（关闭时界面提示风险）。原为“可选访问令牌 P1”，按 ADR-0009 提升 | P0 | M5 |

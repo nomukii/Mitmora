@@ -338,20 +338,6 @@ impl DatagramRecorder {
     }
 }
 
-/// Decodes the first DNS question and, for responses, the response code for display.
-pub fn dns_message_summary(packet: &[u8]) -> Option<String> {
-    use hickory_proto::op::{Message, MessageType};
-
-    let message = Message::from_vec(packet).ok()?;
-    let question = message.queries.first()?;
-    let mut summary = format!("{} {}", question.name(), question.query_type());
-    if message.message_type == MessageType::Response {
-        use std::fmt::Write as _;
-        let _ = write!(summary, " · {}", message.response_code);
-    }
-    Some(summary)
-}
-
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

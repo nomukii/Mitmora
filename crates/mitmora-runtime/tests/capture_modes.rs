@@ -12,7 +12,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use mitmora_model::Flow;
-use mitmora_runtime::{FlowService, ModeService, Runtime, RuntimeConfig, dns_message_summary};
+use mitmora_runtime::{
+    DnsAnswer, FlowService, ModeService, Runtime, RuntimeConfig, decode_dns, dns_message_summary,
+};
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
 
@@ -94,6 +96,34 @@ fn dns_preview_decodes_question_and_type() {
         Some("test.invalid. A")
     );
     assert!(dns_message_summary(&query[..12]).is_none());
+}
+
+#[test]
+fn dns_responses_decode_their_answers() {
+    use hickory_proto::op::{Message, OpCode, Query};
+    use hickory_proto::rr::{Name, RData, Record, RecordType, rdata::A};
+
+    let name = Name::from_ascii("mitmora.com.").unwrap();
+    let mut message = Message::response(7, OpCode::Query);
+    message.add_query(Query::query(name.clone(), RecordType::A));
+    message.add_answer(Record::from_rdata(
+        name,
+        300,
+        RData::A(A::new(192, 0, 2, 7)),
+    ));
+    let packet = decode_dns(&message.to_vec().unwrap()).unwrap();
+
+    assert_eq!(packet.summary(), "mitmora.com. A · No Error");
+    assert_eq!(packet.response_code.as_deref(), Some("No Error"));
+    assert_eq!(
+        packet.answers,
+        [DnsAnswer {
+            name: "mitmora.com.".into(),
+            record_type: "A".into(),
+            ttl: 300,
+            data: "192.0.2.7".into(),
+        }]
+    );
 }
 
 #[tokio::test]

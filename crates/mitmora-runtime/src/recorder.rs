@@ -140,6 +140,12 @@ impl Addon for StoreRecorder {
         self.record(Flow::Http(flow.clone()), false);
     }
 
+    /// Recorded so a streamed download shows its status and headers while the body is
+    /// still arriving, not only once it is complete.
+    async fn response_headers(&self, flow: &mut HttpFlow) {
+        self.record(Flow::Http(flow.clone()), false);
+    }
+
     async fn response(&self, flow: &mut HttpFlow) {
         self.record(Flow::Http(flow.clone()), flow.websocket.is_none());
     }
@@ -177,7 +183,8 @@ impl Addon for StoreRecorder {
 mod tests {
     use std::net::SocketAddr;
 
-    use mitmora_model::{ClientConn, ServerConn, TcpMessage};
+    use bytes::Bytes;
+    use mitmora_model::{Body, ClientConn, Headers, Request, Response, ServerConn, TcpMessage};
     use mitmora_store::StoreLimits;
 
     use super::*;
@@ -203,6 +210,41 @@ mod tests {
         assert_eq!(store.len(), 1);
         let stored = store.get(flow.id).unwrap();
         assert!(matches!(&*stored, Flow::Tcp(tcp) if tcp.messages.len() == 1));
+    }
+
+    #[tokio::test]
+    async fn a_response_head_is_stored_before_its_body_arrives() {
+        let store = Arc::new(FlowStore::new(StoreLimits::default()));
+        let failures = Arc::new(TlsFailureLog::default());
+        let recorder = StoreRecorder::new(Arc::clone(&store), MessageBus::new(), failures);
+        let address = SocketAddr::from(([127, 0, 0, 1], 1));
+        let request = Request {
+            host: "downloads.mitmora.com".into(),
+            port: 443,
+            method: Bytes::from_static(b"GET"),
+            scheme: Bytes::from_static(b"https"),
+            authority: Bytes::new(),
+            path: Bytes::from_static(b"/large.bin"),
+            http_version: Bytes::from_static(b"HTTP/2.0"),
+            headers: Headers::new(),
+            body: Body::Empty,
+            trailers: None,
+            stream: false,
+            timestamp_start: Some(0.0),
+            timestamp_end: Some(0.0),
+        };
+        let client = ClientConn::new(address, address, 0.0);
+        let mut flow = HttpFlow::new(client, ServerConn::new(None), request, 0.0);
+        recorder.request(&mut flow).await;
+        flow.response = Some(Response::new(206, Headers::new(), Body::Empty));
+        recorder.response_headers(&mut flow).await;
+
+        let stored = store.get(flow.id).unwrap();
+        let Flow::Http(stored) = &*stored else {
+            panic!("expected an HTTP flow");
+        };
+        assert!(stored.live);
+        assert_eq!(stored.response.as_ref().map(|r| r.status_code), Some(206));
     }
 
     #[tokio::test]
