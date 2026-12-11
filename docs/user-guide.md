@@ -30,6 +30,8 @@ Windows x64 用户可以直接运行便携版 `Mitmora_*_x64-portable.exe`，或
 
 CLI 用户可以运行 `mitmora run --mcp --mcp-show-config`，启动时会在标准输出显示客户端配置。部署脚本也可用 `--mcp-token` 指定已管理的令牌。查询和导出用只读模式即可，导入或修改流量需要可写模式。
 
+会话在服务运行期间不会因空闲而过期，智能体隔很久再调用也无需重新连接。
+
 ## 保存或离线读取抓包
 
 桌面版可导出选中、筛选或全部 HTTP 流量为 HAR，也可拖入 HAR 文件。命令行的 `mitmora run -w capture.mitm` 会逐条保存已完成的流量，`mitmora run -r capture.mitm` 可离线读取。
