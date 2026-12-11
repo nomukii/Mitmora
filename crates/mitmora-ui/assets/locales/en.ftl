@@ -27,8 +27,8 @@ toolbar-resume-all = Resume all
 toolbar-clear = Clear
 toolbar-pause = Pause
 toolbar-resume-capture = Resume
-toolbar-filter-placeholder = Filter expression, e.g. ~m POST & ~c 200
-toolbar-search-placeholder = Search URL / headers / body…
+toolbar-search-placeholder = Search, or start with ~ for a filter
+toolbar-search-tip = Plain text searches URLs, headers and bodies; text starting with ~ is a mitmproxy filter expression, e.g. ~m POST & ~c 200 (Ctrl+F)
 toolbar-settings = Settings
 toolbar-mcp = MCP
 toolbar-theme-light = Light
@@ -46,14 +46,12 @@ quick-err = Errors
 
 col-index = #
 col-method = Method
-col-host = Host
-col-path = Path
+col-url = URL
 col-status = Status
 col-type = Type
 col-size = Size
 col-duration = Time
 col-time = Started
-col-mark = Mark
 
 empty-title = Waiting for traffic
 empty-subtitle = Point your system, browser or phone HTTP/HTTPS proxy at the address below and requests will appear here live
@@ -97,9 +95,6 @@ tls-fail-summary = Client TLS handshake failed for { $count ->
     [one] 1 host
    *[other] { $count } hosts
 }
-tls-fail-latest = Latest: { $host }
-tls-fail-expand = Details
-tls-fail-collapse = Hide
 tls-fail-dismiss-all = Dismiss all
 tls-fail-ignored = Added to ignore_hosts: { $pattern }
 intercept-resumed-all = Resumed { $count ->
@@ -466,11 +461,11 @@ hosts-sort-recent = Recent
 hosts-sort-name = Name
 hosts-sort-tip = Sort by recent activity or by name
 flows-delete-selected = Delete { $count } selected
-detail-tab-exchange = Request / Response
 detail-maximize = Maximize details (Esc to restore)
 detail-restore = Restore
 detail-close = Close details
-har-menu = HAR
+har-menu = More
+toolbar-query-expression = Filter expression
 har-export-selected = Export { $count } selected as HAR…
 har-export-filtered = Export { $count } filtered as HAR…
 har-export-all = Export all { $count } as HAR…

@@ -68,11 +68,11 @@ fn fake_host(path: PathBuf) -> Arc<FakeDialogHost> {
     })
 }
 
-/// Left-most node labelled `text` (host list before the table's Host column).
+/// Left-most node labelled `text`, or ending with it (a path in the table's URL column).
 fn leftmost(harness: &Harness<'static, MitmoraApp>, text: &str) -> egui::Rect {
     collect_items(harness)
         .into_iter()
-        .filter(|item| item.text == text)
+        .filter(|item| item.text == text || item.text.ends_with(text))
         .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
         .unwrap_or_else(|| panic!("no node labelled {text:?}"))
         .rect
@@ -252,7 +252,7 @@ fn maximized_detail_hides_the_table_until_escape() {
     harness.run_steps(3);
     let i18n = &harness.state().vm.i18n;
     let [overview, path, hosts] =
-        ["detail-tab-overview", "col-path", "hosts-all"].map(|key| i18n.t(key));
+        ["detail-tab-overview", "col-url", "hosts-all"].map(|key| i18n.t(key));
     let has = |harness: &Harness<'static, MitmoraApp>, text: &str| {
         collect_items(harness).iter().any(|item| item.text == text)
     };

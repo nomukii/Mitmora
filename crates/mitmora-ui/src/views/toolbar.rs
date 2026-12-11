@@ -1,8 +1,7 @@
-//! Top toolbar for the Flows workspace.
-//!
-//! Row 1: capture pill, interception controls, clear; right-aligned system proxy pill and
-//! proxy address.
-//! Row 2: flexible filter expression field, search field and segmented quick filters.
+//! Top toolbar for the Flows workspace, one row when the window is wide enough:
+//! capture, interception and clear · the search box (plain text searches, `~…` filters) ·
+//! quick filters · TLS failure badge · system proxy and its address · more (HAR).
+//! Narrower windows move the search box and quick filters to a second row.
 //! Every control shares [`CONTROL_HEIGHT`] so baselines align at any window width.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, TextEdit, Ui, vec2};
@@ -12,28 +11,51 @@ use mitmora_runtime::FlowService;
 use crate::extensions::UiActionId;
 use crate::model::{AppViewModel, HarScope, QuickFilter};
 use crate::theme::DesignTokens;
-use crate::views::system;
 use crate::views::widgets::{CONTROL_HEIGHT, capture_pill_button, subtle_button};
+use crate::views::{notices, system};
 
-/// Renders the two-row toolbar above the traffic split view.
+/// Toolbar width from which everything fits in one row.
+const ONE_ROW_WIDTH: f32 = 1320.0;
+/// Width of the intercept filter field, shown while interception is on.
+const INTERCEPT_FIELD_WIDTH: f32 = 180.0;
+/// Narrowest the search box gets.
+const QUERY_MIN_WIDTH: f32 = 200.0;
+
+/// Renders the toolbar above the traffic split view.
 pub(crate) fn show_toolbar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    let intercept_field =
+        vm.runtime().is_intercept_active() || !vm.intercept_filter_text.is_empty();
+    let needed = ONE_ROW_WIDTH
+        + if intercept_field {
+            INTERCEPT_FIELD_WIDTH
+        } else {
+            0.0
+        };
+    let one_row = ui.available_width() >= needed;
     let row = vec2(ui.available_width(), CONTROL_HEIGHT);
     ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         show_capture_controls(ui, vm, tokens);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            show_more_menu(ui, vm, tokens);
             show_proxy_address(ui, vm, tokens);
             system::show_proxy_pill(ui, vm, tokens);
+            notices::show_tls_failure_badge(ui, vm, tokens);
+            if one_row {
+                show_quick_filters(ui, vm, tokens);
+                show_query_field(ui, vm, tokens);
+            }
         });
     });
-    ui.add_space(8.0);
-    let row = vec2(ui.available_width(), CONTROL_HEIGHT);
-    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        show_quick_filters(ui, vm, tokens);
-        show_search_field(ui, vm, tokens);
-        show_filter_field(ui, vm, tokens);
-    });
+    if !one_row {
+        ui.add_space(8.0);
+        let row = vec2(ui.available_width(), CONTROL_HEIGHT);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            show_quick_filters(ui, vm, tokens);
+            show_query_field(ui, vm, tokens);
+        });
+    }
     if let Some(err) = &vm.filter_error {
         ui.add_space(4.0);
         ui.label(
@@ -102,7 +124,7 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
     if intercept_on || !vm.intercept_filter_text.is_empty() {
         let resp = ui.add(
             TextEdit::singleline(&mut vm.intercept_filter_text)
-                .desired_width(180.0)
+                .desired_width(INTERCEPT_FIELD_WIDTH)
                 .min_size(vec2(0.0, CONTROL_HEIGHT))
                 .margin(Margin::symmetric(8, 5))
                 .hint_text(vm.i18n.t("intercept-filter")),
@@ -119,16 +141,15 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
     if subtle_button(ui, &clear, false, tokens).clicked() {
         vm.dispatch_action(UiActionId::ClearFlows);
     }
-    show_har_menu(ui, vm, tokens);
 }
 
-/// HAR export (selected / filtered / all) and import menu.
-fn show_har_menu(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+/// "More" menu: HAR export (selected / filtered / all) and import.
+fn show_more_menu(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let busy = vm.files.busy();
     let icon = if busy {
         icons::HOURGLASS_MEDIUM
     } else {
-        icons::FILE_ARROW_DOWN
+        icons::DOTS_THREE
     };
     let label =
         RichText::new(format!("{icon} {}", vm.i18n.t("har-menu"))).color(tokens.text_primary);
@@ -189,50 +210,43 @@ fn show_proxy_address(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens)
     }
 }
 
-/// Filter expression field; fills whatever width the search box and quick filters leave.
-fn show_filter_field(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
-    let mut buf = vm.filter_text.clone();
-    let width = ui.available_width().max(140.0);
-    let invalid = vm.filter_error.is_some();
+/// The search box; fills the width the other controls leave. Text starting with `~`, `!` or
+/// `(` is a filter expression, shown monospaced (red when invalid).
+fn show_query_field(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    let mut buf = vm.query_text.clone();
+    let expression = vm.query_is_expression();
+    let icon = if expression {
+        icons::FUNNEL_SIMPLE
+    } else {
+        icons::MAGNIFYING_GLASS
+    };
     let mut edit = TextEdit::singleline(&mut buf)
-        .desired_width(width)
+        .desired_width(ui.available_width().max(QUERY_MIN_WIDTH))
         .min_size(vec2(0.0, CONTROL_HEIGHT))
         .margin(Margin::symmetric(8, 5))
-        .font(egui::TextStyle::Monospace)
         .hint_text(format!(
             "{} {}",
-            icons::FUNNEL_SIMPLE,
-            vm.i18n.t("toolbar-filter-placeholder")
+            icons::MAGNIFYING_GLASS,
+            vm.i18n.t("toolbar-search-placeholder")
         ));
-    if invalid {
+    if expression {
+        edit = edit.font(egui::TextStyle::Monospace);
+    }
+    if vm.filter_error.is_some() {
         edit = edit.text_color(tokens.error_fg);
     }
-    let resp = ui.add(edit);
+    let tip = if expression {
+        format!("{icon} {}", vm.i18n.t("toolbar-query-expression"))
+    } else {
+        vm.i18n.t("toolbar-search-tip")
+    };
+    let resp = ui.add(edit).on_hover_text(tip);
     if vm.focus_search_requested {
         resp.request_focus();
         vm.focus_search_requested = false;
     }
     if resp.changed() {
-        vm.set_filter_text(buf);
-    }
-}
-
-fn show_search_field(ui: &mut Ui, vm: &mut AppViewModel, _tokens: &DesignTokens) {
-    let mut buf = vm.search_text.clone();
-    let width = (ui.available_width() * 0.38).clamp(140.0, 220.0);
-    let resp = ui.add(
-        TextEdit::singleline(&mut buf)
-            .desired_width(width)
-            .min_size(vec2(0.0, CONTROL_HEIGHT))
-            .margin(Margin::symmetric(8, 5))
-            .hint_text(format!(
-                "{} {}",
-                icons::MAGNIFYING_GLASS,
-                vm.i18n.t("toolbar-search-placeholder")
-            )),
-    );
-    if resp.changed() {
-        vm.set_search_text(buf);
+        vm.set_query(buf);
     }
 }
 

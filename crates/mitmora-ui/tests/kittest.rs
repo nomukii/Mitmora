@@ -360,7 +360,7 @@ mod layout_geometry {
     }
 
     #[test]
-    fn flows_with_data_show_hosts_left_and_the_detail_below_at_full_width() {
+    fn flows_with_data_show_the_detail_beside_the_table_or_below_it_when_narrow() {
         for size in SIZES {
             let runtime = build_runtime();
             let flow = sample_flow();
@@ -368,53 +368,54 @@ mod layout_geometry {
             runtime.store().upsert(flow);
             let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
             app.vm.select_flow(Some(id));
-            app.vm.detail_tab = mitmora_ui::DetailTabId::Response;
             let t = |key: &str| app.vm.i18n.t(key);
-            let path_header = t("col-path");
+            let url_header = t("col-url");
             let method_header = t("col-method");
             let all_hosts = t("hosts-all");
-            let overview_tab = t("detail-tab-overview");
-            let exchange_tab = t("detail-tab-exchange");
-            let request_title = t("detail-tab-request");
-            let response_title = t("detail-tab-response");
+            let [request_tab, response_tab, overview_tab] = [
+                "detail-tab-request",
+                "detail-tab-response",
+                "detail-tab-overview",
+            ]
+            .map(t);
+            let headers_title = t("detail-headers");
             let items = render_items(app, size);
 
             assert_no_test_content(&items);
             assert_inside_window(&items, size);
             let hosts = find(&items, &all_hosts).rect;
-            let overview = find(&items, &overview_tab).rect;
-            for header in [&method_header, &path_header] {
+            let request = find(&items, &request_tab).rect;
+            let url = find(&items, &url_header).rect;
+            for header in [&method_header, &url_header] {
                 let rect = find(&items, header).rect;
                 assert!(
                     rect.left() >= hosts.right(),
                     "{size:?}: {header:?} overlaps hosts"
                 );
+            }
+            if size.0 >= 1100.0 {
+                // Beside: the table keeps its height, the detail starts right of it.
+                assert!(request.left() >= url.right(), "{size:?}: {request:?}");
+                assert!(request.top() < size.1 / 3.0, "{size:?}: {request:?}");
+            } else {
+                // Below: the detail spans the full width under the table and host list.
+                assert!(request.top() >= url.bottom(), "{size:?}: {request:?}");
                 assert!(
-                    rect.bottom() <= overview.top(),
-                    "{size:?}: {header:?} below detail"
+                    request.left() <= hosts.left() + 16.0,
+                    "{size:?}: {request:?}"
                 );
             }
-            assert!(
-                hosts.bottom() <= overview.top(),
-                "{size:?}: hosts reach into detail"
-            );
-            // The detail spans the full width, starting under the host list.
-            assert!(
-                overview.left() <= hosts.left() + 16.0,
-                "{size:?}: {overview:?}"
-            );
-            // Tabs read left-to-right on one baseline; request and response sit side by side.
-            let exchange = find(&items, &exchange_tab).rect;
-            assert!(exchange.left() >= overview.right());
-            assert!((exchange.center().y - overview.center().y).abs() < 1.0);
-            let request = find(&items, &request_title).rect;
-            let response = find(&items, &response_title).rect;
-            assert!(
-                response.left() >= size.0 / 2.0,
-                "{size:?}: response at {response:?}"
-            );
-            assert!(request.right() <= response.left());
+            // Request and response are separate tabs, opened on the request; the overview
+            // comes last.
+            let response = find(&items, &response_tab).rect;
+            let overview = find(&items, &overview_tab).rect;
+            assert!(request.right() <= response.left() && response.right() <= overview.left());
             assert!((request.center().y - response.center().y).abs() < 1.0);
+            let headers = items
+                .iter()
+                .find(|item| item.text.starts_with(&headers_title))
+                .expect("request headers shown first");
+            assert!(headers.rect.top() > request.bottom());
         }
     }
 

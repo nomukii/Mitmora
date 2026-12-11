@@ -119,6 +119,22 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
     assert!(vm.filter_error.is_some());
     vm.set_filter_text(String::new());
 
+    // One search box: `~…` is a filter expression, anything else a plain search.
+    vm.set_query(" ~c 200".into());
+    assert!(vm.query_is_expression() && vm.search_text.is_empty());
+    assert_eq!(vm.filter_text, " ~c 200");
+    assert_eq!(vm.visible.len(), 1);
+    vm.set_query("!~c 200".into());
+    assert!(vm.query_is_expression() && vm.filter_error.is_none());
+    vm.set_query("~badop".into());
+    assert!(vm.filter_error.is_some());
+    vm.set_query("~c 2".into());
+    vm.set_query("zzz-no-such-flow".into());
+    assert!(!vm.query_is_expression() && vm.filter_text.is_empty());
+    assert!(vm.filter_error.is_none() && vm.visible.is_empty());
+    vm.set_query(String::new());
+    assert_eq!(vm.visible.len(), vm.rows.len());
+
     // Selection, ContentView rendering, mark/comment, diff and cURL export.
     vm.select_flow(Some(id1));
     assert!(vm.detail_cache.resp_rendered.is_some());
