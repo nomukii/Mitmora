@@ -17,6 +17,7 @@ egui_extras.workspace = true
 fluent-bundle.workspace = true
 mitmora-model.workspace = true
 mitmora-runtime.workspace = true
+pulldown-cmark.workspace = true
 qrcode = { version = "0.14", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

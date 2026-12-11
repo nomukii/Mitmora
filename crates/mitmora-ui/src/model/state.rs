@@ -177,8 +177,6 @@ pub enum ActivePage {
     Plugins,
     /// Grouped settings page including the embedded MCP server.
     Settings,
-    /// Application version and updates.
-    About,
 }
 
 /// Left sidebar category inside the Settings page.
@@ -203,6 +201,8 @@ pub enum SettingsCategory {
     Appearance,
     /// Embedded MCP server status and configuration.
     Mcp,
+    /// Application version and software updates.
+    About,
 }
 
 /// Pure view-model driving the native Mitmora UI.
@@ -1023,6 +1023,9 @@ impl AppViewModel {
 
     /// Switches top-level workspace page, refreshing backing snapshots as needed.
     pub fn set_active_page(&mut self, page: ActivePage) {
+        let reopening_about = self.active_page != page
+            && page == ActivePage::Settings
+            && self.settings_category == SettingsCategory::About;
         self.active_page = page;
         self.show_settings = page == ActivePage::Settings;
         match page {
@@ -1037,14 +1040,28 @@ impl AppViewModel {
                 self.refresh_system_state();
             }
             ActivePage::Plugins => self.refresh_plugins(),
-            ActivePage::Flows | ActivePage::About => {}
+            ActivePage::Flows => {}
+        }
+        if reopening_about {
+            self.check_for_update();
+        }
+    }
+
+    /// Selects a Settings category and starts an update check when entering About.
+    pub fn set_settings_category(&mut self, category: SettingsCategory) {
+        let entering_about = self.settings_category != category
+            && category == SettingsCategory::About
+            && self.active_page == ActivePage::Settings;
+        self.settings_category = category;
+        if entering_about {
+            self.check_for_update();
         }
     }
 
     /// Opens the Settings page on the MCP server category (e.g. from the status bar).
     pub fn open_mcp_settings(&mut self) {
         self.settings_search.clear();
-        self.settings_category = SettingsCategory::Mcp;
+        self.set_settings_category(SettingsCategory::Mcp);
         self.set_active_page(ActivePage::Settings);
     }
 

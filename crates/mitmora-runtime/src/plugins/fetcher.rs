@@ -77,8 +77,26 @@ impl RuntimePluginFetcher {
     /// Downloads `url` as bytes, following up to [`MAX_REDIRECTS`] redirects (release assets
     /// are served from a CDN), and fails on non-2xx answers or bodies above `limit` bytes.
     pub(crate) fn get_bytes(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        self.download(url, limit, false, DOWNLOAD_TIMEOUT)
+    }
+
+    /// Downloads an application update over HTTPS, including every CDN redirect.
+    pub(crate) fn get_https_bytes(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        self.download(url, limit, true, Duration::from_secs(300))
+    }
+
+    fn download(
+        &self,
+        url: &str,
+        limit: usize,
+        https_only: bool,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, String> {
         let mut url = url.to_owned();
         for _ in 0..=MAX_REDIRECTS {
+            if https_only && !url.starts_with("https://") {
+                return Err("update download requires HTTPS".to_owned());
+            }
             let response = self.request(
                 PluginFetchRequest {
                     url: url.clone(),
@@ -87,7 +105,7 @@ impl RuntimePluginFetcher {
                     body: None,
                 },
                 limit,
-                DOWNLOAD_TIMEOUT,
+                timeout,
             )?;
             match response.status {
                 200..=299 => return Ok(response.body),

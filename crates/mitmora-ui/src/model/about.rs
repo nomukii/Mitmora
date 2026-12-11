@@ -1,8 +1,6 @@
-//! About page: the application version and the explicit, user-triggered update check.
+//! About settings: the application version and update check.
 //!
-//! Nothing here contacts the network on its own: a check starts only from
-//! [`AppViewModel::check_for_update`], runs on a worker thread and is collected by
-//! [`AppViewModel::poll_about_tasks`].
+//! Checks started on entry or by the user run on a worker thread.
 
 use std::sync::Arc;
 
@@ -30,12 +28,23 @@ pub enum UpdateState {
 
 type CheckResult = Result<ApplicationUpdate, ServiceError>;
 
+#[derive(Debug, Default)]
+enum InstallState {
+    #[default]
+    Idle,
+    Requested(String),
+    Downloading,
+    Failed(&'static str),
+}
+
 /// About page state.
 #[derive(Debug, Default)]
 pub struct AboutPage {
     /// Current update check state.
     pub state: UpdateState,
     pending: Option<oneshot::Receiver<CheckResult>>,
+    pub(crate) installs_available: bool,
+    install: InstallState,
 }
 
 impl AboutPage {
@@ -46,9 +55,10 @@ impl AboutPage {
 
     /// Starts `check` on a worker thread unless one is already running.
     fn start_with(&mut self, check: impl FnOnce() -> CheckResult + Send + 'static) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.installing() {
             return;
         }
+        self.install = InstallState::Idle;
         let (tx, rx) = oneshot::channel();
         let worker = std::thread::Builder::new()
             .name("mitmora-update-check".into())
@@ -93,6 +103,48 @@ impl AboutPage {
                 Some(url)
             }
             _ => None,
+        }
+    }
+
+    pub(crate) fn installing(&self) -> bool {
+        matches!(
+            self.install,
+            InstallState::Requested(_) | InstallState::Downloading
+        )
+    }
+
+    pub(crate) fn install_error(&self) -> Option<&'static str> {
+        match self.install {
+            InstallState::Failed(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn request_install(&mut self) {
+        if self.installs_available
+            && !self.installing()
+            && let UpdateState::Finished(ApplicationUpdate::Available { version, .. }) = &self.state
+        {
+            self.install = InstallState::Requested(version.clone());
+        }
+    }
+
+    pub(crate) fn take_install_request(&mut self) -> Option<String> {
+        if !matches!(self.install, InstallState::Requested(_)) {
+            return None;
+        }
+        match std::mem::replace(&mut self.install, InstallState::Downloading) {
+            InstallState::Requested(version) => Some(version),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn fail_install(&mut self, key: &'static str) {
+        if key == "update-error-changed" {
+            self.state = UpdateState::Failed(key);
+            self.install = InstallState::Idle;
+        } else {
+            self.install = InstallState::Failed(key);
         }
     }
 }
@@ -144,6 +196,7 @@ mod tests {
         ApplicationUpdate::Available {
             version: "1.1.0".into(),
             url: url.into(),
+            notes: None,
         }
     }
 

@@ -23,6 +23,8 @@ mod secret;
 pub mod single_instance;
 pub mod system_proxy;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod window;
 
 pub use cert_trust::{CertTrust, CertTrustStatus, UnsupportedCertTrust, default_cert_trust};
@@ -38,6 +40,10 @@ pub use single_instance::{SingleInstanceGuard, SingleInstanceOutcome};
 pub use system_proxy::{
     DEFAULT_PROXY_BYPASS, ManagedSystemProxy, SystemProxy, SystemProxySnapshot,
     UnsupportedSystemProxy, default_system_proxy, detect_existing_upstream,
+};
+#[cfg(windows)]
+pub use update::{
+    WindowsInstallation, install_windows_msi, wait_for_update_process, windows_installation,
 };
 #[cfg(windows)]
 pub use window::show_native_window;

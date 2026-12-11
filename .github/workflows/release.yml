@@ -43,6 +43,16 @@ jobs:
           $tag = if ($env:GITHUB_EVENT_NAME -eq 'push') { $env:GITHUB_REF_NAME } else { $env:RELEASE_TAG_INPUT }
           if ($tag) {
             cargo xtask verify-version $tag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $version = $tag.Substring(1)
+            $notesPath = "docs/release-notes-$version.md"
+            if (!(Test-Path -LiteralPath $notesPath -PathType Leaf) -or
+                [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw))) {
+              throw "Missing release notes for $tag at $notesPath"
+            }
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "MITMORA_RELEASE_NOTES=$notesPath"
           }
 
       - name: install installer compilers
@@ -109,9 +119,10 @@ jobs:
         run: cargo xtask checksums target/dist
 
       - name: generate draft release notes
+        if: github.event_name == 'push'
         shell: pwsh
         run: |
-          $notes = Get-Content -LiteralPath docs/release-notes-1.0.md -Raw
+          $notes = Get-Content -LiteralPath $env:MITMORA_RELEASE_NOTES -Raw
           $buildStatus = if ($env:MITMORA_SIGN_THUMBPRINT) { '本次 Windows 产物已签名。' } else { '本次 Windows 产物为未签名构建，首次启动可能出现 SmartScreen 提示。' }
           Set-Content -LiteralPath target/dist/RELEASE_NOTES.md -Value "$notes`n$buildStatus" -Encoding utf8NoBOM
 

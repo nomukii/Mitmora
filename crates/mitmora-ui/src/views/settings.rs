@@ -13,13 +13,13 @@ use crate::views::widgets::{
     section_card, sidebar_nav_item, status_dot, title_block, toggle_switch, two_col_row,
     value_chip,
 };
-use crate::views::{appearance, mcp, system};
+use crate::views::{appearance, mcp, system, workspace};
 
 /// Maximum width of the settings card column.
 const COLUMN_WIDTH: f32 = 760.0;
 
 /// Category navigation entries: category, icon, title key and page description key.
-const CATEGORIES: [(SettingsCategory, &str, &str, &str); 9] = [
+const CATEGORIES: [(SettingsCategory, &str, &str, &str); 10] = [
     (
         SettingsCategory::All,
         icons::SQUARES_FOUR,
@@ -74,6 +74,7 @@ const CATEGORIES: [(SettingsCategory, &str, &str, &str); 9] = [
         "mcp-title",
         "mcp-subtitle",
     ),
+    (SettingsCategory::About, icons::INFO, "settings-about", ""),
 ];
 
 /// Option groups rendered as cards, in display order.
@@ -130,7 +131,7 @@ pub(crate) fn show_settings_nav(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
     for (cat, icon, key, _) in CATEGORIES {
         let selected = vm.settings_category == cat;
         if sidebar_nav_item(ui, icon, &vm.i18n.t(key), selected, tokens).clicked() {
-            vm.settings_category = cat;
+            vm.set_settings_category(cat);
         }
     }
 }
@@ -139,7 +140,10 @@ pub(crate) fn show_settings_nav(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
 pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let mut pending_bool: Option<(String, bool)> = None;
     ScrollArea::vertical()
-        .id_salt("settings_scroll")
+        .id_salt((
+            "settings_scroll",
+            vm.settings_category == SettingsCategory::About,
+        ))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(28.0);
@@ -151,7 +155,18 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                     .map_or(("settings-cat-all", "settings-subtitle"), |entry| {
                         (entry.2, entry.3)
                     });
-                page_header(ui, &vm.i18n.t(title_key), &vm.i18n.t(desc_key), tokens);
+                let description = if desc_key.is_empty() {
+                    String::new()
+                } else {
+                    vm.i18n.t(desc_key)
+                };
+                page_header(ui, &vm.i18n.t(title_key), &description, tokens);
+
+                if cat == SettingsCategory::About {
+                    workspace::show_about(ui, vm, tokens);
+                    ui.add_space(32.0);
+                    return;
+                }
 
                 let query = vm.settings_search.trim().to_lowercase();
                 let mut shown = 0usize;

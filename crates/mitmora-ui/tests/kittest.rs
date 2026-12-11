@@ -428,7 +428,7 @@ mod layout_geometry {
             let app = MitmoraApp::new(build_runtime(), Arc::new(NoopMcpController));
             let t = |key: &str| app.vm.i18n.t(key);
             let top = [t("nav-flows"), t("nav-capture"), t("nav-plugins")];
-            let (about, settings) = (t("nav-about"), t("nav-settings"));
+            let (about, settings) = (t("settings-about"), t("nav-settings"));
             let items = render_items(app, size);
 
             // The activity bar spans the full window height, left of the status bar.
@@ -449,13 +449,10 @@ mod layout_geometry {
                     "{size:?}: top pages in order"
                 );
             }
-            let (about, settings) = (on_rail(&about), on_rail(&settings));
+            let settings = on_rail(&settings);
+            assert!(rail.iter().all(|item| item.text != about));
             assert!(
-                about.bottom() <= settings.top(),
-                "About sits right above Settings"
-            );
-            assert!(
-                top[2].bottom() < about.top(),
+                top[2].bottom() < settings.top(),
                 "bottom group stays below the pages"
             );
             let lowest = rail.iter().map(|i| i.rect.bottom()).fold(0.0, f32::max);
@@ -478,6 +475,8 @@ mod layout_geometry {
         app.vm.set_active_page(ActivePage::Settings);
         let t = |key: &str| app.vm.i18n.t(key);
         let gone = [t("settings-capture"), t("settings-plugins")];
+        let about = t("settings-about");
+        let mcp = t("mcp-title");
         let items = render_items(app, (1280.0, 800.0));
         for text in &gone {
             // The activity bar's own entries share these names.
@@ -486,6 +485,13 @@ mod layout_geometry {
                 .any(|item| item.rect.left() >= ACTIVITY_BAR_WIDTH);
             assert!(!in_page, "{text:?} still in Settings");
         }
+        let about = find(&items, &about).rect;
+        assert!(about.left() >= ACTIVITY_BAR_WIDTH && about.right() <= 276.5);
+        let mcp = find_all(&items, &mcp)
+            .into_iter()
+            .find(|item| item.rect.left() >= ACTIVITY_BAR_WIDTH && item.rect.right() <= 276.5)
+            .expect("MCP entry in settings");
+        assert!(mcp.rect.bottom() <= about.top());
     }
 
     #[test]

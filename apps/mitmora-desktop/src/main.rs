@@ -8,6 +8,8 @@
 
 mod dialogs;
 mod tray;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod updater;
 
 use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -129,15 +131,21 @@ struct DesktopShellHost {
     waker: Mutex<Option<WakerFn>>,
     single_instance: Option<Arc<SingleInstanceGuard>>,
     stop_watcher: AtomicBool,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    updater: Option<Arc<updater::Updater>>,
 }
 
 impl DesktopShellHost {
-    fn new(single_instance: Option<Arc<SingleInstanceGuard>>) -> Self {
+    fn new(single_instance: Option<Arc<SingleInstanceGuard>>, runtime: &Arc<Runtime>) -> Self {
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let _ = runtime;
         Self {
             queue: Mutex::new(Vec::new()),
             waker: Mutex::new(None),
             single_instance,
             stop_watcher: AtomicBool::new(false),
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            updater: updater::Updater::new(Arc::clone(runtime)).map(Arc::new),
         }
     }
 
@@ -205,6 +213,38 @@ impl DesktopHost for DesktopShellHost {
         dialogs::pick(request, done);
     }
 
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn supports_application_updates(&self) -> bool {
+        self.updater.is_some()
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn stage_application_update(&self, version: String, done: mitmora_ui::UpdateStaged) {
+        let Some(updater) = self.updater.clone() else {
+            done(Err("update-error-package"));
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("mitmora-update-download".into())
+            .spawn(move || {
+                let result = updater.stage(&version).map_err(|error| {
+                    tracing::warn!(%error, "could not stage application update");
+                    match error
+                        .downcast_ref::<mitmora_runtime::ServiceError>()
+                        .map(|error| error.code)
+                    {
+                        Some("update_changed") => "update-error-changed",
+                        Some("update_integrity") => "update-error-integrity",
+                        Some("update_package") => "update-error-package",
+                        Some("update_rate_limit") => "update-error-rate",
+                        Some("update_network") => "update-error-network",
+                        _ => "update-error-download",
+                    }
+                });
+                done(result);
+            });
+    }
+
     fn needs_polling(&self) -> bool {
         // Tray callbacks and the single-instance watcher call the waker directly, so no idle
         // polling timer is required.
@@ -245,6 +285,10 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> anyhow::Result<()> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if updater::handle_args(&std::env::args_os().collect::<Vec<_>>())? {
+        return Ok(());
+    }
     let args: Vec<String> = std::env::args().collect();
 
     // Support `--version` for smoke tests without launching a GUI window (docs/PACKAGING.md §5).
@@ -327,7 +371,7 @@ fn run() -> anyhow::Result<()> {
     let _bus_bridge = runtime.spawn_plugin_event_bridge();
     tokio_rt.block_on(runtime.start_managed_modes());
 
-    let shell_host = Arc::new(DesktopShellHost::new(single_instance));
+    let shell_host = Arc::new(DesktopShellHost::new(single_instance, &runtime));
     shell_host.spawn_activation_watcher(tokio_rt.handle());
 
     let tray_host = Arc::clone(&shell_host);

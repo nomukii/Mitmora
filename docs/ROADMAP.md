@@ -135,9 +135,9 @@
 
 - [x] [性能基准](benchmarks.md)：延迟、并发、流式吞吐（对照理想中继）、10 万行列表、CLI 启动与单条流量超预算策略 —— NFR-PERF-001~006
 - [ ] 桌面端实测：显示帧率、桌面进程启动与空闲 CPU（需要真实桌面会话，步骤见 [manual-tests.md](manual-tests.md)）
-- [x] 侧栏拆分为抓包流量、抓包方式、插件、关于、设置；「关于」页手动检查 GitHub 正式版本；插件页内置[官方插件仓库](https://github.com/nomukii/Mitmora-Plugins)
+- [x] 侧栏提供抓包流量、抓包方式、插件和设置。「设置 → 关于」在打开时检查正式更新，并显示新版本更新日志；插件页内置[官方插件仓库](https://github.com/nomukii/Mitmora-Plugins)。
 - [x] 七个 fuzz 目标已运行并完成[安全自查](security-review.md)。
-- [x] 已接入可选的 Windows 签名与产物验证，并补齐[发布说明](release-notes-1.0.md)和[用户指南](user-guide.md)。实际签名由发布环境配置证书后执行。
+- [x] 已接入可选的 Windows 签名与产物验证，并补齐[发布说明](release-notes-1.0.0.md)和[用户指南](user-guide.md)。实际签名由发布环境配置证书后执行。
 - [x] 抓包页按窗口宽度放置详情，请求和响应分标签；统一搜索框与过滤输入。
 - [x] [1.0.0 GitHub Release](https://github.com/nomukii/Mitmora/releases/tag/v1.0.0)
 

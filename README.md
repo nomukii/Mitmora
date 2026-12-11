@@ -47,7 +47,7 @@ MCP 服务器选项（桌面版可在「设置 → MCP 服务器」一键开关�
 - TypeScript 类型定义与示例插件位于 `plugins/sdk/` 与 `plugins/examples/`（接口改写脚本、日语语言包、Sunset Dark 主题）。
 - 官方插件仓库：<https://github.com/nomukii/Mitmora-Plugins>，已内置在桌面版的仓库列表中。
 
-桌面版侧栏的「关于」页显示版本号，点击「检查更新」时才会查询 GitHub 的正式版本，不会自动下载或安装。
+桌面版的「设置 → 关于」会自动检查正式更新，也可手动检查。有新版本时可阅读更新日志，并点「更新」下载安装，完成后 Mitmora 会重新启动。
 
 HTTPS：首次启动在数据目录（安装版和便携版都是 `%APPDATA%\Mitmora`，CLI 可用 `--data-dir` 指定）生成与 mitmproxy
 格式兼容的 CA（`mitmproxy-ca.pem`、`mitmproxy-ca-cert.pem/.cer` 及 `.p12`）；如果 `~/.mitmproxy` 里已有
@@ -90,7 +90,7 @@ cargo xtask checksums target/dist
 ## 文档
 
 - [使用指南](docs/user-guide.md)
-- [1.0 发布说明](docs/release-notes-1.0.md)
+- [1.0.0 发布说明](docs/release-notes-1.0.0.md)
 - [需求](docs/REQUIREMENTS.md)
 - [架构](docs/ARCHITECTURE.md)
 - [路线图](docs/ROADMAP.md)

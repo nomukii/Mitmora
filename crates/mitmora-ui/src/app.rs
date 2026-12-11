@@ -44,6 +44,9 @@ pub enum HostCommand {
     Quit,
 }
 
+/// Reports a staged application update or its localized error key.
+pub type UpdateStaged = Box<dyn FnOnce(Result<(), &'static str>) + Send>;
+
 /// Bridge between the UI and the native desktop shell that owns the tray icon and the
 /// single-instance lock (implemented in `apps/mitmora-desktop`).
 pub trait DesktopHost: Send + Sync {
@@ -67,6 +70,16 @@ pub trait DesktopHost: Send + Sync {
     /// chosen paths (empty when cancelled or unsupported).
     fn pick_files(&self, _request: FileDialogRequest, done: PickedFiles) {
         done(Vec::new());
+    }
+
+    /// Whether this installation can be upgraded in place.
+    fn supports_application_updates(&self) -> bool {
+        false
+    }
+
+    /// Downloads and stages an update on a background worker. Success means the UI can quit.
+    fn stage_application_update(&self, _version: String, done: UpdateStaged) {
+        done(Err("update-error-download"));
     }
 
     /// Whether the UI should poll [`DesktopHost::poll_commands`] periodically even when idle.
@@ -102,6 +115,7 @@ pub struct MitmoraApp {
     dark_tokens: DesignTokens,
     /// Key of the theme last applied to the `egui` style (built-in light/dark or plugin key).
     last_applied: Option<String>,
+    update_staging: Option<tokio::sync::oneshot::Receiver<Result<(), &'static str>>>,
 }
 
 impl MitmoraApp {
@@ -118,6 +132,7 @@ impl MitmoraApp {
     ) -> Self {
         let mut vm = AppViewModel::new(runtime, mcp);
         vm.files.dialogs_available = host.supports_file_dialogs();
+        vm.about.installs_available = host.supports_application_updates();
         Self {
             vm,
             host,
@@ -126,6 +141,7 @@ impl MitmoraApp {
             light_tokens: DesignTokens::light(),
             dark_tokens: DesignTokens::dark(),
             last_applied: None,
+            update_staging: None,
         }
     }
 
@@ -237,11 +253,13 @@ impl MitmoraApp {
         self.vm.poll_capture_tasks();
         self.vm.poll_file_tasks();
         self.vm.poll_about_tasks();
+        self.poll_application_update(ctx);
         self.vm.persist_preferences();
         if self.vm.system.task_pending()
             || self.vm.capture.pending()
             || self.vm.files.busy()
             || self.vm.about.pending()
+            || self.update_staging.is_some()
             || self.vm.plugin_page.is_busy()
         {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
@@ -301,7 +319,7 @@ impl MitmoraApp {
                         views::settings::show_settings_content(ui, &mut self.vm, &tokens);
                     });
             }
-            ActivePage::Capture | ActivePage::Plugins | ActivePage::About => {
+            ActivePage::Capture | ActivePage::Plugins => {
                 egui::CentralPanel::default()
                     .frame(Frame::new().fill(tokens.bg_canvas))
                     .show(ctx, |ui| {
@@ -315,6 +333,39 @@ impl MitmoraApp {
         }
         views::notices::show_toasts(ctx, &mut self.vm, &tokens);
         self.dispatch_file_work(ctx);
+        self.dispatch_application_update(ctx);
+    }
+
+    fn dispatch_application_update(&mut self, ctx: &egui::Context) {
+        let Some(version) = self.vm.about.take_install_request() else {
+            return;
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.update_staging = Some(rx);
+        let repaint = ctx.clone();
+        self.host.stage_application_update(
+            version,
+            Box::new(move |result| {
+                let _ = tx.send(result);
+                repaint.request_repaint();
+            }),
+        );
+    }
+
+    fn poll_application_update(&mut self, ctx: &egui::Context) {
+        let Some(staging) = &mut self.update_staging else {
+            return;
+        };
+        let result = match staging.try_recv() {
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return,
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => Err("update-error-download"),
+            Ok(result) => result,
+        };
+        self.update_staging = None;
+        match result {
+            Ok(()) => self.handle_host_command(ctx, HostCommand::Quit),
+            Err(key) => self.vm.about.fail_install(key),
+        }
     }
 
     /// Hands a queued file dialog to the host and imports HAR files dropped on the window.
