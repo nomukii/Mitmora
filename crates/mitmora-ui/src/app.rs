@@ -313,6 +313,7 @@ impl MitmoraApp {
         if self.vm.show_onboarding {
             views::onboarding::show_onboarding(ctx, &mut self.vm, &tokens);
         }
+        views::notices::show_toasts(ctx, &mut self.vm, &tokens);
         self.dispatch_file_work(ctx);
     }
 

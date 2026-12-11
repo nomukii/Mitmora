@@ -10,9 +10,11 @@ pub mod hosts;
 pub mod plugin_catalog;
 pub mod plugins;
 pub mod preferences;
+pub mod process_picker;
 pub mod selection;
 pub mod state;
 pub mod system;
+pub mod toast;
 
 pub use about::{APP_VERSION, AboutPage, UpdateState};
 pub use appearance::{PluginTheme, ThemeChoice};
@@ -26,6 +28,7 @@ pub use plugins::{
     validate_repository_url,
 };
 pub use preferences::UiPreferences;
+pub use process_picker::{ProcessGroup, ProcessPicker, ProcessTarget};
 pub use selection::{ClickModifiers, FlowSelection};
 
 pub use flow_row::{FlowRow, QuickFilter, SortDirection, format_duration, format_size};
@@ -34,3 +37,4 @@ pub use state::{
     SettingsCategory,
 };
 pub use system::{SystemNotice, SystemState};
+pub use toast::{Toast, ToastLevel, Toasts};

@@ -182,6 +182,7 @@ mod layout_geometry {
     mod capture;
     mod detail;
     mod flows_page;
+    mod notices;
     mod plugin_pages;
     mod system;
     mod workspace;

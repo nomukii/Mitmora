@@ -396,6 +396,14 @@ fn system_proxy_toggle_detects_upstream_and_restores_prior_settings() {
     // Without an ambient Tokio runtime chaining reports an error instead of panicking.
     vm.chain_detected_upstream();
     assert!(vm.system.notice.as_ref().unwrap().error);
+    // The failure is raised as a toast, visible whatever page is open.
+    let toast = vm.toasts.items().last().unwrap();
+    assert_eq!(toast.level, mitmora_ui::ToastLevel::Error);
+    assert!(
+        toast
+            .message
+            .starts_with(&vm.i18n.t("system-chain-no-runtime"))
+    );
     assert!(!vm.system.task_pending());
     vm.dismiss_upstream_banner();
     assert_eq!(vm.pending_upstream(), None);
@@ -508,7 +516,7 @@ mod capture_modes {
     use std::net::Ipv4Addr;
 
     use mitmora_runtime::SystemProxySnapshot;
-    use mitmora_ui::{CaptureKind, NoopMcpController, WireGuardBind};
+    use mitmora_ui::{CaptureKind, NoopMcpController, ProcessTarget, WireGuardBind};
 
     use super::*;
     use crate::common::system_fixture;
@@ -554,16 +562,16 @@ mod capture_modes {
     fn local_spec_requires_a_target_and_keeps_pid_or_name() {
         let (mut vm, _fx) = vm();
         assert_eq!(vm.local_spec(), Err("capture-local-empty-target"));
-        vm.capture.local_target = " chrome ".into();
-        assert_eq!(vm.local_spec().unwrap(), "local:chrome");
-        vm.capture.local_target = "1234".into();
-        assert_eq!(vm.local_spec().unwrap(), "local:1234");
+        vm.capture.picker.selected = vec![ProcessTarget::App("chrome.exe".into())];
+        assert_eq!(vm.local_spec().unwrap(), "local:chrome.exe");
+        vm.capture.picker.toggle_pid(1234);
+        assert_eq!(vm.local_spec().unwrap(), "local:chrome.exe,1234");
     }
 
     #[test]
     fn starting_without_tokio_runtime_reports_error_instead_of_blocking() {
         let (mut vm, _fx) = vm();
-        vm.capture.local_target = "chrome".into();
+        vm.capture.picker.toggle_pid(1234);
         vm.toggle_capture(CaptureKind::Local);
         let notice = vm.capture.local_notice.clone().unwrap();
         assert!(notice.error);

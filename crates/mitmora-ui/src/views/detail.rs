@@ -397,7 +397,8 @@ pub(crate) fn muted(ui: &mut Ui, text: &str, tokens: &DesignTokens) {
 }
 
 pub(crate) fn mono_wrapped(ui: &mut Ui, text: &str, color: egui::Color32) {
-    ui.add(egui::Label::new(RichText::new(text).monospace().size(12.0).color(color)).wrap());
+    let label = egui::Label::new(RichText::new(text).monospace().size(12.0).color(color));
+    ui.add(label.wrap().selectable(true));
 }
 
 pub(crate) fn kv_row(ui: &mut Ui, key: &str, value: &str, tokens: &DesignTokens) {
@@ -421,7 +422,9 @@ pub(crate) fn kv_row_colored(
         Layout::top_down(Align::Min),
         |ui| {
             ui.add(
-                egui::Label::new(RichText::new(key).monospace().size(12.0).color(key_color)).wrap(),
+                egui::Label::new(RichText::new(key).monospace().size(12.0).color(key_color))
+                    .wrap()
+                    .selectable(true),
             );
         },
         |ui| mono_wrapped(ui, value, tokens.text_primary),

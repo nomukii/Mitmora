@@ -62,7 +62,7 @@ pub(crate) fn apply_action(ctx: &egui::Context, vm: &mut AppViewModel, action: S
         SystemAction::UninstallCert => vm.uninstall_ca_cert(),
         SystemAction::Copy(text) => {
             ctx.copy_text(text);
-            vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+            vm.notify(vm.i18n.t("mcp-copied"));
         }
         SystemAction::CloseToTray(on) => vm.close_to_tray = on,
         SystemAction::OpenGuide => vm.open_onboarding(),
@@ -183,7 +183,8 @@ pub(crate) fn show_system_cards(
             (tokens.soft_tint(tokens.status_2xx), tokens.status_2xx)
         };
         banner(ui, fill, tokens, |ui| {
-            ui.label(RichText::new(&notice.message).color(fg).size(12.5));
+            let message = RichText::new(&notice.message).color(fg).size(12.5);
+            ui.add(egui::Label::new(message).wrap().selectable(true));
         });
         ui.add_space(tokens.spacing_md);
     }
@@ -402,7 +403,8 @@ fn upstream_row(
                 .color(tokens.text_primary)
                 .strong(),
         );
-        ui.label(RichText::new(upstream).monospace().color(tokens.text_muted));
+        let upstream = RichText::new(upstream).monospace().color(tokens.text_muted);
+        ui.add(egui::Label::new(upstream).selectable(true));
         let pending = vm.system.task_pending();
         let chain = vm.i18n.t("system-chain-upstream");
         if ui

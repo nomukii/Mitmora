@@ -21,6 +21,7 @@ use crate::model::hosts::HostList;
 use crate::model::plugins::PluginPage;
 use crate::model::selection::FlowSelection;
 use crate::model::system::SystemState;
+use crate::model::toast::Toasts;
 use crate::theme::ThemePreference;
 
 /// Snapshot of the embedded MCP server shown in the UI (FR-MCP-001/005).
@@ -297,6 +298,8 @@ pub struct AppViewModel {
     pub plugins: Vec<PluginSummary>,
     /// Recent client TLS handshake failures (FR-TLS-006).
     pub tls_failures: Vec<TlsFailureRecord>,
+    /// Whether the TLS failure banner lists every host instead of a one-line summary.
+    pub tls_banner_expanded: bool,
 
     /// Current MCP server status.
     pub mcp_status: McpStatus,
@@ -307,8 +310,8 @@ pub struct AppViewModel {
     /// Editable MCP require-token toggle.
     pub mcp_require_token_input: bool,
 
-    /// Last user feedback banner (e.g. copied text or error message).
-    pub status_toast: Option<String>,
+    /// Notifications shown over the window (results of actions, errors).
+    pub toasts: Toasts,
     /// Last exported text snippet (for copy-to-clipboard and testing).
     pub last_exported: Option<String>,
     /// Whether the search/filter input should request focus on the next frame.
@@ -394,11 +397,12 @@ impl AppViewModel {
             modes,
             plugins,
             tls_failures,
+            tls_banner_expanded: false,
             mcp_status,
             mcp_port_input,
             mcp_read_only_input,
             mcp_require_token_input,
-            status_toast: None,
+            toasts: Toasts::default(),
             last_exported: None,
             focus_search_requested: false,
             system,
@@ -779,7 +783,10 @@ impl AppViewModel {
             }
             UiActionId::ResumeAll => {
                 let n = self.runtime.resume_all();
-                self.status_toast = Some(format!("Resumed {n} flow(s)"));
+                self.notify(
+                    self.i18n
+                        .t_with("intercept-resumed-all", &[("count", n as i64)]),
+                );
             }
             UiActionId::TogglePauseCapture => {
                 self.capture_paused = !self.capture_paused;
@@ -835,10 +842,10 @@ impl AppViewModel {
                     match self.runtime.export_flow(id, fmt) {
                         Ok(text) => {
                             self.last_exported = Some(text);
-                            self.status_toast = Some(self.i18n.t("mcp-copied"));
+                            self.notify(self.i18n.t("mcp-copied"));
                         }
                         Err(err) => {
-                            self.status_toast = Some(err.message);
+                            self.notify_error(err.message);
                         }
                     }
                 }
@@ -888,7 +895,7 @@ impl AppViewModel {
             None
         };
         if let Err(err) = self.runtime.resume_flow(id, patch) {
-            self.status_toast = Some(err.message);
+            self.notify_error(err.message);
         }
         self.editing_selected = false;
         self.poll_events();
@@ -917,10 +924,13 @@ impl AppViewModel {
             Ok(pattern) => {
                 self.tls_failures = self.runtime.tls_failures();
                 self.options = self.runtime.list_options();
-                self.status_toast = Some(format!("Added ignore_hosts: {pattern}"));
+                self.notify(
+                    self.i18n
+                        .t_text("tls-fail-ignored", &[("pattern", &pattern)]),
+                );
             }
             Err(err) => {
-                self.status_toast = Some(err.message);
+                self.notify_error(err.message);
             }
         }
     }
@@ -931,6 +941,24 @@ impl AppViewModel {
         self.tls_failures = self.runtime.tls_failures();
     }
 
+    /// Failures not yet ignored or dismissed, newest first.
+    pub fn active_tls_failures(&self) -> Vec<&TlsFailureRecord> {
+        let mut active: Vec<_> = self.tls_failures.iter().filter(|r| !r.ignored).collect();
+        active.sort_by(|a, b| b.timestamp.total_cmp(&a.timestamp));
+        active
+    }
+
+    /// Dismisses every TLS failure banner at once, without modifying `ignore_hosts`.
+    pub fn dismiss_all_tls_failures(&mut self) {
+        for record in std::mem::take(&mut self.tls_failures) {
+            if !record.ignored {
+                self.runtime.dismiss_tls_failure(&record.host, record.port);
+            }
+        }
+        self.tls_failures = self.runtime.tls_failures();
+        self.tls_banner_expanded = false;
+    }
+
     /// Updates a runtime option from the settings page.
     pub fn set_option_from_ui(&mut self, name: &str, values: Vec<String>) {
         match self.runtime.set_option(name, values, false) {
@@ -938,7 +966,7 @@ impl AppViewModel {
                 self.options = self.runtime.list_options();
             }
             Err(err) => {
-                self.status_toast = Some(err.message);
+                self.notify_error(err.message);
             }
         }
     }

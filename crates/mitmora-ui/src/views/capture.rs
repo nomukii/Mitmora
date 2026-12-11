@@ -14,6 +14,7 @@ use mitmora_runtime::{ModeState, ModeStatus};
 
 use crate::model::{AppViewModel, CaptureKind, QrMatrix, WireGuardBind};
 use crate::theme::DesignTokens;
+use crate::views::process_picker::show_process_picker;
 use crate::views::system::badge;
 use crate::views::widgets::{
     banner, card_header, primary_button, row_divider, section_card, status_dot, subtle_button,
@@ -38,10 +39,6 @@ pub(crate) enum CaptureAction {
     Bind(WireGuardBind),
     /// Copy the WireGuard client configuration.
     CopyConfig,
-    /// Re-list capturable processes.
-    RefreshProcesses,
-    /// Use this process name or PID as the local capture target.
-    PickProcess(String),
 }
 
 /// Runs a recorded [`CaptureAction`].
@@ -52,11 +49,9 @@ pub(crate) fn apply_action(ctx: &egui::Context, vm: &mut AppViewModel, action: C
         CaptureAction::CopyConfig => {
             if let Some(config) = vm.capture.client_config() {
                 ctx.copy_text(config.to_owned());
-                vm.status_toast = Some(vm.i18n.t("mcp-copied"));
+                vm.notify(vm.i18n.t("mcp-copied"));
             }
         }
-        CaptureAction::RefreshProcesses => vm.refresh_capture_processes(),
-        CaptureAction::PickProcess(target) => vm.capture.local_target = target,
     }
 }
 
@@ -188,7 +183,8 @@ fn status_row(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 status_dot(ui, color);
                 let text = address.unwrap_or_else(|| vm.i18n.t("mode-stopped"));
-                ui.label(RichText::new(text).monospace().color(tokens.text_primary));
+                let text = RichText::new(text).monospace().color(tokens.text_primary);
+                ui.add(egui::Label::new(text).selectable(true));
             });
         },
         |ui| {
@@ -315,80 +311,20 @@ fn local_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) -> Opti
         return None;
     }
     let editable = !vm.capture_running(CaptureKind::Local) && vm.capture.busy().is_none();
-    let mut action = None;
-    let target_title = vm.i18n.t("capture-local-target");
-    let elevation = vm.i18n.t("capture-local-elevation");
-    let hint = vm.i18n.t("capture-local-hint");
-    two_col_row(
+    title_block(
         ui,
-        330.0,
-        |ui| title_block(ui, &target_title, None, &elevation, tokens),
-        |ui| {
-            ui.add_enabled_ui(editable, |ui| {
-                action = process_picker(ui, vm, tokens);
-                ui.add(
-                    TextEdit::singleline(&mut vm.capture.local_target)
-                        .margin(Margin::symmetric(8, 5))
-                        .hint_text(hint)
-                        .desired_width(170.0),
-                );
-            });
-        },
+        &vm.i18n.t("capture-local-target"),
+        None,
+        &vm.i18n.t("capture-local-elevation"),
+        tokens,
     );
+    ui.add_space(tokens.spacing_sm);
+    show_process_picker(ui, vm, editable, tokens);
+    ui.add_space(tokens.spacing_sm);
     row_divider(ui, tokens);
-    action = status_row(ui, vm, CaptureKind::Local, tokens).or(action);
+    let action = status_row(ui, vm, CaptureKind::Local, tokens);
     notice(ui, vm, CaptureKind::Local, tokens);
     action
-}
-
-/// Drop-down listing processes; opening it the first time loads the list. Refreshing keeps it
-/// open so the reloaded list replaces the old one in place.
-fn process_picker(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<CaptureAction> {
-    let mut action = None;
-    let label = format!(
-        "{} {}",
-        icons::LIST_MAGNIFYING_GLASS,
-        vm.i18n.t("capture-local-pick")
-    );
-    let listing = vm.capture.listing_processes();
-    let header = |ui: &mut Ui| {
-        let refresh = format!(
-            "{} {}",
-            icons::ARROWS_CLOCKWISE,
-            vm.i18n.t("capture-local-refresh")
-        );
-        let refresh_clicked = ui
-            .add_enabled_ui(!listing, |ui| subtle_button(ui, &refresh, false, tokens))
-            .inner
-            .clicked();
-        if refresh_clicked || (!vm.capture.processes_listed() && !listing) {
-            action = Some(CaptureAction::RefreshProcesses);
-        }
-        ui.separator();
-        if vm.capture.processes.is_empty() && !listing {
-            ui.label(RichText::new(vm.i18n.t("capture-local-none")).color(tokens.text_muted));
-        }
-    };
-    let picked = drop_down(
-        ui,
-        "capture_local_process",
-        label,
-        130.0,
-        300.0,
-        header,
-        |ui| {
-            let mut picked = None;
-            for process in &vm.capture.processes {
-                let text = format!("{}  ·  {}", process.name, process.pid);
-                if ui.selectable_label(false, text).clicked() {
-                    picked = Some(CaptureAction::PickProcess(process.name.clone()));
-                    ui.close();
-                }
-            }
-            picked
-        },
-    );
-    picked.flatten().or(action)
 }
 
 /// A combo-box-like drop-down: a fixed `header` above a scrolling list of `rows`.
@@ -462,7 +398,8 @@ fn notice(ui: &mut Ui, vm: &AppViewModel, kind: CaptureKind, tokens: &DesignToke
                     .color(tokens.error_fg)
                     .size(12.5),
             )
-            .wrap(),
+            .wrap()
+            .selectable(true),
         );
     });
 }

@@ -14,6 +14,7 @@ use mitmora_runtime::{FlowFileImportSummary, FlowService, ServiceError};
 use tokio::sync::oneshot;
 
 use crate::model::clock::file_stamp;
+use crate::model::toast::ToastLevel;
 use crate::model::{ActivePage, AppViewModel, PluginTab};
 
 /// Which flows a HAR export contains.
@@ -206,7 +207,7 @@ impl AppViewModel {
             return;
         }
         if self.files.busy() {
-            self.status_toast = Some(self.i18n.t("har-busy"));
+            self.notify(self.i18n.t("har-busy"));
             return;
         }
         self.spawn_file_task(FileWork::Import, paths);
@@ -268,23 +269,30 @@ impl AppViewModel {
     }
 
     fn report_file_outcome(&mut self, outcome: Outcome) {
-        let toast = match outcome {
-            Outcome::Exported(Ok(count)) => {
-                self.i18n.t_with("har-exported", &[("count", count as i64)])
-            }
+        let (failed, toast) = match outcome {
+            Outcome::Exported(Ok(count)) => (
+                false,
+                self.i18n.t_with("har-exported", &[("count", count as i64)]),
+            ),
             Outcome::Exported(Err(err)) => {
                 tracing::warn!(code = %err.code, "HAR export failed");
-                format!("{}: {}", self.i18n.t("har-export-failed"), err.message)
+                let message = format!("{}: {}", self.i18n.t("har-export-failed"), err.message);
+                (true, message)
             }
             Outcome::Imported(results) => self.import_toast(results),
         };
-        self.status_toast = Some(toast);
+        let level = if failed {
+            ToastLevel::Error
+        } else {
+            ToastLevel::Info
+        };
+        self.toasts.push(level, toast);
     }
 
     fn import_toast(
         &mut self,
         results: Vec<Result<FlowFileImportSummary, ServiceError>>,
-    ) -> String {
+    ) -> (bool, String) {
         let (mut imported, mut skipped, mut failure) = (0, 0, None);
         for result in results {
             match result {
@@ -303,6 +311,7 @@ impl AppViewModel {
             "har-imported",
             &[("count", imported as i64), ("skipped", skipped as i64)],
         );
+        let failed = failure.is_some();
         if let Some(err) = failure {
             tracing::warn!(code = %err.code, "HAR import failed");
             toast = format!(
@@ -311,7 +320,7 @@ impl AppViewModel {
                 err.message
             );
         }
-        toast
+        (failed, toast)
     }
 }
 

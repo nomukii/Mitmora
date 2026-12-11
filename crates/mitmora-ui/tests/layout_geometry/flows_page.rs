@@ -151,10 +151,7 @@ fn ctrl_and_shift_clicks_select_rows_and_the_menu_exports_them_as_har() {
         .collect();
     assert_eq!(urls.len(), 3);
     assert!(urls[0].ends_with("/p0") && urls[1].ends_with("/p2") && urls[2].ends_with("/p4"));
-    assert_eq!(
-        harness.state().vm.status_toast.as_deref(),
-        Some(exported.as_str())
-    );
+    assert_eq!(harness.state().vm.toasts.latest(), Some(exported.as_str()));
 
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.run_steps(2);
@@ -231,9 +228,9 @@ fn har_files_dropped_on_the_window_are_imported() {
     ];
     harness.run_steps(4);
     let vm = &harness.state().vm;
-    assert_eq!(vm.rows.len(), 3, "toast: {:?}", vm.status_toast);
+    assert_eq!(vm.rows.len(), 3, "toast: {:?}", vm.toasts.latest());
     assert_eq!(
-        vm.status_toast.as_deref(),
+        vm.toasts.latest(),
         Some(
             vm.i18n
                 .t_with("har-imported", &[("count", 3), ("skipped", 0)])

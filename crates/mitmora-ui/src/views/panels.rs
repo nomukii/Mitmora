@@ -1,4 +1,4 @@
-//! Shell chrome: left activity bar, TLS handshake failure banner and bottom status bar.
+//! Shell chrome: left activity bar and bottom status bar.
 
 use egui::{CornerRadius, Rect, RichText, Sense, Ui, WidgetInfo, WidgetType, pos2, vec2};
 use egui_phosphor::regular as icons;
@@ -7,7 +7,7 @@ use crate::extensions::UiActionId;
 use crate::icon::paint_brand_mark;
 use crate::model::{ActivePage, AppViewModel};
 use crate::theme::{DesignTokens, ThemePreference};
-use crate::views::widgets::{banner, status_dot, subtle_button};
+use crate::views::widgets::status_dot;
 
 /// Size of one square activity bar button.
 const NAV_BUTTON: f32 = 38.0;
@@ -179,51 +179,6 @@ impl<'a> NavButton<'a> {
     }
 }
 
-/// Shows unignored client TLS handshake failures with a one-click ignore button (FR-TLS-006).
-pub(crate) fn show_tls_failure_banner(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
-    let active: Vec<_> = vm
-        .tls_failures
-        .iter()
-        .filter(|item| !item.ignored)
-        .take(3)
-        .cloned()
-        .collect();
-    if active.is_empty() {
-        return;
-    }
-
-    ui.add_space(8.0);
-    banner(ui, tokens.error_bg, tokens, |ui| {
-        for record in &active {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(RichText::new(icons::WARNING_CIRCLE).color(tokens.error_fg));
-                ui.label(
-                    RichText::new(format!(
-                        "{}: {}:{}",
-                        vm.i18n.t("tls-fail-banner"),
-                        record.host,
-                        record.port,
-                    ))
-                    .color(tokens.error_fg)
-                    .strong(),
-                );
-                ui.label(
-                    RichText::new(&record.error)
-                        .color(tokens.error_fg)
-                        .size(12.0),
-                );
-                if subtle_button(ui, &vm.i18n.t("tls-fail-ignore"), true, tokens).clicked() {
-                    vm.ignore_tls_failure(&record.host, record.port);
-                }
-                if subtle_button(ui, &vm.i18n.t("tls-fail-dismiss"), false, tokens).clicked() {
-                    vm.dismiss_tls_failure(&record.host, record.port);
-                }
-            });
-        }
-    });
-}
-
 /// Renders the bottom status bar.
 pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let small = |text: String| RichText::new(text).color(tokens.text_muted).size(11.5);
@@ -252,10 +207,6 @@ pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                     .strong()
                     .size(11.5),
             );
-        }
-        if let Some(toast) = &vm.status_toast {
-            status_separator(ui, tokens);
-            ui.label(RichText::new(toast).color(tokens.accent).size(11.5));
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
