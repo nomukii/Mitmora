@@ -296,6 +296,21 @@ impl PluginManager {
             .collect()
     }
 
+    /// Actions declared by loaded plugins, in load order.
+    pub(crate) fn actions(&self) -> Vec<(PluginId, mitmora_plugin_api::Action)> {
+        self.host()
+            .loaded()
+            .flat_map(|plugin| {
+                let id = plugin.descriptor().id().clone();
+                plugin
+                    .descriptor()
+                    .actions()
+                    .iter()
+                    .map(move |action| (id.clone(), action.clone()))
+            })
+            .collect()
+    }
+
     pub(crate) fn locales(&self) -> Vec<LoadedLocale> {
         self.host().locales().to_vec()
     }

@@ -190,6 +190,24 @@ export interface FlowDetail extends FlowSummary {
   response?: (FlowMessage & { statusCode: number; reason: string }) | null;
 }
 
+/** What an action handler may ask the interface to do. */
+export interface ActionResult {
+  /** Shown as a toast. */
+  notify?: string;
+  /** Put on the clipboard. */
+  copy?: string;
+  /** Offered for saving through a file dialog. */
+  saveFile?: { name: string; text: string };
+}
+
+/** Input of a content view: the body, already decoded. */
+export interface ContentViewInput {
+  contentType: string;
+  bodyText?: string;
+  bodyBase64?: string;
+  size: number;
+}
+
 export interface MitmoraApi {
   log(level: "info" | "warn" | "error", message: string): void;
   storage: {
@@ -217,14 +235,19 @@ export interface MitmoraApi {
   onBodyCodec(id: string, handler: (input: Record<string, unknown>) => unknown): void;
   onContentView(
     id: string,
-    handler: (input: { contentType: string; bodyText: string; size: number }) => ContentViewOutput,
+    handler: (input: ContentViewInput) => ContentViewOutput,
   ): void;
   onFilterPredicate(id: string, handler: (input: Record<string, unknown>) => boolean): void;
   onExporter(id: string, handler: (input: Record<string, unknown>) => string): void;
   onImporter(id: string, handler: (input: Record<string, unknown>) => unknown): void;
   onCodeGenerator(id: string, handler: (input: Record<string, unknown>) => string): void;
-  onAction(id: string, handler: (context: Record<string, unknown>) => unknown): void;
-  onUiRender(id: string, handler: (context: Record<string, unknown>) => UiNode): void;
+  /**
+   * An action from `plugin.json` (groups `FlowContextMenu`, `FlowDetailToolbar`), or a button in
+   * one of the plugin's detail tabs. `flowIds` are the flows it applies to.
+   */
+  onAction(id: string, handler: (context: { flowIds: string[] }) => ActionResult | void): void;
+  /** Draws a `mitmora.flowDetailTab` for the selected flow. */
+  onUiRender(id: string, handler: (context: { flowId: string }) => UiNode): void;
   onMcpTool(id: string, handler: (args: Record<string, unknown>) => unknown): void;
   onMcpPrompt(id: string, handler: (args: Record<string, unknown>) => unknown): void;
   onMcpResource(id: string, handler: (args: { uri: string }) => unknown): void;

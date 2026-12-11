@@ -56,6 +56,11 @@ pub enum FileDialogRequest {
     OpenPluginArchive,
     /// Choose a plugin directory (installed, or loaded in place in development mode).
     OpenPluginFolder,
+    /// Choose where to save a file a plugin produced.
+    SaveFile {
+        /// Suggested file name.
+        file_name: String,
+    },
 }
 
 /// What a picked path is used for.
@@ -63,7 +68,13 @@ pub enum FileDialogRequest {
 enum Pending {
     Work(FileWork),
     PluginArchive,
-    PluginFolder { dev_mode: bool },
+    PluginFolder {
+        dev_mode: bool,
+    },
+    /// Text a plugin produced, written to the picked path.
+    PluginFile {
+        content: String,
+    },
 }
 
 /// HAR work run on a blocking worker.
@@ -184,6 +195,16 @@ impl AppViewModel {
         self.files.dialog = Some(request);
     }
 
+    /// Asks where to save `content`, a file a plugin produced, suggesting `file_name`.
+    pub fn request_save_text(&mut self, file_name: String, content: String) {
+        if self.files.busy() {
+            self.notify(self.i18n.t("har-busy"));
+            return;
+        }
+        self.files.pending = Some(Pending::PluginFile { content });
+        self.files.dialog = Some(FileDialogRequest::SaveFile { file_name });
+    }
+
     /// Imports HAR files dropped onto the window; a dropped plugin package opens its
     /// permission preview on the Plugins page. Other files are ignored.
     pub fn import_dropped_files(&mut self, paths: Vec<PathBuf>) {
@@ -227,6 +248,14 @@ impl AppViewModel {
                     self.install_plugin_from_path(&path.to_string_lossy(), dev_mode);
                 }
                 (Some(Pending::Work(work)), Some(_)) => self.spawn_file_task(work, paths),
+                (Some(Pending::PluginFile { content }), Some(path)) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    match std::fs::write(path, content) {
+                        Ok(()) => self.notify(self.i18n.t_text("file-saved", &[("name", &name)])),
+                        Err(error) => self
+                            .notify_error(format!("{}: {error}", self.i18n.t("file-save-failed"))),
+                    }
+                }
                 _ => {}
             }
         }

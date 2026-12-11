@@ -42,7 +42,7 @@ pub use mitmora_addons::{
 pub use mitmora_platform::{
     WindowsInstallation, install_windows_msi, wait_for_update_process, windows_installation,
 };
-pub use mitmora_plugin_api::Version;
+pub use mitmora_plugin_api::{Action as PluginAction, Text as PluginText, Version};
 pub use plugins::catalog::{CatalogPlugin, PluginCatalog, RepositoryFailure};
 /// The official registry enabled by the desktop application.
 pub const OFFICIAL_PLUGIN_REPOSITORY: &str =
@@ -510,6 +510,19 @@ impl Runtime {
         host.invoke_content_view(plugin_id, id, content_type, body)
             .await
             .map_err(|e| ServiceError::new("plugin_script_error", e.to_string()))
+    }
+
+    /// Runs a plugin action (FR-PLUG-005) with `context` (`{"flowIds": [...]}`). The handler may
+    /// return `{"notify": text, "copy": text, "saveFile": {"name": file name, "text": content}}`
+    /// for the interface to carry out.
+    pub async fn invoke_plugin_action(
+        &self,
+        plugin_id: &PluginId,
+        action_id: &str,
+        context: &serde_json::Value,
+    ) -> Result<serde_json::Value, ServiceError> {
+        self.call_plugin_extension(plugin_id, "action", action_id, context)
+            .await
     }
 
     /// Invokes a script plugin's declarative UI render callback (`mitmora.flowDetailTab` /

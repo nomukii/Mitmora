@@ -328,6 +328,7 @@ impl AppViewModel {
         self.plugin_page.expanded.retain(|id| known.contains(id));
         self.plugin_page.logs.retain(|id, _| known.contains(id));
         self.reload_plugin_resources();
+        self.refresh_plugin_contributions();
         self.refresh_plugin_logs();
     }
 

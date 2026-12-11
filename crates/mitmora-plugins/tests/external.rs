@@ -185,7 +185,11 @@ async fn script_plugin_rewrites_matching_flow_and_enforces_permissions() {
 
     // Notification arrived on the bus.
     let bus_ev = bus_rx.try_recv().unwrap();
-    assert!(matches!(bus_ev, BusEvent::Log { .. }));
+    assert!(
+        matches!(&bus_ev, BusEvent::PluginNotification { title, body, .. }
+            if title == "Mock" && body == "Hit #1"),
+        "{bus_ev:?}"
+    );
 
     // ContentView extension works.
     let view = host

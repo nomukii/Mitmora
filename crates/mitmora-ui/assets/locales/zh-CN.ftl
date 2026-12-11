@@ -476,3 +476,6 @@ har-imported = 已导入 { $count } 条请求{ $skipped ->
    *[other] ，跳过 { $skipped } 条无法识别的记录
 }
 har-import-failed = 导入失败
+plugin-tab-loading = 插件正在处理…
+file-saved = 已保存 { $name }
+file-save-failed = 无法保存文件

@@ -491,3 +491,6 @@ har-imported = Imported { $count ->
    *[other] , skipped { $skipped } unreadable entries
 }
 har-import-failed = Import failed
+plugin-tab-loading = The plugin is working…
+file-saved = Saved { $name }
+file-save-failed = Could not save the file

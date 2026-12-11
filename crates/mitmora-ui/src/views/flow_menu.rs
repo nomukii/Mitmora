@@ -7,6 +7,7 @@ use mitmora_runtime::ExportFormat;
 
 use crate::extensions::UiActionId;
 use crate::model::{AppViewModel, HarScope};
+use crate::views::plugin_detail;
 
 /// What a row's context menu asked for.
 #[derive(Debug, Clone, Copy)]
@@ -17,6 +18,8 @@ pub(crate) enum RowAction {
     ExportSelected,
     /// Delete the selected rows.
     DeleteSelected,
+    /// Run a plugin action (index into the plugin contributions) on the row or selection.
+    Plugin(usize),
 }
 
 /// Context menu of a row; `bulk` is the selection size when the row is part of a
@@ -41,6 +44,9 @@ pub(crate) fn row_context_menu(
         let delete = vm.i18n.t_with("flows-delete-selected", &[("count", count)]);
         if ui.button(delete).clicked() {
             action = Some(RowAction::DeleteSelected);
+        }
+        if let Some(index) = plugin_detail::context_menu_items(ui, vm) {
+            action = Some(RowAction::Plugin(index));
         }
         return action;
     }
@@ -75,6 +81,9 @@ pub(crate) fn row_context_menu(
     if ui.button(vm.i18n.t("detail-delete")).clicked() {
         action = Some(RowAction::Flow(UiActionId::DeleteFlow));
     }
+    if let Some(index) = plugin_detail::context_menu_items(ui, vm) {
+        action = Some(RowAction::Plugin(index));
+    }
     action
 }
 
@@ -94,5 +103,14 @@ pub(crate) fn apply_row_action(ui: &Ui, vm: &mut AppViewModel, id: FlowId, actio
             vm.request_har_export(HarScope::Selected);
         }
         RowAction::DeleteSelected => vm.delete_selected(),
+        RowAction::Plugin(index) => {
+            // The whole selection when the row is part of it, else just the row.
+            let flows = if vm.selection.contains(id) && vm.selection.len() > 1 {
+                vm.selection.ordered(vm.visible_ids())
+            } else {
+                vec![id]
+            };
+            vm.run_plugin_action(index, flows);
+        }
     }
 }

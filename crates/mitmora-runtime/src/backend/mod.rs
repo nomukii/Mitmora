@@ -763,6 +763,10 @@ impl PluginService for Runtime {
         self.plugins.themes()
     }
 
+    fn plugin_actions(&self) -> Vec<(PluginId, mitmora_plugin_api::Action)> {
+        self.plugins.actions()
+    }
+
     fn plugin_keymaps(&self) -> Vec<LoadedKeymap> {
         self.plugins.keymaps()
     }
