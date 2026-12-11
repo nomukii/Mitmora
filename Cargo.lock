@@ -3317,6 +3317,7 @@ name = "mitmora-plugins"
 version = "1.0.1"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "http",
  "mitmora-contentview",

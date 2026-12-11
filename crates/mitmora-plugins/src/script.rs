@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::bus::{BusEvent, MessageBus};
+use crate::flows::PluginFlowSource;
 use crate::storage::{PluginKvStore, PluginLogBuffer, PluginLogLevel};
 
 /// Default QuickJS heap limit per script plugin (16 MiB).
@@ -96,6 +97,8 @@ pub struct ScriptHostCallbacks {
     pub clipboard: Option<Arc<dyn Fn(String) + Send + Sync>>,
     /// Host HTTP fetcher (gated by `permissions.fetch`).
     pub fetcher: Option<Arc<dyn PluginFetcher>>,
+    /// Captured flows (gated by `permissions.flows`).
+    pub flows: Option<Arc<dyn PluginFlowSource>>,
 }
 
 impl std::fmt::Debug for ScriptHostCallbacks {
@@ -104,6 +107,7 @@ impl std::fmt::Debug for ScriptHostCallbacks {
             .field("has_bus", &self.bus.is_some())
             .field("has_clipboard", &self.clipboard.is_some())
             .field("has_fetcher", &self.fetcher.is_some())
+            .field("has_flows", &self.flows.is_some())
             .finish()
     }
 }
@@ -333,6 +337,12 @@ const BOOTSTRAP_JS: &str = r#"
     return JSON.stringify(out === undefined ? null : out);
   };
 
+  function __flows(op, args) {
+    const raw = __host_flows(op, JSON.stringify(args));
+    if (raw.startsWith("ERR:")) throw new Error(raw.slice(4));
+    return JSON.parse(raw);
+  }
+
   function __fmt(args) {
     return Array.prototype.map.call(args, function(a) {
       if (typeof a === "string") return a;
@@ -378,6 +388,13 @@ const BOOTSTRAP_JS: &str = r#"
     notify: function(title, body) {
       const err = __host_notify(String(title || ""), String(body || ""));
       if (err) throw new Error(err);
+    },
+    flows: {
+      list: function(filter, limit) {
+        return __flows("list", { filter: filter == null ? null : String(filter), limit: limit });
+      },
+      get: function(id) { return __flows("get", { id: String(id) }); },
+      har: function(ids) { return __flows("har", { ids: Array.prototype.map.call(ids || [], String) }); },
     },
     clipboard: {
       write: function(text) {
@@ -656,6 +673,8 @@ fn install_host_bindings<'js>(
         .set("__host_clipboard_write", clip_fn)
         .map_err(|e| ScriptError::Init(e.to_string()))?;
 
+    crate::flows::install_binding(ctx, permissions, callbacks.flows.clone())
+        .map_err(|e| ScriptError::Init(e.to_string()))?;
     Ok(())
 }
 

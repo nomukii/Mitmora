@@ -42,7 +42,7 @@ fn edit_rejection(runtime: &Runtime, id: FlowId) -> ServiceError {
     }
 }
 
-fn flow_matches(flow: &Flow, filter: &Filter) -> bool {
+pub(crate) fn flow_matches(flow: &Flow, filter: &Filter) -> bool {
     FlowRef::of(flow).is_some_and(|flow| filter.matches_with(flow, &ProtoDecoder))
 }
 

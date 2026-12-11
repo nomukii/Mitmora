@@ -11,12 +11,10 @@ use mitmora_plugin_api::{FlowAccess, HookName, LocalId};
 use mitmora_proxy::ClientHelloData;
 use serde::{Deserialize, Serialize};
 
+use crate::body::{MAX_SCRIPT_BODY_BYTES, ScriptBody};
 use crate::builtin::FlowHookHandler;
 use crate::script::ScriptRuntime;
 use crate::storage::PluginLogLevel;
-
-/// Maximum body size serialized to UTF-8 text for a script flow hook (2 MiB).
-const MAX_SCRIPT_BODY_BYTES: usize = 2 << 20;
 
 /// [`FlowHookHandler`] backed by a sandboxed QuickJS [`ScriptRuntime`].
 pub(crate) struct ScriptFlowHook {
@@ -47,7 +45,8 @@ struct RequestSnapshot {
     path: String,
     url: String,
     headers: Vec<(String, String)>,
-    body_text: Option<String>,
+    #[serde(flatten)]
+    body: ScriptBody,
     body_size: u64,
 }
 
@@ -57,7 +56,8 @@ struct ResponseSnapshot {
     status_code: u16,
     reason: String,
     headers: Vec<(String, String)>,
-    body_text: Option<String>,
+    #[serde(flatten)]
+    body: ScriptBody,
     body_size: u64,
 }
 
@@ -259,12 +259,12 @@ impl FlowHookHandler for ScriptFlowHook {
 }
 
 fn snapshot_http(stage: HookName, flow: &HttpFlow) -> HttpFlowSnapshot {
-    let req_body = body_preview(&flow.request.body);
+    let req_body = ScriptBody::new(&flow.request.headers, flow.request.body.as_bytes());
     let resp_snap = flow.response.as_ref().map(|resp| ResponseSnapshot {
         status_code: resp.status_code,
         reason: resp.reason_str().into_owned(),
         headers: headers_to_pairs(&resp.headers),
-        body_text: body_preview(&resp.body),
+        body: ScriptBody::new(&resp.headers, resp.body.as_bytes()),
         body_size: resp.body.size(),
     });
     let ws_msg = flow
@@ -289,7 +289,7 @@ fn snapshot_http(stage: HookName, flow: &HttpFlow) -> HttpFlowSnapshot {
             path: String::from_utf8_lossy(&flow.request.path).into_owned(),
             url: flow.request.pretty_url(),
             headers: headers_to_pairs(&flow.request.headers),
-            body_text: req_body,
+            body: req_body,
             body_size: flow.request.body.size(),
         },
         response: resp_snap,
@@ -393,14 +393,6 @@ fn apply_http_patch(flow: &mut HttpFlow, patch: FlowHookPatch) {
             last.content = Bytes::from(text.into_bytes());
         }
     }
-}
-
-fn body_preview(body: &Body) -> Option<String> {
-    let bytes = body.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_SCRIPT_BODY_BYTES {
-        return None;
-    }
-    Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn now_secs() -> f64 {

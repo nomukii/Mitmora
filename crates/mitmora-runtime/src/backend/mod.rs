@@ -2,7 +2,7 @@
 //! `EventService`, `PluginService`) on [`Runtime`].
 
 pub(crate) mod flows;
-mod har;
+pub(crate) mod har;
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr};

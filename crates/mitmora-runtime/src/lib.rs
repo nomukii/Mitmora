@@ -358,6 +358,9 @@ impl Runtime {
             dev_dirs: config.dev_plugin_dirs,
             script_limits: config.script_limits,
             bus: bus.clone(),
+            flows: Arc::new(plugins::flow_source::RuntimeFlowSource {
+                store: Arc::clone(&store),
+            }),
         }));
         // Plugins change flows before the console and the store see them.
         let mut addons: Vec<Arc<dyn Addon>> = vec![plugins.flow_hooks()];
