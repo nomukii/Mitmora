@@ -32,8 +32,8 @@ WireGuard 密钥。编译期 feature `portable` 只用于在 `--version` 里标�
   `mitmproxy-windows 0.12.16` 上游包。构建将缓存的包编入 exe，用户开启本机抓包时才解包到临时目录。
   开发构建可先运行 `cargo xtask fetch-capture-helper`。许可与源码出处见 `THIRD_PARTY_NOTICES.md` 和
   发布目录内的 `WINDOWS-REDIRECTOR-LICENSE.txt`。
-- **图标与版本信息**：桌面版和 CLI 都用 `winresource`（build script）写入 exe 资源（图标、产品名、版本号）；
-  桌面版另设 `windows_subsystem = "windows"`，不弹控制台窗口。
+- **图标与版本信息**：桌面版构建时把应用图标嵌入 exe，通过 `windows_subsystem = "windows"` 启动界面。
+  桌面版和 CLI 都可用 `--version` 查看版本，安装包版本号由构建流程注入。
 
 ## 3. 版本号
 
