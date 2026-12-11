@@ -250,7 +250,7 @@ fn plugins_for_another_api_version_are_refused_with_the_reason() {
     let error = plugin.check_compatibility(&API_VERSION).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "com.mitmora.rewrite needs plugin API >=2, but this Mitmora provides 1.0.0"
+        "com.mitmora.rewrite needs plugin API >=2, but this Mitmora provides 1.1.0"
     );
     assert!(parse(json!({ "compatibility": null })).is_err());
 }
