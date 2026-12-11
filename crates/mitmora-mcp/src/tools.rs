@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use mitmora_model::{Flow, FlowId};
+use mitmora_model::FlowId;
 use mitmora_runtime::{
     ExportFormat, FlowFileFormat, FlowPatch, FlowService, MessagePatch, ModeService, OptionService,
     PluginService, Runtime, ServiceError,
@@ -20,6 +20,8 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Value, json};
+
+use crate::flow_json::{detail_flow, summarize_flow};
 
 const MAX_FLOW_FILE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -786,111 +788,4 @@ fn parse_patch(value: Option<&Value>) -> Result<FlowPatch, ServiceError> {
 
 fn to_json_value<T: serde::Serialize>(value: T) -> Result<Value, ServiceError> {
     serde_json::to_value(value).map_err(|err| ServiceError::new("serialize_error", err.to_string()))
-}
-
-fn summarize_flow(flow: &Flow) -> Value {
-    match flow {
-        Flow::Http(http) => json!({
-            "id": http.id.to_string(),
-            "type": "http",
-            "method": http.request.method_str(),
-            "url": http.request.pretty_url(),
-            "status_code": http.response.as_ref().map(|r| r.status_code),
-            "content_type": http.response.as_ref().and_then(|r| r.headers.get_str("content-type")),
-            "request_size": http.request.body.size(),
-            "response_size": http.response.as_ref().map(|r| r.body.size()),
-            "intercepted": http.intercepted,
-            "live": http.live,
-            "marked": http.marked,
-            "comment": http.comment,
-            "error": http.error.as_ref().map(|e| &e.msg),
-            "websocket_messages": http.websocket.as_ref().map(|ws| ws.messages.len()),
-            "timestamp_created": http.timestamp_created,
-        }),
-        Flow::Tcp(tcp) | Flow::Udp(tcp) | Flow::Dns(tcp) => json!({
-            "id": tcp.id.to_string(),
-            "type": flow.protocol(),
-            "server": tcp.server_conn.address.as_ref().map(|(h, p)| format!("{h}:{p}")),
-            "messages": tcp.messages.len(),
-            "live": tcp.live,
-            "marked": tcp.marked,
-            "comment": tcp.comment,
-            "error": tcp.error.as_ref().map(|e| &e.msg),
-            "timestamp_created": tcp.timestamp_created,
-        }),
-        _ => json!({ "id": flow.id().to_string(), "type": "unknown" }),
-    }
-}
-
-fn detail_flow(runtime: &Runtime, flow: &Flow, include_body: bool) -> Value {
-    match flow {
-        Flow::Http(http) => {
-            let req_headers: Vec<[String; 2]> = http
-                .request
-                .headers
-                .iter()
-                .map(|(k, v)| {
-                    [
-                        String::from_utf8_lossy(k).into_owned(),
-                        String::from_utf8_lossy(v).into_owned(),
-                    ]
-                })
-                .collect();
-            let req_body = if include_body {
-                runtime
-                    .decode_body(&http.request.headers, &http.request.body)
-                    .ok()
-                    .map(|b| String::from_utf8_lossy(&b[..b.len().min(65_536)]).into_owned())
-            } else {
-                None
-            };
-            let response = http.response.as_ref().map(|resp| {
-                let resp_headers: Vec<[String; 2]> = resp
-                    .headers
-                    .iter()
-                    .map(|(k, v)| {
-                        [
-                            String::from_utf8_lossy(k).into_owned(),
-                            String::from_utf8_lossy(v).into_owned(),
-                        ]
-                    })
-                    .collect();
-                let resp_body = if include_body {
-                    runtime
-                        .decode_body(&resp.headers, &resp.body)
-                        .ok()
-                        .map(|b| String::from_utf8_lossy(&b[..b.len().min(65_536)]).into_owned())
-                } else {
-                    None
-                };
-                json!({
-                    "http_version": String::from_utf8_lossy(&resp.http_version),
-                    "status_code": resp.status_code,
-                    "reason": resp.reason_str(),
-                    "headers": resp_headers,
-                    "body_size": resp.body.size(),
-                    "body": resp_body,
-                })
-            });
-            json!({
-                "id": http.id.to_string(),
-                "type": "http",
-                "intercepted": http.intercepted,
-                "live": http.live,
-                "marked": http.marked,
-                "comment": http.comment,
-                "error": http.error.as_ref().map(|e| &e.msg),
-                "request": {
-                    "method": http.request.method_str(),
-                    "url": http.request.pretty_url(),
-                    "http_version": String::from_utf8_lossy(&http.request.http_version),
-                    "headers": req_headers,
-                    "body_size": http.request.body.size(),
-                    "body": req_body,
-                },
-                "response": response,
-            })
-        }
-        other => summarize_flow(other),
-    }
 }

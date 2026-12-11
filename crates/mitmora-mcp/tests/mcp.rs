@@ -231,3 +231,77 @@ async fn read_only_mode_hides_and_rejects_write_tools() {
     client.cancel().await.unwrap();
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn get_flow_shows_transport_payloads_and_decoded_dns() {
+    use mitmora_model::{TcpMessage, TransportFlow};
+
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let addr = SocketAddr::from(([10, 0, 0, 2], 5353));
+    let transport = |server: (&str, u16), messages: Vec<(bool, Vec<u8>)>| {
+        let server = ServerConn::new(Some((server.0.into(), server.1)));
+        let mut flow = TransportFlow::new(ClientConn::new(addr, addr, 1.0), server, 1.0);
+        for (from_client, content) in messages {
+            flow.messages.push(TcpMessage {
+                from_client,
+                content: content.into(),
+                timestamp: 1.0,
+            });
+        }
+        flow.live = false;
+        flow
+    };
+    let question = b"\x07mitmora\x03com\x00\x00\x01\x00\x01";
+    let mut query = b"\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00".to_vec();
+    query.extend_from_slice(question);
+    let mut answer = b"\x00\x07\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00".to_vec();
+    answer.extend_from_slice(question);
+    answer.extend_from_slice(b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x01\x2c\x00\x04\xc0\x00\x02\x07");
+    let dns = transport(("10.0.0.53", 53), vec![(true, query), (false, answer)]);
+    let tcp = transport(
+        ("192.0.2.9", 993),
+        vec![(true, b"a1 NOOP\r\n".to_vec()), (false, vec![0xff, 0x00])],
+    );
+    let (dns_id, tcp_id) = (dns.id, tcp.id);
+    runtime.store().upsert(Flow::Dns(dns));
+    runtime.store().upsert(Flow::Tcp(tcp));
+
+    let server = start_server(
+        Arc::clone(&runtime),
+        McpConfig {
+            listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            token: Some("test-secret-token".into()),
+            ..McpConfig::default()
+        },
+    )
+    .await
+    .unwrap();
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(server.endpoint_url())
+            .auth_header("test-secret-token"),
+    );
+    let client = ().serve(transport).await.unwrap();
+    let get_flow = async |id: mitmora_model::FlowId| -> Value {
+        let mut params = CallToolRequestParams::new("get_flow");
+        params.arguments = json_args(json!({ "flow_id": id.to_string() }));
+        let result = client.call_tool(params).await.unwrap();
+        serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
+    };
+
+    let dns = get_flow(dns_id).await;
+    assert_eq!(dns["query"], "mitmora.com. A");
+    assert_eq!(dns["messages"][0]["dns"]["response_code"], Value::Null);
+    let response = &dns["messages"][1]["dns"];
+    assert_eq!(response["response_code"], "No Error");
+    assert_eq!(response["answers"][0]["data"], "192.0.2.7");
+    assert_eq!(response["answers"][0]["ttl"], 300);
+
+    let tcp = get_flow(tcp_id).await;
+    assert_eq!(tcp["messages"][0]["text"], "a1 NOOP\r\n");
+    assert_eq!(tcp["messages"][1]["base64"], "/wA=");
+    assert_eq!(tcp["messages"][1]["size"], 2);
+    assert_eq!(tcp["truncated"], false);
+
+    client.cancel().await.unwrap();
+    server.shutdown().await;
+}

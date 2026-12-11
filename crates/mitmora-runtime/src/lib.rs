@@ -13,6 +13,7 @@ mod application_update;
 mod backend;
 mod ca;
 mod capture;
+mod dns;
 mod flow_file;
 mod intercept;
 mod plugins;
@@ -29,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 pub use application_update::{ApplicationUpdate, PROJECT_URL};
-pub use capture::dns_message_summary;
+pub use dns::{DnsAnswer, DnsPacket, decode_dns, dns_message_summary};
 pub use flow_file::FlowRecording;
 pub use mitmora_addons::rules::Error as RuleError;
 pub use mitmora_addons::{

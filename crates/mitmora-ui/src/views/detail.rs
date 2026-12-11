@@ -73,7 +73,12 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
                     for msg in tcp.messages.iter() {
                         let dir = if msg.from_client { "→" } else { "←" };
                         let preview = if matches!(flow.as_ref(), Flow::Dns(_)) {
-                            mitmora_runtime::dns_message_summary(&msg.content)
+                            mitmora_runtime::decode_dns(&msg.content).map(|packet| {
+                                let answers = packet.answers.iter().map(|answer| {
+                                    format!("\n    {} {}", answer.record_type, answer.data)
+                                });
+                                packet.summary() + &answers.collect::<String>()
+                            })
                         } else {
                             None
                         };

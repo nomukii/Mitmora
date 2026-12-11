@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod flow_json;
 mod security;
 mod server;
 mod tools;

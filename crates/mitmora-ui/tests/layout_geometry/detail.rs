@@ -148,3 +148,34 @@ fn body_view_picker_shows_many_views_and_reaches_the_last_one() {
         );
     }
 }
+
+#[test]
+fn a_dns_flow_lists_the_answers_of_its_response() {
+    use mitmora_model::{ClientConn, ServerConn, TcpMessage, TransportFlow};
+
+    let question = b"\x07mitmora\x03com\x00\x00\x01\x00\x01";
+    let mut answer = b"\x00\x07\x81\x80\x00\x01\x00\x01\x00\x00\x00\x00".to_vec();
+    answer.extend_from_slice(question);
+    answer.extend_from_slice(b"\xc0\x0c\x00\x01\x00\x01\x00\x00\x01\x2c\x00\x04\xc0\x00\x02\x07");
+    let address = std::net::SocketAddr::from(([10, 0, 0, 2], 5353));
+    let server = ServerConn::new(Some(("10.0.0.53".into(), 53)));
+    let mut flow = TransportFlow::new(ClientConn::new(address, address, 1.0), server, 1.0);
+    flow.messages.push(TcpMessage {
+        from_client: false,
+        content: answer.into(),
+        timestamp: 1.0,
+    });
+    flow.live = false;
+    let id = flow.id;
+    let runtime = build_runtime();
+    runtime.store().upsert(Flow::Dns(flow));
+    let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
+    app.vm.select_flow(Some(id));
+
+    let items = render_items(app, (1280.0, 800.0));
+    let found = items
+        .iter()
+        .find(|item| item.text.contains("mitmora.com. A"));
+    let text = &found.expect("the DNS response line").text;
+    assert!(text.contains("A 192.0.2.7"), "{text}");
+}
