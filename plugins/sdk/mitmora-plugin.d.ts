@@ -243,11 +243,12 @@ export interface MitmoraApi {
   onCodeGenerator(id: string, handler: (input: Record<string, unknown>) => string): void;
   /**
    * An action from `plugin.json` (groups `FlowContextMenu`, `FlowDetailToolbar`), or a button in
-   * one of the plugin's detail tabs. `flowIds` are the flows it applies to.
+   * one of the plugin's detail tabs. `flowIds` are the flows it applies to; `locale` is the
+   * interface language (`zh-CN`, `en`, ...).
    */
-  onAction(id: string, handler: (context: { flowIds: string[] }) => ActionResult | void): void;
+  onAction(id: string, handler: (context: { flowIds: string[]; locale: string }) => ActionResult | void): void;
   /** Draws a `mitmora.flowDetailTab` for the selected flow. */
-  onUiRender(id: string, handler: (context: { flowId: string }) => UiNode): void;
+  onUiRender(id: string, handler: (context: { flowId: string; locale: string }) => UiNode): void;
   onMcpTool(id: string, handler: (args: Record<string, unknown>) => unknown): void;
   onMcpPrompt(id: string, handler: (args: Record<string, unknown>) => unknown): void;
   onMcpResource(id: string, handler: (args: { uri: string }) => unknown): void;

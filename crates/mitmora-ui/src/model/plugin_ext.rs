@@ -91,6 +91,8 @@ pub struct PluginContributions {
     pub detail_tabs: Vec<PluginDetailTab>,
     /// Body views, in load order.
     pub content_views: Vec<PluginContentView>,
+    /// The interface language the labels were translated to.
+    pub language: String,
 }
 
 impl PluginContributions {
@@ -161,6 +163,7 @@ impl PluginContributions {
             actions,
             detail_tabs,
             content_views,
+            language: i18n.language_code().to_owned(),
         }
     }
 
@@ -320,8 +323,9 @@ impl AppViewModel {
         let runtime = Arc::clone(self.runtime());
         let ids: Vec<String> = flows.iter().map(ToString::to_string).collect();
         let label = action.label.clone();
+        let locale = self.i18n.language_code().to_owned();
         let spawned = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowIds": ids });
+            let context = json!({ "flowIds": ids, "locale": locale });
             let result = runtime
                 .invoke_plugin_action(&action.plugin, &action.id, &context)
                 .await;
@@ -389,8 +393,9 @@ impl AppViewModel {
             return;
         };
         let runtime = Arc::clone(self.runtime());
+        let locale = self.i18n.language_code().to_owned();
         let spawned = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowId": flow.to_string() });
+            let context = json!({ "flowId": flow.to_string(), "locale": locale });
             let result = runtime
                 .invoke_plugin_ui(&detail.plugin, &detail.id, &context)
                 .await;
@@ -413,8 +418,9 @@ impl AppViewModel {
         let runtime = Arc::clone(self.runtime());
         let label = detail.title.clone();
         let action = action.to_owned();
+        let locale = self.i18n.language_code().to_owned();
         let _ = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowIds": [flow.to_string()] });
+            let context = json!({ "flowIds": [flow.to_string()], "locale": locale });
             let result = runtime
                 .invoke_plugin_action(&detail.plugin, &action, &context)
                 .await;
@@ -425,6 +431,10 @@ impl AppViewModel {
 
     /// Collects finished plugin calls. Returns `true` when something changed.
     pub fn poll_plugin_calls(&mut self) -> bool {
+        // Labels follow the interface language, however it was switched.
+        if self.plugin_contributions.language != self.i18n.language_code() {
+            self.refresh_plugin_contributions();
+        }
         let mut finished = Vec::new();
         self.plugin_tasks
             .pending

@@ -188,3 +188,25 @@ async fn plugin_actions_tabs_and_content_views_reach_the_interface() {
     assert!(harness.query_by_label("Summary").is_some(), "tab title");
     assert!(harness.query_by_label("Copy URL").is_some(), "tab button");
 }
+
+#[test]
+fn plugin_action_labels_use_the_plugin_translations_and_follow_the_language() {
+    let redact = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/official/redact-export");
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            dev_plugin_dirs: vec![redact],
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
+    vm.i18n.set_locale(mitmora_ui::Locale::ZhCn);
+    vm.poll_plugin_calls();
+    assert_eq!(vm.plugin_contributions.actions[0].label, "导出脱敏 HAR…");
+    vm.i18n.set_locale(mitmora_ui::Locale::En);
+    vm.poll_plugin_calls();
+    assert_eq!(
+        vm.plugin_contributions.actions[0].label,
+        "Export redacted HAR…"
+    );
+}

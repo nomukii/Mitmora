@@ -1,0 +1,16 @@
+{
+  "id": "com.mitmora.graphql",
+  "name": "GraphQL",
+  "version": "1.0.0",
+  "author": { "name": "Mitmora", "url": "https://github.com/nomukii/Mitmora" },
+  "description": "Shows the operations, variables and errors of GraphQL requests, and highlights GraphQL documents.",
+  "compatibility": { "apiVersion": "^1.1" },
+  "main": "main.js",
+  "permissions": { "flows": "read" },
+  "extensions": {
+    "mitmora.flowDetailTab": [{ "id": "graphql", "title": "GraphQL" }],
+    "mitmora.contentView": [
+      { "id": "document", "name": "GraphQL", "contentTypes": ["application/graphql"] }
+    ]
+  }
+}
