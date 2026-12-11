@@ -114,7 +114,7 @@
 - [x] 便携版与安装版共用当前用户的数据目录 —— FR-SYS-008
 - [x] CA 的 `.p12` 文件（`mitmproxy-ca.p12`、`mitmproxy-ca-cert.p12`）—— FR-TLS-001 余项
 - [x] 新手引导 —— FR-UI-005；`mitmora cert …`、`mitmora selftest` —— FR-CLI-005
-- [ ] release 工作流首次跑通（预发布 tag），产出便携 exe 与安装包（`xtask dist/smoke/checksums`、`packaging/installer.nsi`、`.github/workflows/release.yml` 及本地便携/CLI 产物与冒烟已就绪，待推送预发布 tag 触发远端跑通）
+- [x] release 工作流首次跑通：`v1.0.0-rc.1`、`v1.0.0-rc.2` 预发布已产出便携 exe、安装包、MSI 与 CLI 压缩包，SHA256 校验通过
 
 ## M8 WireGuard 与本机抓包（复用 mitmproxy_rs）
 
