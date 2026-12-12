@@ -92,10 +92,6 @@ mod imp {
 mod imp {
     use super::TrayCallback;
 
-    #[expect(
-        dead_code,
-        reason = "there is no tray on this platform, so `create` always fails"
-    )]
     pub(crate) struct SystemTray;
 
     impl SystemTray {
