@@ -3,6 +3,7 @@
 
 pub(crate) mod catalog;
 pub(crate) mod fetcher;
+pub(crate) mod flow_source;
 pub(crate) mod official;
 
 use std::collections::BTreeSet;
@@ -129,6 +130,8 @@ pub(crate) struct PluginManagerConfig {
     pub(crate) dev_dirs: Vec<PathBuf>,
     pub(crate) script_limits: ScriptLimits,
     pub(crate) bus: MessageBus,
+    /// Captured flows for `mitmora.flows`.
+    pub(crate) flows: Arc<dyn mitmora_plugins::PluginFlowSource>,
 }
 
 #[derive(Default)]
@@ -152,6 +155,8 @@ pub(crate) struct PluginManager {
     script_limits: ScriptLimits,
     bus: MessageBus,
     fetcher: Arc<RuntimePluginFetcher>,
+    /// Host services handed to every script runtime.
+    callbacks: ScriptHostCallbacks,
     state: Mutex<MutableState>,
     host: RwLock<Arc<PluginHost>>,
 }
@@ -181,14 +186,19 @@ impl PluginManager {
             dev_dirs: cfg.dev_dirs,
         };
 
+        let callbacks = ScriptHostCallbacks {
+            bus: Some(cfg.bus.clone()),
+            clipboard: None,
+            fetcher: Some(Arc::clone(&fetcher) as Arc<dyn mitmora_plugins::PluginFetcher>),
+            flows: Some(cfg.flows),
+        };
         let host = build_host(
             &bundled,
             cfg.plugins_dir.as_deref(),
             cfg.data_dir.as_deref(),
             &state,
             cfg.script_limits,
-            &cfg.bus,
-            &fetcher,
+            &callbacks,
         );
         apply_rules(&cfg.rule_options, &host, &rules_hook);
         let live_addon = host.flow_hooks();
@@ -204,6 +214,7 @@ impl PluginManager {
             script_limits: cfg.script_limits,
             bus: cfg.bus,
             fetcher,
+            callbacks,
             state: Mutex::new(state),
             host: RwLock::new(Arc::new(host)),
         }
@@ -236,8 +247,7 @@ impl PluginManager {
             self.data_dir.as_deref(),
             &state_snapshot,
             self.script_limits,
-            &self.bus,
-            &self.fetcher,
+            &self.callbacks,
         );
         apply_rules(&self.rule_options, &next, &self.rules_hook);
         self.live_addon.replace_from(&next.flow_hooks());
@@ -518,16 +528,11 @@ fn build_host(
     data_dir: Option<&Path>,
     state: &MutableState,
     script_limits: ScriptLimits,
-    bus: &MessageBus,
-    fetcher: &Arc<RuntimePluginFetcher>,
+    callbacks: &ScriptHostCallbacks,
 ) -> PluginHost {
     let mut builder = PluginHost::builder()
         .script_limits(script_limits)
-        .callbacks(ScriptHostCallbacks {
-            bus: Some(bus.clone()),
-            clipboard: None,
-            fetcher: Some(Arc::clone(fetcher) as Arc<dyn mitmora_plugins::PluginFetcher>),
-        });
+        .callbacks(callbacks.clone());
     for plugin in bundled {
         builder = builder.bundled(Arc::clone(plugin));
     }

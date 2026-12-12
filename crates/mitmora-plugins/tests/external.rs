@@ -157,6 +157,7 @@ async fn script_plugin_rewrites_matching_flow_and_enforces_permissions() {
             bus: Some(bus),
             clipboard: None,
             fetcher: Some(Arc::new(MockFetcher)),
+            flows: None,
         })
         .build();
 

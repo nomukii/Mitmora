@@ -221,6 +221,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-PLUG-014 | 插件仓库：内置官方仓库（列表第一行，不可移除，不写入用户配置），支持添加自定义仓库 URL（JSON 索引）；检查更新需用户手动触发或开启 | P1 | M6 |
 | FR-PLUG-015 | 开发体验：TypeScript 类型定义、插件模板、示例插件、开发模式热重载（`mitmora run --plugin <目录>`） | P1 | M6 |
 | FR-PLUG-016 | 插件签名与官方插件市场 | P2 | — |
+| FR-PLUG-017 | 插件读取流量：声明 `flows` 权限（`read`/`write`）的脚本可用 `mitmora.flows.list(过滤表达式, 数量)` 查询最新的流量摘要（单次最多 1000 条）、`get(id)` 取完整请求与响应、`har(ids)` 导出 HAR；钩子和 `get` 给出的包体都按 `Content-Encoding` 解码，文本给 `bodyText`，二进制给 `bodyBase64`（上限 2 MiB） | P0 | M11 |
 
 ## 6. 兼容性清单（与 mitmproxy）
 

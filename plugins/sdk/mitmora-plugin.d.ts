@@ -31,7 +31,10 @@ export interface RequestSnapshot {
   path: string;
   url: string;
   headers: HeaderPair[];
-  bodyText: string | null;
+  /** The body decoded from its Content-Encoding, when it is UTF-8 text (up to 2 MiB). */
+  bodyText?: string;
+  /** The decoded body in base64, when it is binary (up to 2 MiB). */
+  bodyBase64?: string;
   bodySize: number;
 }
 
@@ -39,7 +42,10 @@ export interface ResponseSnapshot {
   statusCode: number;
   reason: string;
   headers: HeaderPair[];
-  bodyText: string | null;
+  /** The body decoded from its Content-Encoding, when it is UTF-8 text (up to 2 MiB). */
+  bodyText?: string;
+  /** The decoded body in base64, when it is binary (up to 2 MiB). */
+  bodyBase64?: string;
   bodySize: number;
 }
 
@@ -153,6 +159,37 @@ export interface ContentViewOutput {
   lines: { spans: ContentSpan[] }[];
 }
 
+/** One flow in `mitmora.flows.list()`. */
+export interface FlowSummary {
+  id: string;
+  type: "http" | "tcp" | "udp" | "dns";
+  method?: string;
+  url?: string;
+  host?: string;
+  statusCode?: number | null;
+  contentType?: string | null;
+  size?: number;
+  timestamp?: number;
+  mark?: string;
+  comment?: string;
+  error?: string | null;
+}
+
+/** A message in `mitmora.flows.get()`, with its decoded body. */
+export interface FlowMessage {
+  headers: HeaderPair[];
+  httpVersion: string;
+  bodySize: number;
+  bodyText?: string;
+  bodyBase64?: string;
+}
+
+/** One flow in full, from `mitmora.flows.get()`. */
+export interface FlowDetail extends FlowSummary {
+  request?: FlowMessage & { method: string; url: string };
+  response?: (FlowMessage & { statusCode: number; reason: string }) | null;
+}
+
 export interface MitmoraApi {
   log(level: "info" | "warn" | "error", message: string): void;
   storage: {
@@ -163,6 +200,15 @@ export interface MitmoraApi {
   };
   fetch(url: string, options?: PluginFetchOptions): PluginFetchResponse;
   notify(title: string, body: string): void;
+  /** Captured flows; needs the `flows` permission (`read` or `write`). */
+  flows: {
+    /** The newest flows matching a mitmproxy filter (all if omitted), oldest first; at most 1000. */
+    list(filter?: string | null, limit?: number): FlowSummary[];
+    /** One flow with headers and decoded bodies, or `null`. */
+    get(id: string): FlowDetail | null;
+    /** The HTTP flows among `ids` as a HAR 1.2 JSON string. */
+    har(ids: string[]): string;
+  };
   clipboard: {
     write(text: string): void;
   };
