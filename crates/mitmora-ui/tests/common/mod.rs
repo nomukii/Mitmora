@@ -15,7 +15,6 @@ use mitmora_runtime::{
     CertTrust, CertTrustStatus, NetInfo, PlatformError, Runtime, RuntimeConfig, SystemProxy,
     SystemProxySnapshot,
 };
-use mitmora_ui::builtin_plugins;
 
 /// Fake OS proxy settings shared with the test for inspection.
 #[derive(Clone, Default)]
@@ -117,7 +116,6 @@ pub(crate) fn system_fixture(prior: SystemProxySnapshot, first_run: bool) -> Sys
     let scratch = ScratchDir::new();
     let proxy = FakeProxy(Arc::new(Mutex::new(prior)));
     let runtime = Runtime::build(RuntimeConfig {
-        plugins: builtin_plugins(),
         system_proxy: Some((
             Box::new(proxy.clone()),
             scratch.path().join("proxy-restore.json"),

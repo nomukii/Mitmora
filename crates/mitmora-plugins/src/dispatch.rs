@@ -17,6 +17,7 @@ use mitmora_model::{HttpFlow, TcpFlow};
 use mitmora_plugin_api::{HookName, LocalId, PluginId};
 use mitmora_proxy::{Addon, ClientHelloData};
 
+use crate::PluginActivation;
 use crate::builtin::{EncodingDecoder, FlowHookHandler};
 
 /// Largest body a `match` filter decodes; larger ones are searched as transferred.
@@ -28,6 +29,7 @@ pub(crate) struct Hook {
     pub(crate) id: LocalId,
     pub(crate) filter: Filter,
     pub(crate) handler: Arc<dyn FlowHookHandler>,
+    pub(crate) activation: PluginActivation,
 }
 
 type StageMap = BTreeMap<HookName, Vec<Arc<Hook>>>;
@@ -86,7 +88,7 @@ impl FlowHookAddon {
             return;
         };
         for hook in hooks {
-            if hook.filter.matches_with(&*flow, &self.decoder) {
+            if hook.activation.is_active() && hook.filter.matches_with(&*flow, &self.decoder) {
                 hook.handler.http(stage, flow).await;
             }
         }
@@ -98,7 +100,7 @@ impl FlowHookAddon {
             return;
         };
         for hook in hooks {
-            if hook.filter.matches_with(&*flow, &self.decoder) {
+            if hook.activation.is_active() && hook.filter.matches_with(&*flow, &self.decoder) {
                 hook.handler.tcp(stage, flow).await;
             }
         }
@@ -137,7 +139,7 @@ impl Addon for FlowHookAddon {
         // Filters see the connection as a TCP flow: addresses, but no messages yet.
         let connection = TcpFlow::new(data.client.clone(), data.server.clone(), 0.0);
         for hook in hooks {
-            if hook.filter.matches(&connection) {
+            if hook.activation.is_active() && hook.filter.matches(&connection) {
                 hook.handler.tls_clienthello(data).await;
             }
         }

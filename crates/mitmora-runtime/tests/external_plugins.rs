@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mitmora_runtime::{
-    Options, PluginId, PluginService, PluginStatus, Runtime, RuntimeConfig, pack_plugin,
+    BusEvent, EventService, FlowService, INTERCEPT_PLUGIN_ID, OptionService, Options, PluginId,
+    PluginService, PluginStatus, Runtime, RuntimeConfig, ScriptLimits, pack_plugin,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -47,6 +48,183 @@ async fn send_via_proxy(
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).await?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[tokio::test]
+async fn auto_disable_withdraws_required_dependents_and_survives_unrelated_reload() {
+    let provider = tempfile::tempdir().unwrap();
+    fs::write(
+        provider.path().join("plugin.json"),
+        r#"{
+        "id": "test.provider", "name": "Provider", "version": "1.0.0",
+        "compatibility": {"apiVersion": "^1"}, "main": "main.js",
+        "actions": [{"id": "fail", "text": "Fail", "groups": ["MainToolbar"]}]
+    }"#,
+    )
+    .unwrap();
+    fs::write(
+        provider.path().join("main.js"),
+        r#"mitmora.onAction("fail", () => { throw new Error("expected failure"); });
+           mitmora.onAction("ok", () => ({ ok: true }));"#,
+    )
+    .unwrap();
+    let child = tempfile::tempdir().unwrap();
+    fs::write(child.path().join("plugin.json"), r#"{
+        "id": "test.child", "name": "Child", "version": "1.0.0",
+        "compatibility": {"apiVersion": "^1"}, "depends": [{"id": "test.provider"}],
+        "extensions": {
+            "mitmora.locale": [{"code": "ja", "name": "Japanese", "resource": "ja.ftl"}],
+            "mitmora.rule": [{"id": "local", "type": "mapLocal", "url": "/hello$", "file": "body.txt"}]
+        }
+    }"#).unwrap();
+    fs::write(child.path().join("ja.ftl"), "hello = Japanese").unwrap();
+    fs::write(child.path().join("body.txt"), "from-dependent").unwrap();
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            options: Options {
+                listen_port: Some(0),
+                ..Options::default()
+            },
+            dev_plugin_dirs: vec![provider.path().into(), child.path().into()],
+            script_limits: ScriptLimits {
+                max_consecutive_failures: 1,
+                ..ScriptLimits::default()
+            },
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let proxy = runtime.start().await.unwrap();
+    let (upstream, upstream_task) = start_echo_upstream().await.unwrap();
+    let url = format!("http://{upstream}/hello");
+    let proxy_addr = proxy.local_addr();
+    assert!(
+        send_via_proxy(proxy_addr, &url, &upstream.to_string())
+            .await
+            .unwrap()
+            .contains("from-dependent")
+    );
+
+    let id: PluginId = "test.provider".parse().unwrap();
+    let child_id = "test.child".parse().unwrap();
+    let lease = runtime.plugin_activation(&child_id).unwrap();
+    let old_session = runtime.plugin_session(&id).unwrap();
+    let mut events = runtime.subscribe();
+    assert!(
+        runtime
+            .invoke_plugin_action(&id, "fail", &serde_json::json!({}))
+            .await
+            .is_err()
+    );
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, BusEvent::PluginChanged { id: changed } if changed == id))
+    );
+    assert!(!lease.is_active());
+    assert!(!runtime.is_plugin_active("test.child"));
+    assert!(runtime.plugin_locales().is_empty());
+    assert!(runtime.plugin_actions().is_empty());
+    assert!(
+        send_via_proxy(proxy_addr, &url, &upstream.to_string())
+            .await
+            .unwrap()
+            .contains(r#"{"origin":true}"#)
+    );
+
+    runtime.set_plugin_order(vec![id.clone()]);
+    assert!(
+        runtime
+            .plugins()
+            .iter()
+            .any(|plugin| plugin.id == id && plugin.auto_disabled)
+    );
+    assert!(!runtime.is_plugin_active("test.child"));
+    runtime.set_plugin_enabled(&id, true).unwrap();
+    assert!(runtime.is_plugin_active("test.child"));
+    assert_eq!(runtime.plugin_locales().len(), 1);
+    assert!(!lease.is_active());
+    assert!(
+        old_session
+            .call("action", "ok", &serde_json::json!({}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        runtime
+            .plugin_session(&id)
+            .unwrap()
+            .call("action", "ok", &serde_json::json!({}))
+            .await
+            .unwrap()["ok"],
+        true
+    );
+    proxy.shutdown().await;
+    upstream_task.abort();
+}
+
+#[tokio::test]
+async fn disabling_interception_leaves_held_flows_resumable_and_blocks_new_ones() {
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            options: Options {
+                listen_port: Some(0),
+                ..Options::default()
+            },
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let proxy = runtime.start().await.unwrap();
+    let (upstream, upstream_task) = start_echo_upstream().await.unwrap();
+    let addr = proxy.local_addr();
+    let url = format!("http://{upstream}/hello");
+    runtime.set_intercept_filter(Some("~q")).unwrap();
+    let held = tokio::spawn({
+        let url = url.clone();
+        async move { send_via_proxy(addr, &url, &upstream.to_string()).await }
+    });
+    let held_id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(id) = runtime.intercepted_flows().first() {
+                break *id;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let id = INTERCEPT_PLUGIN_ID.parse().unwrap();
+    runtime.set_plugin_enabled(&id, false).unwrap();
+    assert!(!runtime.is_intercept_active());
+    assert!(
+        runtime
+            .set_option("intercept_active", vec!["true".into()], false)
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            send_via_proxy(addr, &url, &upstream.to_string())
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .contains("200 OK")
+    );
+    assert!(runtime.resume_flow(held_id, None).unwrap());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), held)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .contains("200 OK")
+    );
+    runtime.set_plugin_enabled(&id, true).unwrap();
+    assert!(!runtime.is_intercept_active());
+    proxy.shutdown().await;
+    upstream_task.abort();
 }
 
 #[tokio::test]

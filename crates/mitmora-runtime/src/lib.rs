@@ -60,7 +60,7 @@ pub use mitmora_platform::{
     default_root, default_system_proxy, detect_existing_upstream, mitmproxy_dir, show_fatal_error,
 };
 pub use mitmora_plugins::{
-    BuiltinPlugin, FlowHookHandler, InstallTrust, PackageError, inspect_archive,
+    BuiltinPlugin, FlowHookHandler, InstallTrust, PackageError, PluginActivation, inspect_archive,
     install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,
 };
 pub use mitmora_proxy::{Options, RunningProxy};
@@ -68,6 +68,8 @@ pub use mitmora_store::{FlowStore, SpillConfig, StoreEvent, StoreLimits};
 
 pub use crate::ca::CaSource;
 pub use crate::intercept::Interception;
+pub use crate::plugins::session::PluginSession;
+pub use crate::plugins::{INTERCEPT_PLUGIN_ID, ONBOARDING_PLUGIN_ID, RULES_PLUGIN_ID};
 pub use crate::replay::ReplayError;
 pub use crate::selftest::{SelftestCheck, SelftestReport, run_selftest};
 pub use crate::service::{
@@ -497,6 +499,24 @@ impl Runtime {
             tracing::warn!(%restore, spec = %previous, "cannot restore the proxy mode");
         }
         Err(error)
+    }
+
+    /// A lease that ends when the plugin, its dependency or its host generation stops.
+    pub fn plugin_activation(&self, id: &PluginId) -> Option<PluginActivation> {
+        self.plugins.host().activation(id)
+    }
+
+    /// Opens an invocation bound to the currently loaded plugin instance.
+    pub fn plugin_session(&self, id: &PluginId) -> Option<PluginSession> {
+        PluginSession::new(self.plugins.host(), id)
+    }
+
+    /// Whether a plugin ID is loaded and can currently provide its capabilities.
+    pub fn is_plugin_active(&self, id: &str) -> bool {
+        self.plugins
+            .host()
+            .loaded()
+            .any(|plugin| plugin.descriptor().id().as_str() == id)
     }
 
     /// Invokes a loaded script plugin's registered handler (e.g. `mcpTool`, `cliCommand`,

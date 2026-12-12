@@ -25,7 +25,6 @@ fn runtime_with_examples() -> Arc<Runtime> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
     Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             dev_plugin_dirs: EXAMPLES.iter().map(|dir| root.join(dir)).collect(),
             ..RuntimeConfig::default()
         })

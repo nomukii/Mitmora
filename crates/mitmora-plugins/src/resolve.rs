@@ -26,6 +26,9 @@ pub enum PluginStatus {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum LoadFailure {
+    /// The script was stopped after repeated failures.
+    #[error("stopped after consecutive runtime failures")]
+    AutoDisabled,
     /// An earlier plugin has the same id.
     #[error("another plugin already uses this id")]
     DuplicateId,

@@ -96,6 +96,12 @@ impl AppViewModel {
     }
 
     pub(super) fn apply_plugin_action_result(&mut self, action: ActionResult) {
+        if !self
+            .plugin(&action.plugin)
+            .is_some_and(mitmora_runtime::PluginSummary::is_active)
+        {
+            return;
+        }
         let result = match action.result {
             Ok(result) => result,
             Err(error) => {

@@ -353,7 +353,10 @@ impl AppViewModel {
         self.plugin_page.expanded.retain(|id| known.contains(id));
         self.plugin_page.logs.retain(|id, _| known.contains(id));
         self.reload_plugin_resources();
+        self.extensions =
+            crate::extensions::UiExtensionRegistry::from_plugins(self.runtime().as_ref());
         self.refresh_plugin_contributions();
+        self.refresh_mcp_availability();
         self.refresh_plugin_logs();
     }
 

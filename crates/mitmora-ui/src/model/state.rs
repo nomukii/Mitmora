@@ -64,6 +64,9 @@ impl Default for McpStatus {
 /// Controls the embedded MCP server without `mitmora-ui` depending on `mitmora-mcp`
 /// (respects L5 layer isolation in `ARCHITECTURE.md` §4).
 pub trait McpController: Send + Sync {
+    /// Whether the host currently provides the MCP server.
+    fn available(&self) -> bool;
+
     /// Current MCP server status.
     fn status(&self) -> McpStatus;
     /// Starts the MCP server with the given settings.
@@ -77,6 +80,10 @@ pub trait McpController: Send + Sync {
 pub struct NoopMcpController;
 
 impl McpController for NoopMcpController {
+    fn available(&self) -> bool {
+        true
+    }
+
     fn status(&self) -> McpStatus {
         McpStatus::default()
     }
@@ -298,6 +305,8 @@ pub struct AppViewModel {
     pub detail_tab: DetailTabId,
     /// Cached rendered request/response views for the selected flow.
     pub detail_cache: DetailCache,
+    pub(crate) show_request_headers: bool,
+    pub(crate) show_response_headers: bool,
     /// Large bodies of the selected flow being decoded and rendered off the UI thread.
     pub detail_jobs: crate::model::detail_jobs::DetailJobs,
     /// Available content view descriptors.
@@ -335,6 +344,7 @@ pub struct AppViewModel {
 
     /// Current MCP server status.
     pub mcp_status: McpStatus,
+    pub(crate) mcp_available: bool,
     /// Editable MCP port string in the panel.
     pub mcp_port_input: String,
     /// Editable MCP read-only toggle.
@@ -376,6 +386,7 @@ impl AppViewModel {
         let repositories = runtime.plugin_repositories();
         let intercept_filter_text = runtime.intercept_filter().unwrap_or_default();
         let mcp_status = mcp.status();
+        let mcp_available = mcp.available();
         let mcp_port_input = mcp_status.port.to_string();
         let mcp_read_only_input = mcp_status.read_only;
         let mcp_require_token_input = mcp_status.require_token;
@@ -425,6 +436,8 @@ impl AppViewModel {
                 resp_view_id: "auto".into(),
                 ..Default::default()
             },
+            show_request_headers: false,
+            show_response_headers: false,
             content_views,
             draft: EditDraft::default(),
             editing_selected: false,
@@ -440,6 +453,7 @@ impl AppViewModel {
             plugins,
             tls_failures,
             mcp_status,
+            mcp_available,
             mcp_port_input,
             mcp_read_only_input,
             mcp_require_token_input,
@@ -472,6 +486,7 @@ impl AppViewModel {
         let mut needs_refilter = false;
         let mut selected_changed = false;
         let mut needs_reload = false;
+        let mut plugins_changed = false;
 
         loop {
             match self.events.try_recv() {
@@ -535,8 +550,8 @@ impl AppViewModel {
                         BusEvent::ModeChanged { .. } => {
                             self.modes = self.runtime.modes();
                         }
-                        BusEvent::PluginChanged { .. } => {
-                            self.refresh_plugins();
+                        BusEvent::PluginChanged { .. } | BusEvent::PluginsReloaded => {
+                            plugins_changed = true;
                         }
                         BusEvent::TlsHandshakeFailed { .. } => {
                             self.tls_failures = self.runtime.tls_failures();
@@ -556,6 +571,7 @@ impl AppViewModel {
                     }
                 }
                 Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                    plugins_changed = true;
                     if self.capture_paused {
                         self.reload_listed_flows();
                     } else {
@@ -579,6 +595,9 @@ impl AppViewModel {
             self.reload_all_flows();
         } else if needs_refilter {
             self.rebuild_visible();
+        }
+        if plugins_changed {
+            self.refresh_plugins();
         }
         if selected_changed {
             self.plugin_tasks.live_tab_dirty = true;
@@ -852,6 +871,8 @@ impl AppViewModel {
             return;
         };
         if self.detail_cache.flow_id != Some(id) {
+            self.show_request_headers = false;
+            self.show_response_headers = false;
             self.detail_cache.req_rendered = None;
             self.detail_cache.resp_rendered = None;
         }
@@ -1271,6 +1292,10 @@ impl AppViewModel {
 
     /// Starts or stops the embedded MCP server via the injected [`McpController`].
     pub fn toggle_mcp(&mut self) {
+        self.refresh_mcp_availability();
+        if !self.mcp_available {
+            return;
+        }
         if self.mcp_status.running {
             self.mcp_status = self.mcp.stop();
         } else {
@@ -1278,6 +1303,16 @@ impl AppViewModel {
             self.mcp_status =
                 self.mcp
                     .start(port, self.mcp_read_only_input, self.mcp_require_token_input);
+        }
+    }
+
+    pub(crate) fn refresh_mcp_availability(&mut self) {
+        self.mcp_available = self.mcp.available();
+        if !self.mcp_available && self.mcp_status.running {
+            self.mcp_status = self.mcp.stop();
+        }
+        if !self.settings_category_available(self.settings_category) {
+            self.set_settings_category(SettingsCategory::All);
         }
     }
 
@@ -1357,6 +1392,9 @@ impl AppViewModel {
 
     /// Selects a Settings category and starts an update check when entering About.
     pub fn set_settings_category(&mut self, category: SettingsCategory) {
+        if !self.settings_category_available(category) {
+            return;
+        }
         let entering_about = self.settings_category != category
             && category == SettingsCategory::About
             && self.active_page == ActivePage::Settings;
@@ -1366,8 +1404,24 @@ impl AppViewModel {
         }
     }
 
+    pub(crate) fn settings_category_available(&self, category: SettingsCategory) -> bool {
+        match category {
+            SettingsCategory::Mcp => self.mcp_available,
+            SettingsCategory::Interception => self
+                .runtime
+                .is_plugin_active(mitmora_runtime::INTERCEPT_PLUGIN_ID),
+            SettingsCategory::Hosts => self
+                .runtime
+                .is_plugin_active(mitmora_runtime::RULES_PLUGIN_ID),
+            _ => true,
+        }
+    }
+
     /// Opens the Settings page on the MCP server category (e.g. from the status bar).
     pub fn open_mcp_settings(&mut self) {
+        if !self.mcp_available {
+            return;
+        }
         self.settings_search.clear();
         self.set_settings_category(SettingsCategory::Mcp);
         self.set_active_page(ActivePage::Settings);
@@ -1396,7 +1450,7 @@ impl AppViewModel {
     }
 }
 
-fn format_headers_text(headers: &Headers) -> String {
+pub(crate) fn format_headers_text(headers: &Headers) -> String {
     headers
         .iter()
         .map(|(k, v)| {

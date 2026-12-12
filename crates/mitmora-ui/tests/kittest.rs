@@ -20,7 +20,6 @@ use mitmora_model::{
 use mitmora_runtime::{Runtime, RuntimeConfig};
 use mitmora_ui::{
     ActivePage, FlowRow, MitmoraApp, NoopMcpController, SettingsCategory, UiActionId,
-    builtin_plugins,
 };
 
 fn sample_flow() -> Flow {
@@ -59,7 +58,6 @@ fn sample_flow() -> Flow {
 fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -89,7 +87,6 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
     // Also verify dedicated Settings and MCP pages render cleanly.
     let runtime2 = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -240,7 +237,6 @@ mod layout_geometry {
     fn build_runtime() -> Arc<Runtime> {
         Arc::new(
             Runtime::build(RuntimeConfig {
-                plugins: builtin_plugins(),
                 ..RuntimeConfig::default()
             })
             .unwrap(),
@@ -401,6 +397,7 @@ mod layout_geometry {
             let t = |key: &str| app.vm.i18n.t(key);
             let url_header = t("col-url");
             let method_header = t("col-method");
+            let status_header = t("col-status");
             let all_hosts = t("hosts-all");
             let [request_tab, response_tab, overview_tab] = [
                 "detail-tab-request",
@@ -409,6 +406,7 @@ mod layout_geometry {
             ]
             .map(t);
             let headers_title = t("detail-headers");
+            let body_title = t("detail-body");
             let items = render_items(app, size);
 
             assert_no_test_content(&items);
@@ -416,6 +414,10 @@ mod layout_geometry {
             let hosts = find(&items, &all_hosts).rect;
             let request = find(&items, &request_tab).rect;
             let url = find(&items, &url_header).rect;
+            if size.0 >= 1280.0 {
+                let status = find(&items, &status_header).rect;
+                assert!(status.right() <= url.left(), "{size:?}: {status:?}");
+            }
             for header in [&method_header, &url_header] {
                 let rect = find(&items, header).rect;
                 assert!(
@@ -444,8 +446,11 @@ mod layout_geometry {
             let headers = items
                 .iter()
                 .find(|item| item.text.starts_with(&headers_title))
-                .expect("request headers shown first");
-            assert!(headers.rect.top() > request.bottom());
+                .expect("headers selector");
+            let body = find(&items, &body_title).rect;
+            assert!(body.top() > request.bottom());
+            assert!(body.right() <= headers.rect.left());
+            assert!((body.center().y - headers.rect.center().y).abs() < 1.0);
         }
     }
 

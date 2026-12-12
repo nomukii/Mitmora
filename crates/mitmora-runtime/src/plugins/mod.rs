@@ -5,6 +5,7 @@ pub(crate) mod catalog;
 pub(crate) mod fetcher;
 pub(crate) mod flow_source;
 pub(crate) mod official;
+pub(crate) mod session;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,13 @@ use mitmora_proxy::ClientHelloData;
 use crate::plugins::fetcher::RuntimePluginFetcher;
 use crate::service::{PluginSummary, ServiceError};
 use crate::settings::PluginSettings;
+
+/// Bundled flow interception capability.
+pub const INTERCEPT_PLUGIN_ID: &str = "mitmora.intercept";
+/// Bundled host and traffic rewrite capability.
+pub const RULES_PLUGIN_ID: &str = "mitmora.rules";
+/// Bundled certificate setup page served via the proxy.
+pub const ONBOARDING_PLUGIN_ID: &str = "mitmora.onboarding";
 
 /// The rule engine's flow hook; supports live replacement when plugins reload dynamically.
 #[derive(Default)]
@@ -137,6 +145,7 @@ pub(crate) struct PluginManagerConfig {
 #[derive(Default)]
 struct MutableState {
     disabled: BTreeSet<PluginId>,
+    quarantined: BTreeSet<PluginId>,
     order: Vec<PluginId>,
     dev_dirs: Vec<PathBuf>,
     repositories: Vec<String>,
@@ -185,6 +194,7 @@ impl PluginManager {
         let fetcher = Arc::new(RuntimePluginFetcher::new());
         let state = MutableState {
             disabled: cfg.saved.disabled,
+            quarantined: BTreeSet::new(),
             order: cfg.saved.order,
             repositories: cfg.saved.repositories,
             dev_dirs: cfg.dev_dirs,
@@ -238,7 +248,9 @@ impl PluginManager {
     /// Rebuilds the plugin host from disk and swaps flow hooks & rules atomically.
     pub(crate) fn reload(&self) {
         let changes = self.lock_changes();
-        self.reload_locked(&changes);
+        self.reload_locked(&changes, |_| true);
+        drop(changes);
+        self.bus.publish(BusEvent::PluginsReloaded);
     }
 
     fn lock_changes(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -247,11 +259,24 @@ impl PluginManager {
 
     /// Rebuilds the host; the caller holds [`PluginManager::lock_changes`], so the state read
     /// here is the newest and the host published is built from it.
-    fn reload_locked(&self, _changes: &std::sync::MutexGuard<'_, ()>) {
+    fn reload_locked(
+        &self,
+        _changes: &std::sync::MutexGuard<'_, ()>,
+        retry: impl Fn(&PluginId) -> bool,
+    ) {
+        let previous = self.host();
         let state_snapshot = {
             let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             MutableState {
                 disabled: guard.disabled.clone(),
+                quarantined: previous
+                    .plugins()
+                    .iter()
+                    .filter(|plugin| plugin.is_auto_disabled())
+                    .map(|plugin| plugin.descriptor().id())
+                    .filter(|id| !retry(id))
+                    .cloned()
+                    .collect(),
                 order: guard.order.clone(),
                 dev_dirs: guard.dev_dirs.clone(),
                 repositories: guard.repositories.clone(),
@@ -266,8 +291,10 @@ impl PluginManager {
             &self.callbacks,
         );
         apply_rules(&self.rule_options, &next, &self.rules_hook);
+        let mut host = self.host.write().unwrap_or_else(PoisonError::into_inner);
+        host.retire();
         self.live_addon.replace_from(&next.flow_hooks());
-        *self.host.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
+        *host = Arc::new(next);
     }
 
     /// Lists all plugins known to the host.
@@ -296,9 +323,24 @@ impl PluginManager {
                     bundled: plugin.is_bundled(),
                     enabled,
                     auto_disabled: plugin.is_auto_disabled(),
+                    active: plugin.is_active(),
                     permissions: desc.permissions().clone(),
                     root_dir: plugin.root_dir().map(Path::to_path_buf),
-                    status: plugin.status().clone(),
+                    status: if *plugin.status() == PluginStatus::Loaded && !plugin.is_active() {
+                        desc.depends()
+                            .iter()
+                            .filter(|dep| !dep.optional)
+                            .find(|dep| host.activation(&dep.id).is_none())
+                            .map_or(PluginStatus::Disabled, |dep| {
+                                PluginStatus::Failed(
+                                    mitmora_plugins::LoadFailure::DependencyDisabled(
+                                        dep.id.clone(),
+                                    ),
+                                )
+                            })
+                    } else {
+                        plugin.status().clone()
+                    },
                     warnings: plugin.warnings().to_vec(),
                 }
             })
@@ -328,15 +370,30 @@ impl PluginManager {
     }
 
     pub(crate) fn locales(&self) -> Vec<LoadedLocale> {
-        self.host().locales().to_vec()
+        let host = self.host();
+        host.locales()
+            .iter()
+            .filter(|pack| host.activation(&pack.plugin).is_some())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn themes(&self) -> Vec<LoadedTheme> {
-        self.host().themes().to_vec()
+        let host = self.host();
+        host.themes()
+            .iter()
+            .filter(|pack| host.activation(&pack.plugin).is_some())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn keymaps(&self) -> Vec<LoadedKeymap> {
-        self.host().keymaps().to_vec()
+        let host = self.host();
+        host.keymaps()
+            .iter()
+            .filter(|pack| host.activation(&pack.plugin).is_some())
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn logs(&self, id: &PluginId) -> Vec<PluginLogEntry> {
@@ -348,6 +405,7 @@ impl PluginManager {
     }
 
     pub(crate) fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), ServiceError> {
+        let changes = self.lock_changes();
         if self.host().plugin(id).is_none() {
             return Err(ServiceError::new(
                 "plugin_not_found",
@@ -362,20 +420,21 @@ impl PluginManager {
                 guard.disabled.insert(id.clone());
             }
         }
-        self.reload();
+        self.reload_locked(&changes, |retry| retry == id);
+        drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         Ok(())
     }
 
     pub(crate) fn set_order(&self, order: Vec<PluginId>) {
+        let changes = self.lock_changes();
         {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             guard.order = order;
         }
-        self.reload();
-        if let Ok(id) = "mitmora.rules".parse() {
-            self.bus.publish(BusEvent::PluginChanged { id });
-        }
+        self.reload_locked(&changes, |_| false);
+        drop(changes);
+        self.bus.publish(BusEvent::PluginsReloaded);
     }
 
     pub(crate) fn inspect_archive(&self, path: &Path) -> Result<InstallPreview, ServiceError> {
@@ -390,7 +449,7 @@ impl PluginManager {
         let installed = install_from_archive(path, dir, trust)
             .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
         let id = installed.descriptor.id().clone();
-        self.reload_locked(&changes);
+        self.reload_locked(&changes, |retry| retry == &id);
         drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         self.summaries()
@@ -407,7 +466,7 @@ impl PluginManager {
         let installed = install_from_dir(path, dir)
             .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
         let id = installed.descriptor.id().clone();
-        self.reload_locked(&changes);
+        self.reload_locked(&changes, |retry| retry == &id);
         drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         self.summaries()
@@ -425,16 +484,16 @@ impl PluginManager {
                 format!("`{}` does not contain `plugin.json`", path.display()),
             ));
         }
+        let changes = self.lock_changes();
         {
             let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !guard.dev_dirs.contains(&path) {
                 guard.dev_dirs.push(path);
             }
         }
-        self.reload();
-        if let Ok(id) = "mitmora.rules".parse() {
-            self.bus.publish(BusEvent::PluginChanged { id });
-        }
+        self.reload_locked(&changes, |_| false);
+        drop(changes);
+        self.bus.publish(BusEvent::PluginsReloaded);
         Ok(())
     }
 
@@ -456,7 +515,7 @@ impl PluginManager {
             guard.disabled.remove(id);
             guard.order.retain(|x| x != id);
         }
-        self.reload_locked(&changes);
+        self.reload_locked(&changes, |_| false);
         drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         Ok(removed)
@@ -585,6 +644,9 @@ fn build_host(
     for id in &state.disabled {
         builder = builder.disable(id.clone());
     }
+    for id in &state.quarantined {
+        builder = builder.quarantine(id.clone());
+    }
     if !state.order.is_empty() {
         builder = builder.order(state.order.clone());
     }
@@ -599,8 +661,14 @@ fn apply_rules(rule_options: &RuleOptions, host: &PluginHost, hook: &RulesHook) 
         return;
     };
     for loaded in host.rules() {
-        let added =
-            plugin_rule(loaded).and_then(|rule| rules.add_rule(rule).map_err(|e| e.to_string()));
+        let Some(activation) = host.activation(&loaded.plugin) else {
+            continue;
+        };
+        let added = plugin_rule(loaded).and_then(|rule| {
+            rules
+                .add_conditional_rule(rule, move || activation.is_active())
+                .map_err(|e| e.to_string())
+        });
         if let Err(error) = added {
             tracing::warn!(plugin = %loaded.plugin, rule = %loaded.rule.id, %error, "rule skipped");
         }

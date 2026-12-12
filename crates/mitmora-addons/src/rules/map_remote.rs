@@ -8,8 +8,8 @@ use mitmora_filter::Filter;
 use mitmora_model::HttpFlow;
 use regex::Regex;
 
-use super::matches;
 use super::spec::{parse_spec, python_template};
+use super::{Guarded, matches};
 
 /// One `[/flow-filter]/url-regex/replacement` rule.
 #[derive(Debug)]
@@ -40,8 +40,8 @@ impl MapRemote {
 }
 
 /// Rewrites the URL with every matching rule in turn.
-pub(crate) fn apply(rules: &[MapRemote], flow: &mut HttpFlow) {
-    for rule in rules {
+pub(crate) fn apply(rules: &[Guarded<MapRemote>], flow: &mut HttpFlow) {
+    for rule in rules.iter().filter_map(Guarded::active) {
         if !matches(rule.filter.as_ref(), flow) {
             continue;
         }

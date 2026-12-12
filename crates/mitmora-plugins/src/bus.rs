@@ -36,6 +36,8 @@ pub enum BusEvent {
         /// Plugin identifier.
         id: PluginId,
     },
+    /// The host was replaced and consumers must refresh their contributions.
+    PluginsReloaded,
     /// A client TLS handshake failed (e.g. certificate pinning or untrusted CA, FR-TLS-006).
     TlsHandshakeFailed {
         /// Target destination host.

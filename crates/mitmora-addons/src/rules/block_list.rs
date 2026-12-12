@@ -8,7 +8,7 @@ use mitmora_filter::Filter;
 use mitmora_model::{Headers, HttpFlow, Response};
 
 use super::spec::{parse_filter, split};
-use super::{SERVER, matches, now};
+use super::{Guarded, SERVER, matches, now};
 
 /// The status that closes the connection without a response (nginx's 444).
 const NO_RESPONSE: u16 = 444;
@@ -43,9 +43,10 @@ impl Block {
 
 /// Blocks the request if a rule matches. As in mitmproxy, where every matching rule is
 /// applied in turn, the last matching rule decides the status, but a 444 rule always kills.
-pub(crate) fn apply(rules: &[Block], flow: &mut HttpFlow) {
+pub(crate) fn apply(rules: &[Guarded<Block>], flow: &mut HttpFlow) {
     let mut matching = rules
         .iter()
+        .filter_map(Guarded::active)
         .filter(|rule| matches(rule.filter.as_ref(), flow))
         .map(|rule| rule.status);
     let Some(last) = matching.next() else {

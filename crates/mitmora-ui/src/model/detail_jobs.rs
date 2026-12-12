@@ -6,8 +6,9 @@
 
 use std::sync::{Arc, mpsc};
 
-use mitmora_model::{Flow, FlowId};
-use mitmora_runtime::{ContentViewOutput, FlowService, Runtime};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mitmora_model::{Body, Flow, FlowId, Headers};
+use mitmora_runtime::{ContentViewOutput, FlowService, Runtime, ServiceError};
 
 use crate::model::state::AppViewModel;
 
@@ -35,6 +36,13 @@ pub struct DetailJobs {
     rx: mpsc::Receiver<DetailResult>,
     generation: u64,
     pending: Option<FlowId>,
+    copy: Option<mpsc::Receiver<Result<BodyCopy, ServiceError>>>,
+}
+
+struct BodyCopy {
+    text: String,
+    binary: bool,
+    truncated: bool,
 }
 
 impl std::fmt::Debug for DetailResult {
@@ -53,6 +61,7 @@ impl Default for DetailJobs {
             rx,
             generation: 0,
             pending: None,
+            copy: None,
         }
     }
 }
@@ -60,7 +69,11 @@ impl Default for DetailJobs {
 impl DetailJobs {
     /// Whether a rendering is on its way.
     pub fn pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.copy_pending()
+    }
+
+    pub(crate) fn copy_pending(&self) -> bool {
+        self.copy.is_some()
     }
 
     /// Whether `flow` is being rendered in the background.
@@ -82,6 +95,69 @@ pub(crate) fn is_large(http: &mitmora_model::HttpFlow) -> bool {
 }
 
 impl AppViewModel {
+    pub(crate) fn copy_http_body(&mut self, headers: &Headers, body: &Body) {
+        if self.detail_jobs.copy_pending() || body.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let runtime = Arc::clone(self.runtime());
+        let (headers, body) = (headers.clone(), body.clone());
+        let job = std::thread::Builder::new()
+            .name("mitmora-copy-body".into())
+            .spawn(move || {
+                let result = runtime.decode_body(&headers, &body).map(|bytes| {
+                    let (text, binary) = match std::str::from_utf8(&bytes) {
+                        Ok(text) if !text.contains('\0') => (text.to_owned(), false),
+                        _ => (STANDARD.encode(&bytes), true),
+                    };
+                    BodyCopy {
+                        text,
+                        binary,
+                        truncated: body.is_truncated(),
+                    }
+                });
+                let _ = tx.send(result);
+            });
+        match job {
+            Ok(_) => self.detail_jobs.copy = Some(rx),
+            Err(error) => {
+                self.notify_error(format!("{} · {error}", self.i18n.t("detail-copy-failed")))
+            }
+        }
+    }
+
+    pub(crate) fn poll_body_copy(&mut self) -> Option<String> {
+        let result = self.detail_jobs.copy.as_ref()?.try_recv();
+        if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+            return None;
+        }
+        self.detail_jobs.copy = None;
+        match result {
+            Ok(Ok(copy)) if !copy.text.is_empty() => {
+                let key = match (copy.truncated, copy.binary) {
+                    (true, true) => "detail-copy-prefix-base64",
+                    (true, false) => "detail-copy-prefix",
+                    (false, true) => "detail-copy-base64",
+                    (false, false) => "mcp-copied",
+                };
+                self.notify(self.i18n.t(key));
+                Some(copy.text)
+            }
+            Ok(Err(error)) => {
+                self.notify_error(format!(
+                    "{} · {}",
+                    self.i18n.t("detail-copy-failed"),
+                    error.message
+                ));
+                None
+            }
+            _ => {
+                self.notify_error(self.i18n.t("detail-copy-failed"));
+                None
+            }
+        }
+    }
+
     /// Starts decoding and rendering `flow` on a worker thread. `views` holds, per side, the
     /// built-in view to render, or `None` when a plugin view takes that side. Returns `false`
     /// when no thread could be started, so the caller renders in the frame instead.

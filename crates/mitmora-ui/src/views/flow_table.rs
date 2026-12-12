@@ -5,7 +5,6 @@ use egui::{CornerRadius, Frame, Margin, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
 use mitmora_model::FlowId;
-use mitmora_runtime::SystemService;
 
 use crate::extensions::FlowColumnId;
 use crate::model::{
@@ -24,12 +23,14 @@ const URL_MIN_WIDTH: f32 = 180.0;
 const PLUGIN_COLUMN_WIDTH: f32 = 134.0;
 
 /// Columns hidden first (left to right) when the table is too narrow to show them all.
-const DROP_PRIORITY: [FlowColumnId; 5] = [
+const DROP_PRIORITY: [FlowColumnId; 7] = [
     FlowColumnId::ContentType,
     FlowColumnId::Time,
     FlowColumnId::Duration,
     FlowColumnId::Size,
     FlowColumnId::Index,
+    FlowColumnId::Method,
+    FlowColumnId::Status,
 ];
 
 /// Width needed to lay out `columns`, the URL column at its minimum.
@@ -61,6 +62,21 @@ pub(crate) fn fit_columns(
         }
     }
     columns
+}
+
+pub(crate) fn show_column_choices(ui: &mut Ui, vm: &mut AppViewModel) {
+    for &column in FlowColumnId::ALL {
+        let mut visible = vm.visible_columns.contains(&column);
+        let can_toggle = !visible || vm.visible_columns.len() > 1;
+        let checkbox = egui::Checkbox::new(&mut visible, vm.i18n.t(column.label_key()));
+        if ui.add_enabled(can_toggle, checkbox).changed() {
+            if visible {
+                vm.visible_columns.insert(column);
+            } else {
+                vm.visible_columns.remove(&column);
+            }
+        }
+    }
 }
 
 /// Renders either the onboarding empty state or the virtual-scrolled flow table.
@@ -189,18 +205,7 @@ pub(crate) fn show_flow_table(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
                     if btn.clicked() {
                         sort_clicked = Some(col);
                     }
-                    btn.context_menu(|ui| {
-                        for &c in FlowColumnId::ALL {
-                            let mut on = vm.visible_columns.contains(&c);
-                            if ui.checkbox(&mut on, vm.i18n.t(c.label_key())).changed() {
-                                if on {
-                                    vm.visible_columns.insert(c);
-                                } else if vm.visible_columns.len() > 1 {
-                                    vm.visible_columns.remove(&c);
-                                }
-                            }
-                        }
-                    });
+                    btn.context_menu(|ui| show_column_choices(ui, vm));
                 });
             }
             for (key, title) in &plugin_columns {
@@ -362,7 +367,6 @@ fn url_cell(ui: &mut Ui, row: &FlowRow, tokens: &DesignTokens) {
 /// the proxy address and the certificate installation page, both one click to copy.
 fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let proxy_addr = vm.primary_proxy_addr();
-    let cert_url = vm.runtime().onboarding_url();
     let copy_label = format!("{} {}", icons::COPY, vm.i18n.t("copy-btn"));
 
     let top = ((ui.available_height() - 320.0) * 0.4).max(24.0);
@@ -406,19 +410,9 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 ui.ctx().copy_text(proxy_addr.clone());
                 vm.notify(vm.i18n.t("mcp-copied"));
             }
+            let action = system::cert_download_row(ui, vm, "empty-cert-url", tokens);
             row_divider(ui, tokens);
-            if copy_field_row(
-                ui,
-                &vm.i18n.t("empty-cert-url"),
-                &cert_url,
-                &copy_label,
-                tokens,
-            ) {
-                ui.ctx().copy_text(cert_url.clone());
-                vm.notify(vm.i18n.t("mcp-copied"));
-            }
-            row_divider(ui, tokens);
-            system::cert_trust_row(ui, vm, tokens)
+            action.or(system::cert_trust_row(ui, vm, tokens))
         });
         if let Some(action) = cert_action {
             system::apply_action(&ui.ctx().clone(), vm, action);
@@ -447,7 +441,7 @@ mod tests {
     #[test]
     fn narrow_table_drops_low_priority_columns_first() {
         let all = FlowColumnId::ALL.to_vec();
-        let fitted = fit_columns(&all, 560.0, 8.0);
+        let fitted = fit_columns(&all, 500.0, 8.0);
         assert!(!fitted.contains(&FlowColumnId::ContentType));
         assert!(!fitted.contains(&FlowColumnId::Time));
         for core in [
@@ -461,16 +455,9 @@ mod tests {
     }
 
     #[test]
-    fn very_narrow_table_still_keeps_core_columns() {
+    fn very_narrow_table_prioritizes_the_url() {
         let all = FlowColumnId::ALL.to_vec();
         let fitted = fit_columns(&all, 200.0, 8.0);
-        assert_eq!(
-            fitted,
-            [
-                FlowColumnId::Method,
-                FlowColumnId::Status,
-                FlowColumnId::Url
-            ]
-        );
+        assert_eq!(fitted, [FlowColumnId::Url]);
     }
 }

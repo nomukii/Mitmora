@@ -1,4 +1,4 @@
-//! Fluent internationalization, built-in locale plugins and external language packs
+//! Fluent internationalization: the built-in languages and external language packs
 //! (FR-UI-002, FR-PLUG-011).
 //!
 //! The catalogue holds one Fluent bundle per language. The two built-in languages
@@ -8,33 +8,12 @@
 //! blank text.
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
-use mitmora_runtime::BuiltinPlugin;
 use unic_langid::LanguageIdentifier;
 
 /// Built-in Simplified Chinese Fluent source.
 const ZH_CN_FTL: &str = include_str!("../assets/locales/zh-CN.ftl");
 /// Built-in English Fluent source.
 const EN_FTL: &str = include_str!("../assets/locales/en.ftl");
-
-/// Built-in Simplified Chinese language pack plugin (`mitmora.locale.zh-cn`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ZhCnLocalePlugin;
-
-impl BuiltinPlugin for ZhCnLocalePlugin {
-    fn descriptor(&self) -> &str {
-        include_str!("../assets/locales/zh-cn.plugin.json")
-    }
-}
-
-/// Built-in English language pack plugin (`mitmora.locale.en`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct EnLocalePlugin;
-
-impl BuiltinPlugin for EnLocalePlugin {
-    fn descriptor(&self) -> &str {
-        include_str!("../assets/locales/en.plugin.json")
-    }
-}
 
 /// Supported built-in locale codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

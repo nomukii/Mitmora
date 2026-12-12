@@ -15,6 +15,7 @@ mod bus;
 mod dispatch;
 mod flows;
 mod host;
+mod lifecycle;
 mod package;
 mod resolve;
 mod resources;
@@ -31,6 +32,7 @@ pub use flows::{FlowBodies, MAX_EXPORTED_FLOWS, MAX_LISTED_FLOWS, PluginFlowSour
 pub use host::{
     LoadedRule, NOT_YET_CONSUMED_POINTS, Plugin, PluginHost, PluginHostBuilder, Rejected,
 };
+pub use lifecycle::PluginActivation;
 pub use package::{
     InstallPreview, InstallTrust, InstalledPlugin, PackageError, inspect_archive,
     install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,

@@ -7,18 +7,226 @@ use super::*;
 
 /// The flow inspector on the Response tab, rendered in a harness the test can drive.
 fn response_harness(size: (f32, f32)) -> Harness<'static, MitmoraApp> {
+    message_harness(size, sample_flow(), DetailTabId::Response)
+}
+
+fn message_harness(size: (f32, f32), flow: Flow, tab: DetailTabId) -> Harness<'static, MitmoraApp> {
     let runtime = build_runtime();
-    let flow = sample_flow();
     let id = flow.id();
     runtime.store().upsert(flow);
     let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
     app.vm.select_flow(Some(id));
-    app.vm.detail_tab = DetailTabId::Response;
+    app.vm.detail_tab = tab;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
         .build_state(|ctx, app: &mut MitmoraApp| app.render(ctx), app);
     harness.run_steps(4);
     harness
+}
+
+fn copy_body(harness: &mut Harness<'static, MitmoraApp>) -> String {
+    let label = harness.state().vm.i18n.t("detail-copy-body");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &label)
+        .click();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        harness.step();
+        if let Some(text) = harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+        {
+            return text;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "copy never reached the clipboard"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn request_and_response_copy_body_without_preview_formatting_or_line_limit() {
+    let Flow::Http(mut http) = sample_flow() else {
+        unreachable!()
+    };
+    let request = "line of request text\n".repeat(2_100) + "请求结尾";
+    let response = r#"{"response":true}"#;
+    http.request.body = mitmora_model::Body::from(request.as_bytes().to_vec());
+    http.response.as_mut().unwrap().body = mitmora_model::Body::from(response);
+    let flow = Flow::Http(http);
+
+    for (tab, expected) in [
+        (DetailTabId::Request, request.as_str()),
+        (DetailTabId::Response, response),
+    ] {
+        let mut harness = message_harness((1280.0, 800.0), flow.clone(), tab);
+        assert_eq!(copy_body(&mut harness), expected);
+    }
+}
+
+#[test]
+fn binary_response_copies_the_retained_prefix_as_base64() {
+    let Flow::Http(mut http) = sample_flow() else {
+        unreachable!()
+    };
+    http.response.as_mut().unwrap().body = mitmora_model::Body::Truncated {
+        prefix: vec![0, 128, 255].into(),
+        size: 20,
+    };
+    let mut harness = message_harness((1280.0, 800.0), Flow::Http(http), DetailTabId::Response);
+    assert_eq!(copy_body(&mut harness), "AID/");
+}
+
+#[test]
+fn a_long_body_uses_the_available_height_below_the_message_controls() {
+    let Flow::Http(mut http) = sample_flow() else {
+        unreachable!()
+    };
+    let payload = Bytes::from("body viewport test line\n".repeat(140));
+    http.request.body = Body::from(payload.clone());
+    let response = http.response.as_mut().unwrap();
+    response.headers.set("Content-Type", "text/plain");
+    response.body = Body::from(payload);
+    let flow = Flow::Http(http);
+
+    for tab in [DetailTabId::Request, DetailTabId::Response] {
+        let size = (1864.0, 960.0);
+        let harness = message_harness(size, flow.clone(), tab);
+        let viewport = harness
+            .output()
+            .shapes
+            .iter()
+            .find_map(|clipped| {
+                if let egui::Shape::Text(text) = &clipped.shape
+                    && text.galley.text().starts_with("body viewport test line")
+                {
+                    return Some(clipped.clip_rect);
+                }
+                None
+            })
+            .expect("the long body has a scroll viewport");
+        assert!(viewport.bottom() >= size.1 - 60.0, "{tab:?}: {viewport:?}");
+    }
+}
+
+#[test]
+fn each_message_opens_on_its_body_and_can_switch_to_copy_its_headers() {
+    let Flow::Http(mut http) = sample_flow() else {
+        unreachable!()
+    };
+    http.request.body = Body::from("request body");
+    http.request.headers = Headers::new();
+    http.request
+        .headers
+        .append("X-Test-Request", "captured request header");
+    let response = http.response.as_mut().unwrap();
+    response.headers = Headers::new();
+    response.headers.append("Content-Type", "text/plain");
+    response.body = Body::from("response body");
+    let flow = Flow::Http(http);
+
+    for (tab, body, name, value) in [
+        (
+            DetailTabId::Request,
+            "request body",
+            "X-Test-Request",
+            "captured request header",
+        ),
+        (
+            DetailTabId::Response,
+            "response body",
+            "Content-Type",
+            "text/plain",
+        ),
+    ] {
+        let mut harness = message_harness((1280.0, 800.0), flow.clone(), tab);
+        let headers = format!("{} (1)", harness.state().vm.i18n.t("detail-headers"));
+        let copy = harness.state().vm.i18n.t("detail-copy-headers");
+        assert!(harness.query_by_label(body).is_some());
+        assert!(harness.query_by_label(name).is_none());
+
+        let pos = harness.get_by_label(&headers).rect().center();
+        click(&mut harness, pos);
+        assert!(harness.query_by_label(body).is_none());
+        assert!(harness.query_by_label(name).is_some());
+        assert!(harness.query_by_label(value).is_some());
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, &copy)
+            .click();
+        harness.step();
+        let expected = format!("{name}: {value}");
+        assert!(
+            harness
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text == &expected))
+        );
+
+        let body_selector = harness.state().vm.i18n.t("detail-body");
+        let pos = harness.get_by_label(&body_selector).rect().center();
+        click(&mut harness, pos);
+        assert!(harness.query_by_label(body).is_some());
+        assert!(harness.query_by_label(name).is_none());
+    }
+}
+
+#[test]
+fn dragging_over_part_of_either_body_copies_only_the_selection() {
+    use egui_kittest::kittest::Queryable;
+
+    let Flow::Http(mut http) = sample_flow() else {
+        unreachable!()
+    };
+    let text = "alpha bravo charlie";
+    http.request.headers.set("content-type", "text/plain");
+    http.request.body = mitmora_model::Body::from(text);
+    let response = http.response.as_mut().unwrap();
+    response.headers.set("content-type", "text/plain");
+    response.body = mitmora_model::Body::from(text);
+    let flow = Flow::Http(http);
+
+    for tab in [DetailTabId::Request, DetailTabId::Response] {
+        let mut harness = message_harness((1280.0, 800.0), flow.clone(), tab);
+        let rect = harness.get_by_label(text).rect();
+        let cell = rect.width() / text.len() as f32;
+        let start = egui::pos2(rect.left() + cell * 0.1, rect.center().y);
+        let end = egui::pos2(rect.left() + cell * 5.1, rect.center().y);
+        let pointer_button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        harness.event(egui::Event::PointerMoved(start));
+        harness.event(pointer_button(start, true));
+        harness.step();
+        harness.event(egui::Event::PointerMoved(end));
+        harness.step();
+        harness.event(pointer_button(end, false));
+        harness.step();
+        harness.event(egui::Event::Copy);
+        harness.step();
+        assert!(
+            harness
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text == "alpha")),
+            "{tab:?}: {:?}",
+            harness.output().platform_output.commands
+        );
+    }
 }
 
 /// Screen rect of the response body view picker button (the right-hand column).

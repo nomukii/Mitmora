@@ -186,7 +186,6 @@ fn update_button_uses_the_available_version_and_quits_only_after_staging() {
 fn runtime_with_official() -> Arc<Runtime> {
     Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             official_plugin_repository: Some(OFFICIAL.into()),
             ..RuntimeConfig::default()
         })

@@ -6,8 +6,8 @@
 use mitmora_filter::Filter;
 use mitmora_model::{Headers, HttpFlow};
 
-use super::matches;
 use super::spec::{Replacement, parse_spec, unescape};
+use super::{Guarded, matches};
 
 /// One `[/flow-filter]/name/[@]value` rule; an empty value only removes the header.
 #[derive(Debug)]
@@ -51,25 +51,27 @@ pub(crate) enum Side {
 
 /// Every rule's filter sees the unmodified flow; then the headers of the matching rules are
 /// removed, then their non-empty values added in rule order.
-pub(crate) async fn apply(rules: &[ModifyHeaders], flow: &mut HttpFlow, side: Side) {
-    let matching: Vec<&ModifyHeaders> = rules
+pub(crate) async fn apply(rules: &[Guarded<ModifyHeaders>], flow: &mut HttpFlow, side: Side) {
+    let matching: Vec<_> = rules
         .iter()
-        .filter(|rule| matches(rule.filter.as_ref(), flow))
+        .filter_map(|guarded| Some((guarded, guarded.active()?)))
+        .filter(|(_, rule)| matches(rule.filter.as_ref(), flow))
         .collect();
     if matching.is_empty() {
         return;
     }
     let mut values = Vec::with_capacity(matching.len());
-    for rule in &matching {
-        values.push(rule.value.read().await);
+    for (guarded, rule) in matching {
+        values.push((guarded, rule, rule.value.read().await));
     }
+    values.retain(|(guarded, _, _)| guarded.is_active());
     let Some(headers) = headers(flow, side) else {
         return;
     };
-    for rule in &matching {
+    for (_, rule, _) in &values {
         headers.remove(&rule.name);
     }
-    for (rule, value) in matching.iter().zip(values) {
+    for (_, rule, value) in values {
         if let Some(value) = value.filter(|value| !value.is_empty()) {
             headers.append(rule.name.clone(), value);
         }

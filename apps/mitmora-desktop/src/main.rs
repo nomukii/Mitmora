@@ -58,6 +58,10 @@ impl DesktopMcpController {
 }
 
 impl McpController for DesktopMcpController {
+    fn available(&self) -> bool {
+        self.runtime.is_plugin_active(McpPlugin::ID)
+    }
+
     fn status(&self) -> McpStatus {
         self.state
             .lock()
@@ -67,6 +71,9 @@ impl McpController for DesktopMcpController {
     }
 
     fn start(&self, port: u16, read_only: bool, require_token: bool) -> McpStatus {
+        if !self.available() {
+            return self.stop();
+        }
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = guard.0.take() {
             self.tokio.block_on(existing.shutdown());
@@ -341,9 +348,6 @@ fn run() -> anyhow::Result<()> {
         .build()?;
     let _enter = tokio_rt.enter();
 
-    let mut plugins = mitmora_ui::builtin_plugins();
-    plugins.push(Arc::new(McpPlugin));
-
     let data_paths = DataPaths::resolve(None);
     let data_dir = data_paths.as_ref().map(|paths| paths.root.clone());
     let settings_file = data_paths.as_ref().map(|paths| paths.settings_file.clone());
@@ -362,7 +366,7 @@ fn run() -> anyhow::Result<()> {
     };
 
     let runtime = Arc::new(Runtime::build(RuntimeConfig {
-        plugins,
+        plugins: vec![Arc::new(McpPlugin)],
         plugins_dir,
         plugin_data_dir,
         official_plugin_repository: Some(mitmora_runtime::OFFICIAL_PLUGIN_REPOSITORY.into()),
@@ -418,4 +422,52 @@ fn run() -> anyhow::Result<()> {
     tokio_rt.block_on(runtime.stop_all_modes());
     ui_result?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mitmora_runtime::PluginService;
+    use mitmora_ui::{AppViewModel, SettingsCategory};
+
+    #[test]
+    fn disabling_the_mcp_plugin_stops_the_server_and_disables_its_entry() -> anyhow::Result<()> {
+        let tokio = tokio::runtime::Runtime::new()?;
+        let runtime = Arc::new(Runtime::build(RuntimeConfig {
+            plugins: vec![Arc::new(McpPlugin)],
+            ..RuntimeConfig::default()
+        })?);
+        let controller = Arc::new(DesktopMcpController::new(
+            Arc::clone(&runtime),
+            tokio.handle().clone(),
+        ));
+        let mut vm = AppViewModel::new(Arc::clone(&runtime), controller.clone());
+        vm.open_mcp_settings();
+        assert_eq!(vm.settings_category, SettingsCategory::Mcp);
+        vm.mcp_port_input = "0".into();
+        vm.toggle_mcp();
+        assert!(
+            controller.status().running,
+            "{:?}",
+            vm.mcp_status.last_error
+        );
+
+        let id = McpPlugin::ID.parse().map_err(anyhow::Error::msg)?;
+        runtime.set_plugin_enabled(&id, false)?;
+        vm.poll_events();
+        assert!(!controller.status().running);
+        vm.open_mcp_settings();
+        assert_eq!(vm.settings_category, SettingsCategory::All);
+        vm.toggle_mcp();
+        assert!(!controller.start(0, true, true).running);
+
+        runtime.set_plugin_enabled(&id, true)?;
+        vm.poll_events();
+        vm.open_mcp_settings();
+        assert_eq!(vm.settings_category, SettingsCategory::Mcp);
+        vm.toggle_mcp();
+        assert!(controller.status().running);
+        controller.shutdown();
+        Ok(())
+    }
 }

@@ -24,7 +24,7 @@ pub use app::{
 pub use extensions::{
     ActionEntry, DetailTabId, FlowColumnId, PluginUiExtension, UiActionId, UiExtensionRegistry,
 };
-pub use i18n::{EnLocalePlugin, I18n, LanguageInfo, Locale, ZhCnLocalePlugin};
+pub use i18n::{I18n, LanguageInfo, Locale};
 pub use icon::{app_icon, app_icon_sized};
 pub use model::{
     APP_VERSION, AboutPage, ActivePage, AppViewModel, CaptureKind, CaptureState, CatalogAction,
@@ -36,16 +36,5 @@ pub use model::{
     SettingsCategory, SortDirection, SystemNotice, SystemState, ThemeChoice, Toast, ToastLevel,
     Toasts, UpdateState, WireGuardBind,
 };
-pub use theme::{DarkThemePlugin, DesignTokens, LightThemePlugin, ThemePreference, apply_theme};
+pub use theme::{DesignTokens, ThemePreference, apply_theme};
 pub use views::plugin_ui::render_ui_node;
-
-/// Returns all built-in UI plugins (language packs and light/dark themes) for registration in
-/// `RuntimeConfig.plugins`.
-pub fn builtin_plugins() -> Vec<std::sync::Arc<dyn mitmora_runtime::BuiltinPlugin>> {
-    vec![
-        std::sync::Arc::new(ZhCnLocalePlugin),
-        std::sync::Arc::new(EnLocalePlugin),
-        std::sync::Arc::new(LightThemePlugin),
-        std::sync::Arc::new(DarkThemePlugin),
-    ]
-}

@@ -44,6 +44,7 @@ pub(crate) fn show_installed_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
         );
         ui.add_space(tokens.spacing_sm);
         let last = vm.plugins.len().saturating_sub(1);
+        let idle = !vm.plugin_page.is_busy();
         for (idx, plugin) in vm.plugins.iter().enumerate() {
             if idx > 0 {
                 row_divider(ui, tokens);
@@ -51,8 +52,8 @@ pub(crate) fn show_installed_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
                 ui.add_space(4.0);
             }
             let expanded = vm.plugin_page.expanded.contains(&plugin.id);
-            let place = (idx > 0, idx < last);
-            if let Some(next) = plugin_row(ui, plugin, expanded, place, &vm.i18n, tokens) {
+            let place = (idle && idx > 0, idle && idx < last);
+            if let Some(next) = plugin_row(ui, plugin, expanded, place, idle, &vm.i18n, tokens) {
                 action = Some(next);
             }
             if expanded {
@@ -106,6 +107,7 @@ fn plugin_row(
     plugin: &PluginSummary,
     expanded: bool,
     (can_up, can_down): (bool, bool),
+    idle: bool,
     i18n: &I18n,
     tokens: &DesignTokens,
 ) -> Option<ListAction> {
@@ -179,7 +181,11 @@ fn plugin_row(
             ui.add_space(2.0);
             let mut on = plugin.enabled;
             let label = format!("{} {}", i18n.t("plugin-enable"), plugin.name);
-            if toggle_switch(ui, &mut on, &label, tokens).changed() {
+            if ui
+                .add_enabled_ui(idle, |ui| toggle_switch(ui, &mut on, &label, tokens))
+                .inner
+                .changed()
+            {
                 action = Some(ListAction::Toggle(plugin.id.clone(), on));
             }
             ui.add_space(6.0);

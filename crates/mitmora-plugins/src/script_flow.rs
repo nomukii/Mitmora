@@ -18,6 +18,7 @@ use crate::storage::PluginLogLevel;
 
 /// [`FlowHookHandler`] backed by a sandboxed QuickJS [`ScriptRuntime`].
 pub(crate) struct ScriptFlowHook {
+    pub(crate) activation: crate::PluginActivation,
     pub(crate) id: LocalId,
     pub(crate) runtime: Arc<ScriptRuntime>,
 }
@@ -172,7 +173,7 @@ impl FlowHookHandler for ScriptFlowHook {
             Ok(v) => v,
             Err(_) => return, // Discard all mutations on error or timeout.
         };
-        if value.is_null() || access != FlowAccess::Write {
+        if !self.activation.is_active() || value.is_null() || access != FlowAccess::Write {
             return;
         }
         match serde_json::from_value::<FlowHookPatch>(value) {
@@ -214,7 +215,7 @@ impl FlowHookHandler for ScriptFlowHook {
         else {
             return;
         };
-        if value.is_null() || access != FlowAccess::Write {
+        if !self.activation.is_active() || value.is_null() || access != FlowAccess::Write {
             return;
         }
         if let Ok(patch) = serde_json::from_value::<FlowHookPatch>(value) {
@@ -249,7 +250,8 @@ impl FlowHookHandler for ScriptFlowHook {
         else {
             return;
         };
-        if access == FlowAccess::Write
+        if self.activation.is_active()
+            && access == FlowAccess::Write
             && let Ok(patch) = serde_json::from_value::<TlsClientHelloPatch>(value)
             && let Some(ignore) = patch.ignore
         {

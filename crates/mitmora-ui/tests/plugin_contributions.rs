@@ -14,7 +14,7 @@ use mitmora_model::{Body, ClientConn, Flow, Headers, HttpFlow, Request, Response
 use mitmora_runtime::{PluginService, Runtime, RuntimeConfig};
 use mitmora_ui::{
     ActivePage, AppViewModel, DesktopHost, DetailTabId, FileDialogRequest, HostCommand, MitmoraApp,
-    NoopMcpController, PLUGIN_VIEW_PREFIX, PickedFiles, ToastLevel, builtin_plugins,
+    NoopMcpController, PLUGIN_VIEW_PREFIX, PickedFiles, ToastLevel,
 };
 use serde_json::json;
 
@@ -111,7 +111,6 @@ async fn plugin_actions_tabs_and_content_views_reach_the_interface() {
     write_plugin(dir.path()).unwrap();
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             dev_plugin_dirs: vec![dir.path().to_path_buf()],
             ..RuntimeConfig::default()
         })
@@ -175,7 +174,7 @@ async fn plugin_actions_tabs_and_content_views_reach_the_interface() {
 
     // The detail tab renders the plugin's tree in the Flows page.
     vm.detail_tab = DetailTabId::Plugin(0);
-    let mut app = MitmoraApp::new(runtime, Arc::new(NoopMcpController));
+    let mut app = MitmoraApp::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
     app.vm = vm;
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
@@ -188,6 +187,19 @@ async fn plugin_actions_tabs_and_content_views_reach_the_interface() {
     }
     assert!(harness.query_by_label("Summary").is_some(), "tab title");
     assert!(harness.query_by_label("Copy URL").is_some(), "tab button");
+
+    let view_key = contributions.content_views[0].key.clone();
+    harness.state_mut().vm.set_content_view(true, view_key);
+    let plugin = "io.github.tester.inspector".parse().unwrap();
+    runtime.set_plugin_enabled(&plugin, false).unwrap();
+    harness.run_steps(3);
+    let vm = &harness.state().vm;
+    assert_eq!(vm.detail_tab, DetailTabId::Request);
+    assert_eq!(vm.detail_cache.resp_view_id, "auto");
+    let rendered = vm.detail_cache.resp_rendered.as_ref().unwrap();
+    assert!(!rendered.0.starts_with(PLUGIN_VIEW_PREFIX));
+    assert!(vm.plugin_contributions.actions.is_empty());
+    assert!(harness.query_by_label("Summary").is_none());
 }
 
 #[test]

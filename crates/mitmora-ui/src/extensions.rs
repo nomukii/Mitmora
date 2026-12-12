@@ -87,17 +87,8 @@ impl FlowColumnId {
         Self::Time,
     ];
 
-    /// Columns shown until the user changes them (the type column is off: the quick filters
-    /// and the detail already tell it).
-    pub const DEFAULT: &'static [Self] = &[
-        Self::Index,
-        Self::Method,
-        Self::Status,
-        Self::Url,
-        Self::Size,
-        Self::Duration,
-        Self::Time,
-    ];
+    /// The default table reserves most of its width for URLs.
+    pub const DEFAULT: &'static [Self] = &[Self::Method, Self::Status, Self::Url];
 
     /// Fluent i18n header key.
     pub fn label_key(self) -> &'static str {
@@ -116,13 +107,13 @@ impl FlowColumnId {
     /// Default pixel width.
     pub fn default_width(self) -> f32 {
         match self {
-            Self::Index => 44.0,
+            Self::Index => 36.0,
             Self::Method => 62.0,
-            Self::Status => 52.0,
+            Self::Status => 50.0,
             Self::Url => 320.0,
             Self::ContentType => 96.0,
-            Self::Size => 70.0,
-            Self::Duration => 70.0,
+            Self::Size => 64.0,
+            Self::Duration => 62.0,
             Self::Time => 74.0,
         }
     }

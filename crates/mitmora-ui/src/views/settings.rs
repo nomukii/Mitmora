@@ -4,14 +4,13 @@
 
 use egui::{Margin, RichText, ScrollArea, TextEdit, Ui};
 use egui_phosphor::regular as icons;
-use mitmora_runtime::{ModeState, OptionGroup, OptionMeta, OptionValue, SystemService};
+use mitmora_runtime::{ModeState, OptionGroup, OptionMeta, OptionValue};
 
 use crate::model::{AppViewModel, SettingsCategory};
 use crate::theme::DesignTokens;
 use crate::views::widgets::{
-    card_header, centered_column, copy_field_row, page_header, pill_badge, row_divider,
-    section_card, sidebar_nav_item, status_dot, title_block, toggle_switch, two_col_row,
-    value_chip,
+    card_header, centered_column, page_header, pill_badge, row_divider, section_card,
+    sidebar_nav_item, status_dot, title_block, toggle_switch, two_col_row, value_chip,
 };
 use crate::views::{appearance, mcp, system, workspace};
 
@@ -129,6 +128,9 @@ pub(crate) fn show_settings_nav(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Des
     ui.add_space(tokens.spacing_md);
     ui.spacing_mut().item_spacing.y = 2.0;
     for (cat, icon, key, _) in CATEGORIES {
+        if !vm.settings_category_available(cat) {
+            continue;
+        }
         let selected = vm.settings_category == cat;
         if sidebar_nav_item(ui, icon, &vm.i18n.t(key), selected, tokens).clicked() {
             vm.set_settings_category(cat);
@@ -187,7 +189,9 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                     shown += 1;
                 }
                 for (group, group_cat, title_key) in GROUPS {
-                    if cat != SettingsCategory::All && cat != group_cat {
+                    if !vm.settings_category_available(group_cat)
+                        || (cat != SettingsCategory::All && cat != group_cat)
+                    {
                         continue;
                     }
                     let matching = matching_options(vm, group, &query);
@@ -206,7 +210,8 @@ pub(crate) fn show_settings_content(ui: &mut Ui, vm: &mut AppViewModel, tokens: 
                     appearance::show_appearance_cards(ui, vm, tokens);
                     shown += 1;
                 }
-                if matches!(cat, SettingsCategory::All | SettingsCategory::Mcp)
+                if vm.mcp_available
+                    && matches!(cat, SettingsCategory::All | SettingsCategory::Mcp)
                     && mcp::matches_search(vm, &query)
                 {
                     mcp::show_mcp_cards(ui, vm, tokens);
@@ -258,20 +263,12 @@ fn show_overview_card(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens)
             tokens,
         );
         ui.add_space(4.0);
-        let action = system::cert_trust_row(ui, vm, tokens);
-        row_divider(ui, tokens);
-        let cert_url = vm.runtime().onboarding_url();
-        let copy_label = format!("{} {}", icons::COPY, vm.i18n.t("copy-btn"));
-        if copy_field_row(
+        let action = system::cert_trust_row(ui, vm, tokens).or(system::cert_download_row(
             ui,
-            &vm.i18n.t("empty-cert-url"),
-            &cert_url,
-            &copy_label,
+            vm,
+            "empty-cert-url",
             tokens,
-        ) {
-            ui.ctx().copy_text(cert_url);
-            vm.notify(vm.i18n.t("mcp-copied"));
-        }
+        ));
         row_divider(ui, tokens);
         ui.label(RichText::new(vm.i18n.t("settings-modes")).strong());
         ui.add_space(tokens.spacing_sm);

@@ -9,8 +9,8 @@ use mitmora_filter::Filter;
 use mitmora_model::{Body, HttpFlow};
 use regex::bytes::{NoExpand, Regex, RegexBuilder};
 
-use super::matches;
 use super::spec::{Replacement, bytes_pattern, parse_spec, unescape};
+use super::{Guarded, matches};
 
 /// The largest decoded body that is modified.
 const DECODE_LIMIT: usize = 64 << 20;
@@ -51,14 +51,20 @@ impl ModifyBody {
 
 /// Applies the matching rules to the response body if there is a response, else to the
 /// request body.
-pub(crate) async fn apply(rules: &[ModifyBody], flow: &mut HttpFlow) {
-    for rule in rules {
+pub(crate) async fn apply(rules: &[Guarded<ModifyBody>], flow: &mut HttpFlow) {
+    for guarded in rules {
+        let Some(rule) = guarded.active() else {
+            continue;
+        };
         if !matches(rule.filter.as_ref(), flow) {
             continue;
         }
         let Some(replacement) = rule.replacement.read().await else {
             continue;
         };
+        if !guarded.is_active() {
+            continue;
+        }
         match flow.response.as_mut() {
             Some(response) if !response.stream => {
                 let encoding = response.headers.get_str("content-encoding");

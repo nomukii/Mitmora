@@ -345,22 +345,17 @@ fn mcp_plugin(dir: &std::path::Path, id: &str, permissions: &str) {
     .unwrap();
 }
 
+/// An MCP server over a runtime with one test plugin. The returned directory holds the plugin
+/// and must outlive the server; each call gets its own, so parallel tests never share one.
 async fn plugin_server(
     read_only: bool,
     permissions: &str,
-) -> (mitmora_mcp::RunningMcpServer, String) {
-    let dir = std::env::temp_dir().join(format!(
-        "mitmora-mcp-plugins-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    mcp_plugin(&dir, "org.example.mcp", permissions);
+) -> (mitmora_mcp::RunningMcpServer, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    mcp_plugin(dir.path(), "org.example.mcp", permissions);
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins_dir: Some(dir),
+            plugins_dir: Some(dir.path().to_path_buf()),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -377,12 +372,12 @@ async fn plugin_server(
     .await
     .unwrap();
     let url = server.endpoint_url();
-    (server, url)
+    (server, url, dir)
 }
 
 #[tokio::test]
 async fn plugin_prompts_and_resources_can_be_read_after_listing() {
-    let (server, url) = plugin_server(false, "{}").await;
+    let (server, url, _plugins) = plugin_server(false, "{}").await;
     let transport = StreamableHttpClientTransport::from_config(
         StreamableHttpClientTransportConfig::with_uri(url).auth_header("plugin-token"),
     );
@@ -443,7 +438,7 @@ async fn plugin_prompts_and_resources_can_be_read_after_listing() {
 
 #[tokio::test]
 async fn read_only_sessions_do_not_trust_a_plugin_that_can_write() {
-    let (server, url) = plugin_server(true, r#"{"storage": true}"#).await;
+    let (server, url, _plugins) = plugin_server(true, r#"{"storage": true}"#).await;
     let transport = StreamableHttpClientTransport::from_config(
         StreamableHttpClientTransportConfig::with_uri(url).auth_header("plugin-token"),
     );

@@ -1,29 +1,9 @@
-//! Design tokens, built-in light/dark theme plugins and `egui` style application
+//! Design tokens, the built-in light and dark themes and `egui` style application
 //! (ADR-0009, FR-UI-003, FR-UI-006, FR-PLUG-011).
 
 use egui::{Color32, CornerRadius, FontId, Margin, Stroke, Style, TextStyle, Visuals};
-use mitmora_runtime::{BuiltinPlugin, ContentTokenKind};
+use mitmora_runtime::ContentTokenKind;
 use serde::Deserialize;
-
-/// Built-in modern light theme plugin (`mitmora.theme.light`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LightThemePlugin;
-
-impl BuiltinPlugin for LightThemePlugin {
-    fn descriptor(&self) -> &str {
-        include_str!("../assets/themes/light.plugin.json")
-    }
-}
-
-/// Built-in modern dark theme plugin (`mitmora.theme.dark`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct DarkThemePlugin;
-
-impl BuiltinPlugin for DarkThemePlugin {
-    fn descriptor(&self) -> &str {
-        include_str!("../assets/themes/dark.plugin.json")
-    }
-}
 
 /// User theme preference (FR-UI-003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -52,6 +52,8 @@ pub struct PluginSummary {
     pub enabled: bool,
     /// Whether a script plugin was automatically disabled after consecutive runtime errors.
     pub auto_disabled: bool,
+    /// Whether this plugin currently contributes to the host, including dependency state.
+    pub active: bool,
     /// Permissions declared by the plugin (empty for bundled/resource plugins).
     pub permissions: Permissions,
     /// On-disk directory for external plugins.
@@ -60,6 +62,13 @@ pub struct PluginSummary {
     pub status: PluginStatus,
     /// Non-fatal warnings recorded during load.
     pub warnings: Vec<String>,
+}
+
+impl PluginSummary {
+    /// Whether the plugin is loaded and enabled.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
 }
 
 /// Live status of the operating system proxy integration (FR-SYS-001/002, FR-MODE-004).

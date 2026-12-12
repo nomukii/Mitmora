@@ -23,7 +23,7 @@ use mitmora_runtime::{
 };
 use mitmora_ui::{
     ActivePage, AppViewModel, DesktopHost, FlowColumnId, FlowRow, HostCommand, Locale, MitmoraApp,
-    NoopMcpController, QuickFilter, SettingsCategory, ThemePreference, UiActionId, builtin_plugins,
+    NoopMcpController, QuickFilter, SettingsCategory, ThemePreference, UiActionId,
 };
 
 fn make_http_flow(
@@ -73,7 +73,6 @@ fn make_http_flow(
 fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -286,7 +285,6 @@ fn plugin_page_manages_repositories_catalog_order_and_install_errors() {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             dev_plugin_dirs: vec![examples.join("theme-sunset")],
             ..RuntimeConfig::default()
         })
@@ -360,6 +358,51 @@ fn plugin_page_manages_repositories_catalog_order_and_install_errors() {
     assert!(vm.plugin_page.logs.contains_key(&sunset));
     vm.toggle_plugin_details(&sunset);
     assert!(vm.plugin_page.expanded.is_empty());
+}
+
+#[test]
+fn plugin_resources_fall_back_even_when_the_plugin_change_event_was_dropped() {
+    use mitmora_runtime::PluginService;
+    use mitmora_ui::ThemeChoice;
+
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            dev_plugin_dirs: vec![examples.join("locale-ja"), examples.join("theme-sunset")],
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    assert!(vm.i18n.set_language("ja"));
+    let theme = vm.plugin_themes[0].key.clone();
+    vm.set_theme_choice(ThemeChoice::Plugin(theme.clone()));
+    assert_eq!(vm.theme_choice(), ThemeChoice::Plugin(theme));
+
+    for id in ["com.mitmora.locale.ja", "com.mitmora.theme.sunset"] {
+        runtime
+            .set_plugin_enabled(&id.parse().unwrap(), false)
+            .unwrap();
+    }
+    for _ in 0..8192 {
+        runtime.publish(BusEvent::FlowsCleared);
+    }
+    vm.poll_events();
+    assert_eq!(vm.i18n.language_code(), Locale::default().code());
+    assert!(!vm.i18n.set_language("ja"));
+    assert!(vm.i18n.languages().iter().all(|item| item.code != "ja"));
+    assert!(vm.plugin_themes.is_empty());
+    assert_eq!(
+        vm.theme_choice(),
+        ThemeChoice::Builtin(ThemePreference::System)
+    );
+
+    let locale = "com.mitmora.locale.ja".parse().unwrap();
+    vm.set_plugin_enabled_from_ui(&locale, true);
+    assert!(vm.i18n.set_language("ja"));
+    vm.set_plugin_enabled_from_ui(&locale, false);
+    assert!(!vm.i18n.set_language("ja"));
+    assert_eq!(vm.i18n.language_code(), Locale::default().code());
 }
 
 fn host_frame(
@@ -625,7 +668,6 @@ fn preferences_survive_a_restart_and_are_written_only_when_changed() {
     let path = dir.path().join("settings.json");
     let vm_with_settings = |path: &std::path::Path| {
         let runtime = Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             settings_file: Some(path.to_path_buf()),
             ..RuntimeConfig::default()
         })
@@ -681,7 +723,6 @@ fn plugins_install_from_the_file_dialog_or_a_drop_after_reviewing_permissions() 
     mitmora_runtime::pack_plugin(&source, &archive).unwrap();
 
     let runtime = Runtime::build(RuntimeConfig {
-        plugins: builtin_plugins(),
         plugins_dir: Some(dir.path().join("plugins")),
         ..RuntimeConfig::default()
     })

@@ -1,7 +1,6 @@
 //! Derived traffic columns use the same cached values for rendering and filtering.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
 
 use mitmora_model::FlowId;
 use mitmora_runtime::{PluginId, PluginService, PluginText};
@@ -155,12 +154,14 @@ impl AppViewModel {
         }
         let generation = columns.generation;
         let locale = self.i18n.language_code().to_owned();
-        let runtime = Arc::clone(self.runtime());
+        let Some(session) = self.runtime().plugin_session(&column.plugin) else {
+            return;
+        };
         let batch_ids = ids.clone();
         if self
             .plugin_tasks
-            .spawn(async move {
-                let values = read(runtime, &column, &batch_ids, locale).await;
+            .spawn(session.activation().clone(), async move {
+                let values = read(session, &column.id, &batch_ids, locale).await;
                 Outcome::Column(ColumnBatch {
                     generation,
                     key: column.key,
@@ -216,8 +217,8 @@ impl AppViewModel {
 }
 
 async fn read(
-    runtime: Arc<mitmora_runtime::Runtime>,
-    column: &PluginColumn,
+    session: mitmora_runtime::PluginSession,
+    column_id: &str,
     ids: &[FlowId],
     locale: String,
 ) -> Vec<(FlowId, Option<String>)> {
@@ -225,9 +226,7 @@ async fn read(
         "flowIds": ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "locale": locale
     });
-    let result = runtime
-        .call_plugin_extension(&column.plugin, "flowColumn", &column.id, &input)
-        .await;
+    let result = session.call("flowColumn", column_id, &input).await;
     let values = result.as_ref().ok().and_then(Value::as_array);
     ids.iter()
         .enumerate()

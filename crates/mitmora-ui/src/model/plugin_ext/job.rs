@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mitmora_runtime::{PluginId, Runtime, ServiceError};
+use mitmora_runtime::{PluginActivation, PluginId, PluginSession, ServiceError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{self, Sender};
@@ -45,10 +45,21 @@ pub(crate) struct PluginJob {
     pub(crate) total: usize,
     pub(crate) summaries: Vec<String>,
     pub(crate) status: JobStatus,
-    cancel: Arc<AtomicBool>,
+    control: Arc<JobControl>,
     updates: mpsc::Receiver<Update>,
     plugin: PluginId,
     context: ActionContext,
+}
+
+struct JobControl {
+    cancel: AtomicBool,
+    activation: PluginActivation,
+}
+
+impl JobControl {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || !self.activation.is_active()
+    }
 }
 
 impl PluginJob {
@@ -58,13 +69,21 @@ impl PluginJob {
 
     pub(crate) fn cancel(&mut self) {
         if matches!(self.status, JobStatus::Running) {
-            self.cancel.store(true, Ordering::Relaxed);
+            self.control.cancel.store(true, Ordering::Relaxed);
             self.status = JobStatus::Cancelling;
         }
     }
 }
 
 impl AppViewModel {
+    pub(super) fn cancel_inactive_plugin_jobs(&mut self) {
+        for job in &mut self.plugin_tasks.jobs {
+            if job.active() && !job.control.activation.is_active() {
+                job.cancel();
+            }
+        }
+    }
+
     pub(super) fn start_plugin_job(
         &mut self,
         plugin: PluginId,
@@ -79,6 +98,9 @@ impl AppViewModel {
             self.notify_error(self.i18n.t("plugin-job-item-limit"));
             return;
         }
+        let Some(session) = self.runtime().plugin_session(&plugin) else {
+            return;
+        };
         let jobs = &mut self.plugin_tasks.jobs;
         if jobs.len() >= MAX_JOBS {
             let Some(oldest) = jobs.iter().position(|job| !job.active()) else {
@@ -88,26 +110,22 @@ impl AppViewModel {
             jobs.remove(oldest);
         }
         let (tx, rx) = mpsc::channel(32);
-        let cancel = Arc::new(AtomicBool::new(false));
+        let control = Arc::new(JobControl {
+            cancel: AtomicBool::new(false),
+            activation: session.activation().clone(),
+        });
         jobs.push(PluginJob {
             label: spec.label.clone(),
             completed: 0,
             total: spec.items.len(),
             summaries: Vec::new(),
             status: JobStatus::Running,
-            cancel: Arc::clone(&cancel),
+            control: Arc::clone(&control),
             updates: rx,
             plugin: plugin.clone(),
             context: context.clone(),
         });
-        handle.spawn(run(
-            Arc::clone(self.runtime()),
-            plugin,
-            context,
-            spec,
-            cancel,
-            tx,
-        ));
+        handle.spawn(run(session, context, spec, control, tx));
     }
 
     pub(super) fn poll_plugin_jobs(&mut self) -> bool {
@@ -122,6 +140,10 @@ impl AppViewModel {
                         job.summaries.extend(summary);
                     }
                     Update::Finished(result) => {
+                        if job.control.cancelled() {
+                            job.status = JobStatus::Cancelled;
+                            continue;
+                        }
                         job.status = JobStatus::Finished;
                         if let Some(result) = result {
                             if let Err(error) = &result {
@@ -137,7 +159,13 @@ impl AppViewModel {
                         }
                     }
                     Update::Cancelled => job.status = JobStatus::Cancelled,
-                    Update::Failed(error) => job.status = JobStatus::Failed(error),
+                    Update::Failed(error) => {
+                        job.status = if job.control.cancelled() {
+                            JobStatus::Cancelled
+                        } else {
+                            JobStatus::Failed(error)
+                        };
+                    }
                 }
             }
             if job.active() && job.updates.is_closed() && job.updates.is_empty() {
@@ -154,25 +182,21 @@ impl AppViewModel {
 }
 
 async fn run(
-    runtime: Arc<Runtime>,
-    plugin: PluginId,
+    session: PluginSession,
     context: ActionContext,
     spec: JobSpec,
-    cancel: Arc<AtomicBool>,
+    control: Arc<JobControl>,
     tx: Sender<Update>,
 ) {
     let mut results = Vec::new();
     let mut bytes = 0;
     for (index, item) in spec.items.into_iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+        if control.cancelled() {
             let _ = tx.send(Update::Cancelled).await;
             return;
         }
         let input = json!({ "context": &context, "item": item, "index": index });
-        let value = match runtime
-            .call_plugin_extension(&plugin, "jobStep", &spec.step, &input)
-            .await
-        {
+        let value = match session.call("jobStep", &spec.step, &input).await {
             Ok(value) => value,
             Err(error) => {
                 let _ = tx.send(Update::Failed(error.message)).await;
@@ -200,21 +224,17 @@ async fn run(
             return;
         }
     }
-    if cancel.load(Ordering::Relaxed) {
+    if control.cancelled() {
         let _ = tx.send(Update::Cancelled).await;
         return;
     }
     let result = if let Some(finish) = spec.finish {
         let input = json!({ "context": context, "results": results });
-        Some(
-            runtime
-                .call_plugin_extension(&plugin, "jobFinish", &finish, &input)
-                .await,
-        )
+        Some(session.call("jobFinish", &finish, &input).await)
     } else {
         None
     };
-    let outcome = if cancel.load(Ordering::Relaxed) {
+    let outcome = if control.cancelled() {
         Update::Cancelled
     } else {
         Update::Finished(result)

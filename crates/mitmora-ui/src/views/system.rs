@@ -312,8 +312,29 @@ fn cert_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<Sy
         action = action.or(copy_row(ui, vm, &t("system-ca-dir"), &dir, tokens));
         ui.add_space(tokens.spacing_sm);
     }
-    let url = vm.system.onboarding_url.clone();
-    action.or(copy_row(ui, vm, &t("system-cert-download"), &url, tokens))
+    action.or(cert_download_row(ui, vm, "system-cert-download", tokens))
+}
+
+pub(crate) fn cert_download_row(
+    ui: &mut Ui,
+    vm: &AppViewModel,
+    label_key: &str,
+    tokens: &DesignTokens,
+) -> Option<SystemAction> {
+    if !vm
+        .runtime()
+        .is_plugin_active(mitmora_runtime::ONBOARDING_PLUGIN_ID)
+    {
+        return None;
+    }
+    row_divider(ui, tokens);
+    copy_row(
+        ui,
+        vm,
+        &vm.i18n.t(label_key),
+        &vm.system.onboarding_url,
+        tokens,
+    )
 }
 
 fn environment_card(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<SystemAction> {
