@@ -29,6 +29,7 @@ uuid.workspace = true
 [dev-dependencies]
 reqwest = { workspace = true, features = ["rustls", "json"] }
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "time"] }
 
 [lints]
