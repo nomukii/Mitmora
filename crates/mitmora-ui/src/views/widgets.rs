@@ -227,12 +227,8 @@ pub(crate) fn toggle_switch(
         painter.rect_filled(rect, CornerRadius::same(radius as u8), track);
         let knob_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
         let center = Pos2::new(knob_x, rect.center().y);
-        painter.circle_filled(
-            center + vec2(0.0, 0.5),
-            radius - 2.0,
-            Color32::from_black_alpha(30),
-        );
-        painter.circle_filled(center, radius - 2.5, Color32::WHITE);
+        painter.circle_filled(center + vec2(0.0, 0.5), radius - 2.0, tokens.shadow(30));
+        painter.circle_filled(center, radius - 2.5, tokens.on_accent);
     }
     response
 }

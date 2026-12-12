@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*", "tests", "xtask"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 # Matches the MSRV of mitmproxy_rs (see docs/ARCHITECTURE.md §2).
 rust-version = "1.95"

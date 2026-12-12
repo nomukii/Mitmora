@@ -105,7 +105,7 @@ cargo xtask checksums target/dist
 ## Documentation
 
 - [User guide (Chinese)](docs/user-guide.md)
-- [1.0.0 release notes (Chinese)](docs/release-notes-1.0.0.md)
+- [1.0.1 release notes](docs/release-notes-1.0.1.md) · [1.0.0 release notes](docs/release-notes-1.0.0.md) (Chinese)
 
 Design documents are written in Chinese:
 [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md),

@@ -174,8 +174,33 @@ pub struct DesignTokens {
     pub font_mono: f32,
 }
 
+/// Corner radii a theme may set, in points.
+const RADIUS: std::ops::RangeInclusive<f32> = 0.0..=24.0;
+/// Spacing units a theme may set, in points.
+const SPACING: std::ops::RangeInclusive<f32> = 0.0..=48.0;
+/// Font sizes a theme may set, in points.
+const FONT: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
+/// A size token from a theme, or `fallback` when it is not a finite number in `range`: a
+/// negative spacing or a zero font size from a plugin would break layout.
+fn sized(name: &str, value: f32, range: std::ops::RangeInclusive<f32>, fallback: f32) -> f32 {
+    if value.is_finite() && range.contains(&value) {
+        value
+    } else {
+        tracing::warn!(
+            token = name,
+            value,
+            min = range.start(),
+            max = range.end(),
+            "theme size out of range; using the default"
+        );
+        fallback
+    }
+}
+
 impl DesignTokens {
-    /// Parses design tokens from a theme plugin JSON payload.
+    /// Parses design tokens from a theme plugin JSON payload. Size tokens outside sensible
+    /// ranges fall back to defaults.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let raw: ThemeJson = serde_json::from_str(json)?;
         let border = parse_hex(&raw.border);
@@ -213,14 +238,24 @@ impl DesignTokens {
             tok_keyword: parse_hex(&raw.tok_keyword),
             tok_comment: parse_hex(&raw.tok_comment),
             tok_tag: parse_hex(&raw.tok_tag),
-            radius_sm: raw.radius_sm,
-            radius_md: raw.radius_md,
-            radius_lg: raw.radius_lg.unwrap_or(raw.radius_md + 2.0),
-            spacing_sm: raw.spacing_sm,
-            spacing_md: raw.spacing_md,
-            spacing_lg: raw.spacing_lg.unwrap_or(raw.spacing_md * 1.5),
-            font_body: raw.font_body,
-            font_mono: raw.font_mono,
+            radius_sm: sized("radius_sm", raw.radius_sm, RADIUS, 6.0),
+            radius_md: sized("radius_md", raw.radius_md, RADIUS, 8.0),
+            radius_lg: sized(
+                "radius_lg",
+                raw.radius_lg.unwrap_or(raw.radius_md + 2.0),
+                RADIUS,
+                10.0,
+            ),
+            spacing_sm: sized("spacing_sm", raw.spacing_sm, SPACING, 6.0),
+            spacing_md: sized("spacing_md", raw.spacing_md, SPACING, 12.0),
+            spacing_lg: sized(
+                "spacing_lg",
+                raw.spacing_lg.unwrap_or(raw.spacing_md * 1.5),
+                SPACING,
+                20.0,
+            ),
+            font_body: sized("font_body", raw.font_body, FONT, 13.5),
+            font_mono: sized("font_mono", raw.font_mono, FONT, 12.5),
         })
     }
 
@@ -263,6 +298,12 @@ impl DesignTokens {
             Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 24)
         };
         (fg, bg)
+    }
+
+    /// A shadow or modal backdrop of the given strength; the one place views get a
+    /// translucent black from.
+    pub fn shadow(&self, alpha: u8) -> Color32 {
+        Color32::from_black_alpha(alpha)
     }
 
     /// Returns a subtle tinted background suitable for a status badge.
@@ -484,5 +525,23 @@ mod tests {
         let tokens = DesignTokens::from_json(&json.to_string()).unwrap();
         assert_eq!(tokens.on_accent, Color32::from_rgb(0x12, 0x34, 0x56));
         assert_eq!(tokens.track_off, Color32::from_rgb(0x65, 0x43, 0x21));
+    }
+
+    #[test]
+    fn out_of_range_sizes_from_a_theme_plugin_fall_back_to_defaults() {
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/themes/dark.json")).unwrap();
+        json["spacing_lg"] = serde_json::json!(-200.0);
+        json["font_body"] = serde_json::json!(0.0);
+        json["radius_sm"] = serde_json::json!(1e9);
+        let tokens = DesignTokens::from_json(&json.to_string()).unwrap();
+        assert!(tokens.spacing_lg >= 0.0);
+        assert!(tokens.font_body >= 8.0);
+        assert!(tokens.radius_sm <= 24.0);
+        assert_eq!(
+            tokens.spacing_md,
+            DesignTokens::dark().spacing_md,
+            "valid tokens are kept"
+        );
     }
 }

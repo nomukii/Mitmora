@@ -8,7 +8,7 @@ use mitmora_model::FlowId;
 use crate::model::AppViewModel;
 use crate::theme::DesignTokens;
 use crate::views::detail::muted;
-use crate::views::plugin_ui::render_ui_node;
+use crate::views::plugin_ui::render_plugin_interaction;
 use crate::views::widgets::subtle_button;
 
 /// Draws plugin tab `tab` for the selected flow: its tree, a loading line, or the error.
@@ -26,11 +26,11 @@ pub(crate) fn show_plugin_tab(
     match view.result {
         Ok(node) => {
             let mut clicked = None;
-            render_ui_node(ui, &node, tokens, |action| {
-                clicked = Some(action.to_owned())
+            ui.push_id((view.flow, tab), |ui| {
+                render_plugin_interaction(ui, &node, tokens, |event| clicked = Some(event));
             });
             if let Some(action) = clicked {
-                vm.plugin_tab_button(tab, &action);
+                vm.plugin_tab_form(tab, action.action, action.values);
             }
         }
         Err(error) => {

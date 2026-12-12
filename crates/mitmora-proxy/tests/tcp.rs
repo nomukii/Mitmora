@@ -262,3 +262,40 @@ async fn tcp_hosts_are_relayed_raw_after_tls_interception() {
     assert!(!events.contains(&"request_headers".to_owned()));
     proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn tcp_hosts_win_over_http2_offered_by_the_client() {
+    let server_ca = authority("test server CA");
+    let port = echo_server(b"", Some(tls_acceptor(&server_ca))).await;
+    for upstream_cert in [false, true] {
+        let recorder = Arc::new(Recorder::default());
+        let options = Options {
+            tcp_hosts: vec!["^localhost$".to_owned()],
+            upstream_cert,
+            ..Options::default()
+        };
+        let (proxy, roots) = intercepting_proxy(options, vec![recorder.clone()], &server_ca).await;
+        let tunnel = Client::tunnel(&proxy, &format!("127.0.0.1:{port}")).await;
+        let config = UpstreamTls::verified(roots)
+            .unwrap()
+            .client_config(vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut client = TlsConnector::from(config)
+            .connect(name, tunnel.stream)
+            .await
+            .unwrap();
+        assert_ne!(
+            client.get_ref().1.alpn_protocol(),
+            Some(&b"h2"[..]),
+            "a raw relay cannot translate HTTP/2 (upstream_cert={upstream_cert})"
+        );
+        exchange(&mut client, b"PING\r\n", b"PING\r\n").await;
+        drop(client);
+
+        let flow = recorder.wait_for_tcp_flow().await;
+        assert_eq!(messages(&flow)[0].1, b"PING\r\n");
+        let events = recorder.events.lock().unwrap().clone();
+        assert!(!events.contains(&"request_headers".to_owned()));
+        proxy.shutdown().await;
+    }
+}

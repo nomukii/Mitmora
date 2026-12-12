@@ -11,14 +11,63 @@
 //! [`BodySink`].
 
 use std::io;
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use mitmora_model::{Body, Headers};
 
+use crate::hooks::AddonChain;
 use crate::options::Options;
+use mitmora_model::HttpFlow;
+use tokio::time::Instant;
 
 /// How much of a streamed body the flow keeps unless `store_streamed_bodies` is set.
 const STREAMED_PREFIX: usize = 64 * 1024;
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Publishes the finite preview of a response whose records are useful while it is open.
+pub(crate) struct LiveResponse<'a> {
+    flow: HttpFlow,
+    addons: &'a AddonChain,
+}
+
+impl<'a> LiveResponse<'a> {
+    pub(crate) fn new(flow: &HttpFlow, addons: &'a AddonChain) -> Option<Self> {
+        let media = flow
+            .response
+            .as_ref()?
+            .headers
+            .get_str("content-type")?
+            .split(';')
+            .next()?
+            .trim();
+        [
+            "text/event-stream",
+            "application/x-ndjson",
+            "application/ndjson",
+            "application/jsonl",
+        ]
+        .iter()
+        .any(|kind| media.eq_ignore_ascii_case(kind))
+        .then(|| Self {
+            flow: flow.clone(),
+            addons,
+        })
+    }
+
+    fn publish(&self, kept: &Kept) {
+        let prefix = Bytes::copy_from_slice(&kept.bytes[..kept.bytes.len().min(STREAMED_PREFIX)]);
+        let body = if prefix.len() as u64 == kept.size {
+            Body::from(prefix)
+        } else {
+            Body::Truncated {
+                prefix,
+                size: kept.size,
+            }
+        };
+        self.addons.response_body_progress(&self.flow, body);
+    }
+}
 /// Replay has no downstream stream, so it must bound the response it retains.
 const DEFAULT_REPLAY_BODY_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -33,6 +82,39 @@ pub(crate) enum ReadError {
     Closed,
     #[error("body exceeds the body_size_limit option")]
     TooLarge,
+}
+
+struct PreviewProgress<'a, 'b> {
+    target: &'a LiveResponse<'b>,
+    published: usize,
+    next: Instant,
+}
+
+impl PreviewProgress<'_, '_> {
+    async fn observe<F: Future>(&mut self, kept: &Kept, transfer: F) -> F::Output {
+        let size = kept.bytes.len().min(STREAMED_PREFIX);
+        if size == self.published {
+            return transfer.await;
+        }
+        if Instant::now() >= self.next {
+            self.publish(kept, size);
+            return transfer.await;
+        }
+        tokio::pin!(transfer);
+        tokio::select! {
+            result = &mut transfer => result,
+            () = tokio::time::sleep_until(self.next) => {
+                self.publish(kept, size);
+                transfer.await
+            }
+        }
+    }
+
+    fn publish(&mut self, kept: &Kept, size: usize) {
+        self.target.publish(kept);
+        self.published = size;
+        self.next = Instant::now() + PREVIEW_INTERVAL;
+    }
 }
 
 /// The next part of a body.
@@ -168,16 +250,41 @@ impl PendingBody {
         sink: &mut impl BodySink,
         limits: BodyLimits,
     ) -> Result<Relayed, RelayError> {
+        self.relay_response(source, sink, limits, None).await
+    }
+
+    pub(crate) async fn relay_response(
+        self,
+        source: &mut impl BodySource,
+        sink: &mut impl BodySink,
+        limits: BodyLimits,
+        preview: Option<&LiveResponse<'_>>,
+    ) -> Result<Relayed, RelayError> {
         let mut kept = Kept::new(limits.keep_streamed);
+        let mut preview = preview.map(|target| PreviewProgress {
+            target,
+            published: 0,
+            next: Instant::now(),
+        });
         let mut piece = self.read;
         let trailers = loop {
             let next = if piece.is_empty() {
                 source.next_piece().await.map_err(RelayError::Read)?
             } else {
                 kept.push(&piece);
-                let (written, next) = tokio::join!(sink.send_data(piece), source.next_piece());
-                written.map_err(RelayError::Write)?;
-                next.map_err(RelayError::Read)?
+                // Either side failing ends the transfer at once instead of waiting for the
+                // other side, which may never complete.
+                let transfer = async {
+                    tokio::try_join!(
+                        async { sink.send_data(piece).await.map_err(RelayError::Write) },
+                        async { source.next_piece().await.map_err(RelayError::Read) },
+                    )
+                };
+                let ((), next) = match &mut preview {
+                    Some(preview) => preview.observe(&kept, transfer).await,
+                    None => transfer.await,
+                }?;
+                next
             };
             match next {
                 Piece::Data(data) => piece = data,
@@ -327,5 +434,73 @@ mod tests {
         let received = receive(&mut source, Some(10), false, limits(Some(5), None)).await;
         assert!(matches!(received, Ok(Received::Streaming(_))));
         assert_eq!(source.0.len(), 2, "nothing was read");
+    }
+
+    /// A source whose next piece never arrives, like a client that stopped sending.
+    struct Stalled;
+
+    impl BodySource for Stalled {
+        async fn next_piece(&mut self) -> Result<Piece, ReadError> {
+            std::future::pending().await
+        }
+    }
+
+    /// A sink whose peer went away.
+    struct Broken;
+
+    impl BodySink for Broken {
+        async fn send_data(&mut self, _data: Bytes) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        async fn finish(&mut self, _trailers: Option<&Headers>) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    /// A sink that never accepts data.
+    struct Blocked;
+
+    impl BodySink for Blocked {
+        async fn send_data(&mut self, _data: Bytes) -> io::Result<()> {
+            std::future::pending().await
+        }
+        async fn finish(&mut self, _trailers: Option<&Headers>) -> io::Result<()> {
+            std::future::pending().await
+        }
+    }
+
+    /// A source that fails right after the first piece.
+    struct Failing;
+
+    impl BodySource for Failing {
+        async fn next_piece(&mut self) -> Result<Piece, ReadError> {
+            Err(ReadError::Closed)
+        }
+    }
+
+    fn pending_with(data: &'static [u8]) -> PendingBody {
+        PendingBody {
+            read: Bytes::from_static(data),
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_write_ends_the_relay_while_the_source_is_still_pending() {
+        let (mut source, mut sink) = (Stalled, Broken);
+        let relay = pending_with(b"abc").relay(&mut source, &mut sink, limits(None, None));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), relay)
+            .await
+            .expect("the relay must not wait for the stalled source");
+        assert!(matches!(result, Err(RelayError::Write(_))));
+    }
+
+    #[tokio::test]
+    async fn failed_read_ends_the_relay_while_the_sink_is_still_pending() {
+        let (mut source, mut sink) = (Failing, Blocked);
+        let relay = pending_with(b"abc").relay(&mut source, &mut sink, limits(None, None));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), relay)
+            .await
+            .expect("the relay must not wait for the blocked sink");
+        assert!(matches!(result, Err(RelayError::Read(_))));
     }
 }

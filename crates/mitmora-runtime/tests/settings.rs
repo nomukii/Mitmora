@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 //! User settings survive a restart through `settings.json`.
 
 use std::path::Path;
@@ -38,7 +43,9 @@ fn user_choices_are_restored_and_session_or_agent_changes_are_not() {
         .map(|plugin| plugin.id)
         .unwrap();
     first.set_plugin_enabled(&toggled, false).unwrap();
-    first.set_ui_preferences(serde_json::json!({ "theme": "dark" }));
+    first
+        .set_ui_preferences(serde_json::json!({ "theme": "dark" }))
+        .unwrap();
     drop(first);
 
     let second = runtime(&path);

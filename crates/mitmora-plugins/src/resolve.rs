@@ -112,12 +112,11 @@ pub(crate) fn resolve(plugins: &[&Descriptor], preset: Vec<Option<PluginStatus>>
             .collect(),
         stack: Vec::new(),
         cycles: HashMap::new(),
-        order: Vec::new(),
     };
     for index in 0..plugins.len() {
         resolver.visit(index);
     }
-    let statuses = resolver
+    let statuses: Vec<PluginStatus> = resolver
         .state
         .into_iter()
         .map(|state| match state {
@@ -126,10 +125,91 @@ pub(crate) fn resolve(plugins: &[&Descriptor], preset: Vec<Option<PluginStatus>>
             State::Pending | State::Visiting => PluginStatus::Loaded,
         })
         .collect();
-    Resolution {
-        statuses,
-        order: resolver.order,
+    let order = load_order(plugins, &resolver.by_id, &statuses);
+    Resolution { statuses, order }
+}
+
+/// Orders the loaded plugins so each comes after its dependencies. Required edges always
+/// count. An optional edge affects ordering as long as it does not close a cycle.
+/// A plugin's eligibility to load depends only on required edges.
+fn load_order(
+    plugins: &[&Descriptor],
+    by_id: &HashMap<&PluginId, usize>,
+    statuses: &[PluginStatus],
+) -> Vec<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        New,
+        Placing,
+        Placed,
     }
+    fn place(
+        index: usize,
+        plugins: &[&Descriptor],
+        by_id: &HashMap<&PluginId, usize>,
+        loaded: &[bool],
+        marks: &mut [Mark],
+        order: &mut Vec<usize>,
+    ) {
+        marks[index] = Mark::Placing;
+        for dependency in plugins[index].depends() {
+            let Some(&target) = by_id.get(&dependency.id) else {
+                continue;
+            };
+            if !loaded[target]
+                || marks[target] != Mark::New
+                || !dependency.version.matches(plugins[target].version())
+            {
+                continue;
+            }
+            // An optional edge is skipped when the target needs, through required edges, a
+            // plugin being placed: following it would break a required edge.
+            if dependency.optional
+                && requires_any(target, plugins, by_id, &|i| marks[i] == Mark::Placing)
+            {
+                continue;
+            }
+            place(target, plugins, by_id, loaded, marks, order);
+        }
+        marks[index] = Mark::Placed;
+        order.push(index);
+    }
+    /// Whether `start` reaches, through required edges, a plugin matching `hit`.
+    fn requires_any(
+        start: usize,
+        plugins: &[&Descriptor],
+        by_id: &HashMap<&PluginId, usize>,
+        hit: &dyn Fn(usize) -> bool,
+    ) -> bool {
+        let mut seen = vec![false; plugins.len()];
+        let mut todo = vec![start];
+        while let Some(index) = todo.pop() {
+            for dependency in plugins[index].depends().iter().filter(|d| !d.optional) {
+                if let Some(&target) = by_id.get(&dependency.id) {
+                    if hit(target) {
+                        return true;
+                    }
+                    if !seen[target] {
+                        seen[target] = true;
+                        todo.push(target);
+                    }
+                }
+            }
+        }
+        false
+    }
+    let loaded: Vec<bool> = statuses
+        .iter()
+        .map(|status| *status == PluginStatus::Loaded)
+        .collect();
+    let mut marks = vec![Mark::New; plugins.len()];
+    let mut order = Vec::new();
+    for index in 0..plugins.len() {
+        if loaded[index] && marks[index] == Mark::New {
+            place(index, plugins, by_id, &loaded, &mut marks, &mut order);
+        }
+    }
+    order
 }
 
 enum State {
@@ -146,7 +226,6 @@ struct Resolver<'a> {
     stack: Vec<usize>,
     /// Plugins found to be part of a cycle, with the cycle.
     cycles: HashMap<usize, Vec<PluginId>>,
-    order: Vec<usize>,
 }
 
 impl Resolver<'_> {
@@ -161,26 +240,18 @@ impl Resolver<'_> {
         if let Some(cycle) = self.cycles.remove(&index) {
             status = PluginStatus::Failed(LoadFailure::Cycle(cycle));
         }
-        if status == PluginStatus::Loaded {
-            self.order.push(index);
-        }
         self.state[index] = State::Done(status);
     }
 
     fn check_dependencies(&mut self, index: usize) -> PluginStatus {
         let plugins = self.plugins;
-        for dependency in plugins[index].depends() {
+        // Optional dependencies never decide whether a plugin loads, only the load order.
+        for dependency in plugins[index].depends().iter().filter(|d| !d.optional) {
             let Some(&target) = self.by_id.get(&dependency.id) else {
-                if dependency.optional {
-                    continue;
-                }
                 return PluginStatus::Failed(LoadFailure::Missing(dependency.id.clone()));
             };
             let found = plugins[target].version();
             if !dependency.version.matches(found) {
-                if dependency.optional {
-                    continue;
-                }
                 return PluginStatus::Failed(LoadFailure::WrongVersion {
                     dependency: dependency.id.clone(),
                     required: dependency.version.clone(),
@@ -188,9 +259,6 @@ impl Resolver<'_> {
                 });
             }
             if matches!(self.state[target], State::Visiting) {
-                if dependency.optional {
-                    continue;
-                }
                 self.mark_cycle(target);
                 return PluginStatus::Failed(LoadFailure::DependencyFailed(dependency.id.clone()));
             }
@@ -202,10 +270,8 @@ impl Resolver<'_> {
                 }
                 _ => Some(LoadFailure::DependencyFailed(dependency.id.clone())),
             };
-            match blocked {
-                Some(_) if dependency.optional => {}
-                Some(reason) => return PluginStatus::Failed(reason),
-                None => {}
+            if let Some(reason) = blocked {
+                return PluginStatus::Failed(reason);
             }
         }
         PluginStatus::Loaded
@@ -363,5 +429,19 @@ mod tests {
             ["loaded", "another plugin already uses this id", "loaded"]
         );
         assert_eq!(order, ["lib", "app"]);
+    }
+
+    #[test]
+    fn a_mixed_cycle_has_the_same_outcome_in_every_scan_order() {
+        let a = || plugin("a", "1.0.0", r#"{"id": "b"}"#);
+        let b = || plugin("b", "1.0.0", r#"{"id": "a", "optional": true}"#);
+        let (first, second) = ([a(), b()], [b(), a()]);
+        let (forward, forward_order) = statuses(&first, vec![None; 2]);
+        let (backward, backward_order) = statuses(&second, vec![None; 2]);
+        assert_eq!(forward, ["loaded", "loaded"]);
+        assert_eq!(backward, ["loaded", "loaded"]);
+        // The required edge a → b always holds; the optional edge back is dropped.
+        assert_eq!(forward_order, ["b", "a"]);
+        assert_eq!(backward_order, ["b", "a"]);
     }
 }

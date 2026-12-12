@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. It is generated
 [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/)
 (`cliff.toml`); do not edit released sections by hand.
 
+## [Unreleased]
+
+### Features
+
+- Plugin workspaces, settings pages, global action search, and background tasks
+- Flow comparison, GraphQL operation columns, and live previews for SSE and NDJSON
+- Redacted HAR previews before export
+
+### Bug Fixes
+
+- **plugins**: Reject packages whose entries differ only in case; keep the previous version when an update fails
+- **proxy**: Never retry non-idempotent requests on a stale connection; read the client's body with the framing it sent; end a relay as soon as one side fails; tcp_hosts win over HTTP/2; close clients that send no request head
+- **proxy**: Changed options (including ssl_insecure) apply to new connections at once
+- **runtime**: Header-only edits keep the original body; failed patches commit nothing; cancelled replays settle
+- **platform**: The system proxy restore record survives partial failures and never overwrites settings changed by others; the system proxy needs a running listener
+- **plugins**: Script calls share one end-to-end budget with a bounded queue; KV writes are atomic and report failures; reloads are serialized; dependency resolution no longer depends on scan order; a failed script start stops required dependents
+- **mcp**: Plugin prompts and resources can be read; read-only sessions verify plugin permissions; invalid patch fields are rejected; new `list_exporters` and `export_with_plugin` tools
+- **ui**: Pause hides new flows; the intercept filter applies on Enter; large bodies render off the UI thread; long message lists are virtualized; settings save errors are shown
+- **official plugins**: Redacted HAR masks additional sensitive fields and omits binary content; GraphQL skips large non-GraphQL JSON; Token Decoder and SSE viewer handle out-of-range input
+
 ## [1.0.1] - 2026-12-11
 
 ### Features
@@ -144,7 +164,7 @@ All notable changes to this project are documented in this file. It is generated
 - Add ADR-0001 to ADR-0005 and mark milestone M0 done
 - **adr**: Switch to a native egui UI with MCP as the external interface (ADR-0009)
 - **roadmap**: Move MCP server from M8 to M5 alongside the native UI
-- **adr**: Add IntelliJ-style plugin system (ADR-0010) and plugin crate skeletons
+- **adr**: Define plugin extension points (ADR-0010) and add plugin crate skeletons
 - Document HTTPS interception and complete M2
 - **adr**: Record M5 egui backend, font, IME and tray spike
 - Document M8 capture, the Windows capture helper ADR and manual tests

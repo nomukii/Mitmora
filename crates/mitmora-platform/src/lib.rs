@@ -38,7 +38,7 @@ pub use net_info::{NetInfo, SystemNetInfo};
 pub use secret::restrict_new_secret;
 pub use single_instance::{SingleInstanceGuard, SingleInstanceOutcome};
 pub use system_proxy::{
-    DEFAULT_PROXY_BYPASS, ManagedSystemProxy, SystemProxy, SystemProxySnapshot,
+    DEFAULT_PROXY_BYPASS, ManagedSystemProxy, RestoreOutcome, SystemProxy, SystemProxySnapshot,
     UnsupportedSystemProxy, default_system_proxy, detect_existing_upstream,
 };
 #[cfg(windows)]

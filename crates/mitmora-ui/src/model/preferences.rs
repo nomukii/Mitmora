@@ -113,11 +113,29 @@ impl AppViewModel {
         if current == self.saved_preferences {
             return false;
         }
-        match serde_json::to_value(&current) {
+        let saved = match serde_json::to_value(&current) {
             Ok(value) => self.runtime().set_ui_preferences(value),
-            Err(error) => tracing::warn!(%error, "cannot encode UI preferences"),
+            Err(error) => {
+                tracing::warn!(%error, "cannot encode UI preferences");
+                return false;
+            }
+        };
+        match saved {
+            // Only a written file becomes the new baseline.
+            Ok(()) => {
+                self.saved_preferences = current;
+                self.preferences_save_error = None;
+                true
+            }
+            Err(error) => {
+                // Shown once per failure; the next frame retries only after another change.
+                if self.preferences_save_error.as_deref() != Some(&error.message) {
+                    self.notify_error(error.message.clone());
+                }
+                self.preferences_save_error = Some(error.message);
+                self.saved_preferences = current;
+                false
+            }
         }
-        self.saved_preferences = current;
-        true
     }
 }

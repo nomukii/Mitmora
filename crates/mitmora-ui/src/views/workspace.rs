@@ -26,7 +26,7 @@ pub(crate) fn show_workspace_page(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
     let (id, title, description) = match vm.active_page {
         ActivePage::Capture => ("capture", "settings-capture", "settings-capture-desc"),
         ActivePage::Plugins => ("plugins", "settings-plugins", "settings-plugins-desc"),
-        ActivePage::Flows | ActivePage::Settings => return,
+        ActivePage::Flows | ActivePage::Settings | ActivePage::PluginTool => return,
     };
     ScrollArea::vertical()
         .id_salt(id)
@@ -38,7 +38,7 @@ pub(crate) fn show_workspace_page(ui: &mut Ui, vm: &mut AppViewModel, tokens: &D
                 match vm.active_page {
                     ActivePage::Capture => capture::show_capture_cards(ui, vm, tokens),
                     ActivePage::Plugins => plugins::show_plugin_cards(ui, vm, tokens),
-                    ActivePage::Flows | ActivePage::Settings => {}
+                    ActivePage::Flows | ActivePage::Settings | ActivePage::PluginTool => {}
                 }
                 ui.add_space(28.0);
             });

@@ -1,4 +1,20 @@
 app-title = Mitmora
+plugin-flow-unavailable = This flow is no longer available.
+plugin-action-search = Search plugin actions
+plugin-action-no-results = No matching actions
+plugin-jobs = Background tasks
+plugin-job-cancel = Cancel task
+plugin-job-cancelling = Cancelling…
+plugin-job-cancelled = Cancelled
+plugin-job-finished = Finished
+plugin-job-results = Results
+plugin-job-interrupted = The task stopped before it finished.
+plugin-job-limit = Too many background tasks are running.
+plugin-job-item-limit = A task needs between 1 and 500 items.
+plugin-columns = Plugin columns
+plugin-column-filter = Filter column
+plugin-column-apply = Apply filter
+plugin-column-clear = Clear column filter
 
 nav-flows = Traffic
 nav-capture = Capture
@@ -187,6 +203,7 @@ status-mcp-off = MCP off
 status-mcp-open = Open MCP server settings
 
 status-proxy = Proxy
+status-proxy-stopped = Proxy not running
 toolbar-capture-tip = Click to pause or resume capture
 toolbar-copy-proxy = Click to copy the proxy address
 filter-error = Invalid filter expression
@@ -260,6 +277,7 @@ diff-left = Baseline
 diff-right = Current
 diff-resp-headers = Response header changes
 diff-resp-body = Response body changes
+diff-none = (none)
 
 settings-appearance = Appearance
 settings-appearance-desc = Theme and interface language; resource plugins can add more choices

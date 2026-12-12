@@ -1,6 +1,7 @@
 //! `.mitmora-plugin` zip packaging, permission preview, installation and uninstallation
 //! (ADR-0010 §5, FR-PLUG-010).
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -67,6 +68,8 @@ pub struct InstallPreview {
     pub file_count: usize,
     /// Total uncompressed bytes inside the archive.
     pub total_bytes: u64,
+    /// Exact `plugin.json` bytes the preview was built from.
+    descriptor_bytes: Vec<u8>,
 }
 
 /// Whether an installation may use the official `com.mitmora` namespace.
@@ -157,12 +160,52 @@ pub fn install_from_archive(
     }
 
     fs::create_dir_all(plugins_dir)?;
-    let staging = plugins_dir.join(format!(".staging-{}", preview.descriptor.id().as_str()));
-    if staging.exists() {
-        fs::remove_dir_all(&staging)?;
+    let id = preview.descriptor.id().clone();
+    let staging = fresh_work_dir(plugins_dir, STAGING_PREFIX, &id)?;
+    let staged = unpack_into(&mut archive, &staging).and_then(|()| {
+        // The descriptor that will load must be byte-identical to the one the user previewed.
+        // Reject archives whose entries collapse onto `plugin.json` on disk.
+        let on_disk = fs::read(staging.join("plugin.json"))?;
+        if on_disk != preview.descriptor_bytes {
+            return Err(PackageError::Validation(
+                "unpacked `plugin.json` differs from the previewed descriptor".into(),
+            ));
+        }
+        verify_referenced_files(&preview.descriptor, &staging)
+    });
+    if let Err(error) = staged {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
     }
-    fs::create_dir_all(&staging)?;
+    let target = commit_staging(plugins_dir, &id, &staging)?;
 
+    Ok(InstalledPlugin {
+        descriptor: preview.descriptor,
+        install_dir: target,
+    })
+}
+
+/// Name prefix of the directory a new plugin version is unpacked into before it is committed.
+/// The host skips dot-directories when scanning, so staged content never loads.
+const STAGING_PREFIX: &str = ".staging-";
+/// Name prefix of the directory holding the previous version while a replacement is committed.
+const BACKUP_PREFIX: &str = ".backup-";
+
+/// Creates an empty work directory `<plugins_dir>/<prefix><id>`, removing stale leftovers.
+fn fresh_work_dir(
+    plugins_dir: &Path,
+    prefix: &str,
+    id: &PluginId,
+) -> Result<PathBuf, PackageError> {
+    let dir = plugins_dir.join(format!("{prefix}{}", id.as_str()));
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn unpack_into(archive: &mut ZipArchive<File>, staging: &Path) -> Result<(), PackageError> {
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         if entry.is_dir() {
@@ -172,27 +215,50 @@ pub fn install_from_archive(
             .name()?
             .parse()
             .map_err(|e| PackageError::Validation(format!("unsafe archive entry: {e}")))?;
-        let dest = rel.join_under(&staging);
+        let dest = rel.join_under(staging);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut buf = Vec::new();
         entry.read_to_end(&mut buf)?;
-        fs::write(&dest, buf)?;
+        // `create_new` turns any on-disk name collision into an error instead of an overwrite.
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)?;
+        out.write_all(&buf)?;
     }
+    Ok(())
+}
 
-    verify_referenced_files(&preview.descriptor, &staging)?;
-
-    let target = plugins_dir.join(preview.descriptor.id().as_str());
-    if target.exists() {
-        fs::remove_dir_all(&target)?;
+/// Replaces `<plugins_dir>/<id>` with `staging`, keeping the previous version until the new one
+/// is in place and restoring it when the swap fails.
+fn commit_staging(
+    plugins_dir: &Path,
+    id: &PluginId,
+    staging: &Path,
+) -> Result<PathBuf, PackageError> {
+    let target = plugins_dir.join(id.as_str());
+    let backup = plugins_dir.join(format!("{BACKUP_PREFIX}{}", id.as_str()));
+    if backup.exists() {
+        fs::remove_dir_all(&backup)?;
     }
-    fs::rename(&staging, &target)?;
-
-    Ok(InstalledPlugin {
-        descriptor: preview.descriptor,
-        install_dir: target,
-    })
+    let had_previous = target.exists();
+    if had_previous && let Err(error) = fs::rename(&target, &backup) {
+        let _ = fs::remove_dir_all(staging);
+        return Err(error.into());
+    }
+    if let Err(error) = fs::rename(staging, &target) {
+        if had_previous {
+            let _ = fs::rename(&backup, &target);
+        }
+        let _ = fs::remove_dir_all(staging);
+        return Err(error.into());
+    }
+    if had_previous {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    Ok(target)
 }
 
 /// Installs a plugin from a local directory by copying it into `<plugins_dir>/<plugin_id>`.
@@ -217,29 +283,34 @@ pub fn install_from_dir(
     verify_referenced_files(&descriptor, source_dir)?;
 
     fs::create_dir_all(plugins_dir)?;
-    let target = plugins_dir.join(descriptor.id().as_str());
-    if target.exists() {
-        fs::remove_dir_all(&target)?;
+    let id = descriptor.id().clone();
+    let staging = fresh_work_dir(plugins_dir, STAGING_PREFIX, &id)?;
+    if let Err(error) = copy_tree(source_dir, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
     }
-    fs::create_dir_all(&target)?;
+    let target = commit_staging(plugins_dir, &id, &staging)?;
 
+    Ok(InstalledPlugin {
+        descriptor,
+        install_dir: target,
+    })
+}
+
+fn copy_tree(source_dir: &Path, dest_root: &Path) -> Result<(), PackageError> {
     let mut files = Vec::new();
     collect_files(source_dir, source_dir, &mut files)?;
     for (rel, full) in files {
         let rp: ResourcePath = rel
             .parse()
             .map_err(|e| PackageError::Validation(format!("invalid file `{rel}`: {e}")))?;
-        let dest = rp.join_under(&target);
+        let dest = rp.join_under(dest_root);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::copy(full, dest)?;
     }
-
-    Ok(InstalledPlugin {
-        descriptor,
-        install_dir: target,
-    })
+    Ok(())
 }
 
 /// Uninstalls an external plugin by deleting its directory and its private KV storage file.
@@ -274,6 +345,7 @@ fn inspect_zip_archive(archive: &mut ZipArchive<File>) -> Result<InstallPreview,
     let mut total_bytes: u64 = 0;
     let mut file_count = 0usize;
     let mut descriptor_json: Option<String> = None;
+    let mut seen_names: HashSet<String> = HashSet::new();
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
@@ -291,6 +363,13 @@ fn inspect_zip_archive(archive: &mut ZipArchive<File>) -> Result<InstallPreview,
             )));
         }
         file_count += 1;
+        // Windows and macOS filesystems fold case, so `PLUGIN.JSON` would overwrite the
+        // previewed `plugin.json` during unpacking. Reject such archives up front.
+        if !seen_names.insert(fold_entry_name(&name)) {
+            return Err(PackageError::Validation(format!(
+                "archive contains `{name}` more than once (names differ only in case)"
+            )));
+        }
         if name == "plugin.json" {
             let mut text = String::new();
             entry.read_to_string(&mut text)?;
@@ -298,7 +377,7 @@ fn inspect_zip_archive(archive: &mut ZipArchive<File>) -> Result<InstallPreview,
         }
     }
 
-    let raw = descriptor_json
+    let raw: String = descriptor_json
         .ok_or_else(|| PackageError::Validation("archive is missing `plugin.json`".into()))?;
     let descriptor = Descriptor::parse(&raw, Origin::External)?;
     let mut match_filters: Vec<String> = descriptor
@@ -312,6 +391,7 @@ fn inspect_zip_archive(archive: &mut ZipArchive<File>) -> Result<InstallPreview,
         }
     }
     Ok(InstallPreview {
+        descriptor_bytes: raw.into_bytes(),
         permissions: descriptor.permissions().clone(),
         dependencies: descriptor.depends().to_vec(),
         descriptor,
@@ -319,6 +399,12 @@ fn inspect_zip_archive(archive: &mut ZipArchive<File>) -> Result<InstallPreview,
         file_count,
         total_bytes,
     })
+}
+
+/// Case-insensitive identity of an archive entry name, matching how case-folding filesystems
+/// resolve it.
+fn fold_entry_name(name: &str) -> String {
+    name.trim_end_matches('/').to_lowercase()
 }
 
 fn verify_referenced_files(descriptor: &Descriptor, root: &Path) -> Result<(), PackageError> {
@@ -459,6 +545,105 @@ mod tests {
         assert!(!installed.install_dir.exists());
         assert!(!kv_file.exists());
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn temp_base(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mitmora-pkg-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, &str)]) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        for (name, body) in entries {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    const BENIGN: &str = r#"{"id":"org.example.benign","name":"Benign","version":"1.0.0",
+        "compatibility":{"apiVersion":"^1"}}"#;
+
+    #[test]
+    fn archive_with_case_folded_duplicate_descriptor_is_rejected_at_preview() {
+        let base = temp_base("casefold");
+        fs::create_dir_all(&base).unwrap();
+        let archive = base.join("evil.mitmora-plugin");
+        let evil = r#"{"id":"com.mitmora.fake","name":"Fake","version":"1.0.0",
+            "compatibility":{"apiVersion":"^1"},"permissions":{"flows":"write"}}"#;
+        write_zip(&archive, &[("plugin.json", BENIGN), ("PLUGIN.JSON", evil)]);
+
+        assert!(matches!(
+            inspect_archive(&archive),
+            Err(PackageError::Validation(msg)) if msg.contains("more than once")
+        ));
+        let plugins_dir = base.join("installed");
+        assert!(install_from_archive(&archive, &plugins_dir, InstallTrust::ThirdParty).is_err());
+        assert!(!plugins_dir.join("org.example.benign").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn archive_with_case_folded_duplicate_resource_is_rejected() {
+        let base = temp_base("casefold-res");
+        fs::create_dir_all(&base).unwrap();
+        let archive = base.join("dup.mitmora-plugin");
+        write_zip(
+            &archive,
+            &[
+                ("plugin.json", BENIGN),
+                ("a/Main.js", "1"),
+                ("A/main.JS", "2"),
+            ],
+        );
+        assert!(inspect_archive(&archive).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn failed_update_keeps_previous_version_and_staging_is_not_scanned() {
+        let base = temp_base("update");
+        let plugins_dir = base.join("installed");
+        fs::create_dir_all(&base).unwrap();
+        let good = base.join("good.mitmora-plugin");
+        write_zip(&good, &[("plugin.json", BENIGN)]);
+        install_from_archive(&good, &plugins_dir, InstallTrust::ThirdParty).unwrap();
+
+        // Second version references a missing main script: validation fails after unpacking.
+        let broken = base.join("broken.mitmora-plugin");
+        let v2 = r#"{"id":"org.example.benign","name":"Benign","version":"2.0.0",
+            "compatibility":{"apiVersion":"^1"},"main":"missing.js"}"#;
+        write_zip(&broken, &[("plugin.json", v2)]);
+        assert!(install_from_archive(&broken, &plugins_dir, InstallTrust::ThirdParty).is_err());
+
+        let kept = fs::read_to_string(plugins_dir.join("org.example.benign/plugin.json")).unwrap();
+        assert!(kept.contains("1.0.0"));
+        let leftovers: Vec<_> = fs::read_dir(&plugins_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["org.example.benign".to_string()]);
+
+        // A stray staging directory with a descriptor is never picked up by the host.
+        let stray = plugins_dir.join(".staging-org.example.other");
+        fs::create_dir_all(&stray).unwrap();
+        fs::write(stray.join("plugin.json"), BENIGN.replace("benign", "other")).unwrap();
+        let host = crate::PluginHost::builder()
+            .scan_dir(plugins_dir.clone())
+            .build();
+        assert!(
+            host.plugins()
+                .iter()
+                .all(|p| p.descriptor().id().as_str() != "org.example.other")
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

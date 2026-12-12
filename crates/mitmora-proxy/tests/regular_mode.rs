@@ -255,3 +255,144 @@ async fn upgrade_101_becomes_a_bidirectional_tunnel() {
     assert_eq!(&echoed, b"ping");
     proxy.shutdown().await;
 }
+
+/// Starts an upstream that answers the first request on every connection and then swallows the
+/// next request and closes, the way a server that times out an idle keep-alive connection
+/// behaves. Returns the port and a counter of request heads received.
+async fn closing_after_first_upstream() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let received = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = received.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let counter = counter.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let mut answered = false;
+                loop {
+                    let Ok(n) = socket.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    if answered {
+                        return; // drop the connection without a response
+                    }
+                    answered = true;
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .await;
+                }
+            });
+        }
+    });
+    (port, received)
+}
+
+#[tokio::test]
+async fn non_idempotent_request_is_not_retried_when_reused_connection_drops() {
+    let (port, received) = closing_after_first_upstream().await;
+    let proxy = start_proxy(Options::default(), vec![]).await;
+    let mut client = Client::connect(&proxy).await;
+
+    client.send(&get(port, "/warmup")).await;
+    assert_eq!(client.response("GET").await.status_code, 200);
+    client
+        .send(
+            format!(
+                "POST http://127.0.0.1:{port}/pay HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+                 Content-Length: 3\r\n\r\nabc"
+            )
+            .as_bytes(),
+        )
+        .await;
+    assert_eq!(client.response("POST").await.status_code, 502);
+    // Warm-up plus exactly one delivery of the POST.
+    assert_eq!(received.load(Ordering::SeqCst), 2);
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn idempotent_request_is_retried_once_when_reused_connection_drops() {
+    let (port, received) = closing_after_first_upstream().await;
+    let proxy = start_proxy(Options::default(), vec![]).await;
+    let mut client = Client::connect(&proxy).await;
+
+    client.send(&get(port, "/warmup")).await;
+    assert_eq!(client.response("GET").await.status_code, 200);
+    client.send(&get(port, "/again")).await;
+    assert_eq!(client.response("GET").await.status_code, 200);
+    assert_eq!(received.load(Ordering::SeqCst), 3);
+    proxy.shutdown().await;
+}
+
+/// Rewrites `Content-Length` in `request_headers`, like a misconfigured header rule.
+struct ShrinkContentLength;
+
+#[async_trait]
+impl Addon for ShrinkContentLength {
+    fn name(&self) -> &str {
+        "shrink-content-length"
+    }
+
+    async fn request_headers(&self, flow: &mut HttpFlow) {
+        flow.request.headers.set("Content-Length", "2");
+    }
+
+    /// Puts the real length back once the body is known, as a well-behaved addon would.
+    async fn request(&self, flow: &mut HttpFlow) {
+        let len = flow.request.body.len().to_string();
+        flow.request.headers.set("Content-Length", len);
+    }
+}
+
+#[tokio::test]
+async fn client_body_is_read_with_the_framing_the_client_sent() {
+    let upstream = Upstream::start(Arc::new(|request| {
+        ok(&String::from_utf8_lossy(request.body.as_bytes()))
+    }))
+    .await;
+    let proxy = start_proxy(Options::default(), vec![Arc::new(ShrinkContentLength)]).await;
+    let mut client = Client::connect(&proxy).await;
+    let port = upstream.port;
+    client
+        .send(
+            format!(
+                "POST http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n\
+                 hello"
+            )
+            .as_bytes(),
+        )
+        .await;
+    assert_eq!(client.response("POST").await.body.as_bytes(), b"hello");
+    // The bytes past the rewritten length are not taken for the next request.
+    client.send(&get(port, "/next")).await;
+    assert_eq!(client.response("GET").await.status_code, 200);
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_client_that_never_sends_a_head_is_eventually_disconnected() {
+    use tokio::io::AsyncReadExt;
+    let proxy = start_proxy(Options::default(), vec![]).await;
+    let mut idle = tokio::net::TcpStream::connect(proxy.local_addr())
+        .await
+        .unwrap();
+    tokio::time::pause();
+    let mut buf = [0u8; 1];
+    let read = tokio::time::timeout(std::time::Duration::from_secs(3600), idle.read(&mut buf));
+    // Paused time advances on its own while everything waits; the proxy closes first.
+    assert!(
+        matches!(read.await, Ok(Ok(0)) | Ok(Err(_))),
+        "the idle connection is closed"
+    );
+    tokio::time::resume();
+    proxy.shutdown().await;
+}

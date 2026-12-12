@@ -24,8 +24,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
   老用户可以直接迁移证书和会话。
 - G5：原生支持 MCP：内置 MCP 服务器，其他 agent 可以直接查询和操作流量；MCP 是唯一的对外程序接口。
 - G6：开源项目质量：模块化、低耦合、测试充分、文档齐全、CI 自动构建发布。
-- G7：强大的插件系统（参考 IntelliJ 平台）：功能、界面、语言包、主题都能以插件扩展，插件可以打包分享、
-  一键安装；内置功能本身也是插件。
+- G7：支持以插件扩展功能、界面、语言包和主题。外部插件可打包分享和安装，内置插件随应用分发。
 
 ### 2.2 非目标
 
@@ -137,7 +136,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-RULE-003 | 修改请求/响应头（增删改） | P0 | M4 |
 | FR-RULE-004 | 修改包体（正则替换） | P1 | M4 |
 | FR-RULE-005 | 屏蔽请求（返回指定状态码或直接断开） | P1 | M4 |
-| FR-RULE-006 | anticache、anticomp、sticky cookie | P1 | M4 |
+| FR-RULE-006 | anticache、anticomp、sticky cookie（一个实例共享一个 Cookie 罐，只适合单人调试；遵守 `Max-Age`/`Expires` 与 `Secure`） | P1 | M4 |
 | FR-RULE-007 | 规则有启用开关、顺序、导入/导出（JSON/TOML），规则写法与 mitmproxy 对应选项语法兼容 | P1 | M5 |
 | FR-RULE-008 | ~~脚本扩展（候选 Rhai 或 WASM）~~（已废弃：由插件系统 FR-PLUG-* 取代，ADR-0010） | — | — |
 
@@ -168,7 +167,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
 | FR-MCP-001 | 内置 MCP 服务器（Streamable HTTP，默认 `127.0.0.1:8000/mcp`，可改端口），桌面版界面一键开关、一键复制接入配置；CLI 用 `mitmora run --mcp` 开启 | P0 | M5 |
-| FR-MCP-002 | 工具集与 mitmproxy-MCP `addon.py` 对齐：list/get/count/diff 流量、标记/备注、拦截与放行/丢弃、重放/复制/还原/删除/清空、导入/导出、列出/读取/设置选项。`get_flow` 对 TCP/UDP 返回各条消息内容（文本或 base64），对 DNS 返回解码后的问题与应答记录；`list_flows` 中的 DNS 流量带查询摘要 | P0 | M5/M9 |
+| FR-MCP-002 | 工具集与 mitmproxy-MCP `addon.py` 对齐：list/get/count/diff 流量、标记/备注、拦截与放行/丢弃、重放/复制/还原/删除/清空、导入/导出、列出/读取/设置选项。`get_flow` 对 TCP/UDP 返回各条消息内容（文本或 base64），对 DNS 返回解码后的问题与应答记录；`list_flows` 中的 DNS 流量带查询摘要。`update_flow` 等工具的非法参数返回 `invalid_params` 并指出字段，不静默丢弃。`list_exporters`/`export_with_plugin` 调用插件的 `mitmora.exporter`。插件提示词和资源可列出也可读取（`prompts/get`、`resources/read`）。只读会话只开放声明 `readOnly: true` 且没有 `flows: write`、存储和 fetch 权限的插件工具 | P0 | M5/M9 |
 | FR-MCP-003 | 只读模式：只暴露查询类工具 | P0 | M5 |
 | FR-MCP-004 | `set_option` 禁止修改高风险选项（模式、监听地址/端口、证书目录、`ignore_hosts`/`allow_hosts`） | P0 | M5 |
 | FR-MCP-005 | 访问令牌：默认开启，接入配置里自带令牌；可在设置中关闭（关闭时界面提示风险）。原为“可选访问令牌 P1”，按 ADR-0009 提升 | P0 | M5 |
@@ -201,7 +200,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 
 ### 5.12 插件系统（FR-PLUG，ADR-0010）
 
-参考 IntelliJ 平台：核心定义扩展点，功能以扩展形式挂上；内置功能本身也是插件。
+核心和插件可声明扩展点。内置插件和外部插件通过扩展点提供功能。
 
 | 编号 | 需求 | 优先级 | 里程碑 |
 | --- | --- | --- | --- |
@@ -223,6 +222,21 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-PLUG-016 | 插件签名与官方插件市场 | P2 | — |
 | FR-PLUG-017 | 插件读取流量：声明 `flows` 权限（`read`/`write`）的脚本可用 `mitmora.flows.list(过滤表达式, 数量)` 查询最新的流量摘要（单次最多 1000 条）、`get(id)` 取完整请求与响应、`har(ids)` 导出 HAR；钩子和 `get` 给出的包体都按 `Content-Encoding` 解码，文本给 `bodyText`，二进制给 `bodyBase64`（上限 2 MiB） | P0 | M11 |
 | FR-PLUG-018 | 插件界面接入（插件 API 1.1，用到这些能力的插件声明 `"apiVersion": "^1.1"`）：`plugin.json` 中分组为 `FlowContextMenu`/`FlowDetailToolbar` 的动作出现在流量右键菜单（多选时作用于所选流量）与详情工具栏，`onAction` 可返回 `notify`（浮动通知）、`copy`（复制）、`saveFile`（通过保存对话框写文件）；`mitmora.flowDetailTab` 在详情标签栏显示，内容由 `onUiRender` 返回的声明式界面绘制，按钮回调 `onAction`；`mitmora.contentView` 出现在包体视图选择器，声明 `contentTypes` 的视图在「自动」模式下优先使用；插件调用在后台执行；`mitmora.notify` 显示为浮动通知，`mitmora.clipboard.write` 写入系统剪贴板 | P0 | M11 |
+
+### 插件扩展点能力矩阵
+
+“已接通”表示有产品入口真正调用插件注册的回调；“仅声明”的扩展点可以注册，插件页会显示提示，产品流程暂不调用。
+
+| 扩展点 | 状态 | 产品入口 |
+| --- | --- | --- |
+| `mitmora.flowHook` | 已接通 | 代理各阶段钩子 |
+| `mitmora.rule` | 已接通 | 规则引擎 |
+| `mitmora.contentView` | 已接通 | 包体视图选择器 |
+| `mitmora.flowDetailTab`、`mitmora.toolWindow`、`mitmora.settingsPage`、`mitmora.flowColumn` | 已接通 | 桌面界面 |
+| `mitmora.mcpTool`、`mitmora.mcpPrompt`、`mitmora.mcpResource` | 已接通 | MCP 工具、提示词、资源（列出和读取） |
+| `mitmora.exporter` | 已接通 | MCP `list_exporters`、`export_with_plugin` |
+| `mitmora.cliCommand`、`mitmora.listener` | 已接通 | CLI 子命令、消息总线 |
+| `mitmora.ruleType`、`mitmora.bodyCodec`、`mitmora.filterPredicate`、`mitmora.importer`、`mitmora.codeGenerator` | 仅声明 | 暂无 |
 
 ## 6. 兼容性清单（与 mitmproxy）
 

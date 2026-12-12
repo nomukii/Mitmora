@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use mitmora_model::{ClientConn, HttpFlow, ServerConn, TcpFlow};
+use mitmora_model::{Body, ClientConn, HttpFlow, ServerConn, TcpFlow};
 use mitmora_tls::ClientHello;
 
 use crate::control::FlowControl;
@@ -84,6 +84,9 @@ pub trait Addon: Send + Sync + 'static {
     /// The response head was read; the body has not been read yet.
     async fn response_headers(&self, _flow: &mut HttpFlow) {}
 
+    /// Receives a bounded prefix of a live response. Called on the forwarding path.
+    fn response_body_progress(&self, _flow: &HttpFlow, _body: Body) {}
+
     /// The full response is available and about to be sent to the client.
     /// `flow.live` is already `false`.
     async fn response(&self, _flow: &mut HttpFlow) {}
@@ -145,6 +148,9 @@ impl<A: Addon + ?Sized> Addon for Arc<A> {
     async fn response_headers(&self, flow: &mut HttpFlow) {
         (**self).response_headers(flow).await;
     }
+    fn response_body_progress(&self, flow: &HttpFlow, body: Body) {
+        (**self).response_body_progress(flow, body);
+    }
     async fn response(&self, flow: &mut HttpFlow) {
         (**self).response(flow).await;
     }
@@ -190,6 +196,12 @@ impl std::fmt::Debug for AddonChain {
 }
 
 impl AddonChain {
+    pub(crate) fn response_body_progress(&self, flow: &HttpFlow, body: Body) {
+        for addon in self.addons.iter() {
+            addon.response_body_progress(flow, body.clone());
+        }
+    }
+
     /// Creates a chain calling `addons` in the given order.
     pub fn new(addons: Vec<Arc<dyn Addon>>) -> Self {
         Self {

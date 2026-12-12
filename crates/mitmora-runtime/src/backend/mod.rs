@@ -247,7 +247,32 @@ impl ModeService for Runtime {
         self.bus.publish(BusEvent::ModeChanged {
             spec: spec.to_owned(),
         });
+        drop(_change);
+        self.release_system_proxy_without_listener();
         Ok(())
+    }
+}
+
+impl Runtime {
+    /// Restores the user's system proxy once no running listener can serve it, so the OS is
+    /// never left pointing at a closed port.
+    pub(crate) fn release_system_proxy_without_listener(&self) {
+        let Some(mgr) = &self.system_proxy else {
+            return;
+        };
+        if !mgr.is_owned_by_mitmora() || self.primary_proxy_mode().is_some() {
+            return;
+        }
+        if self
+            .swapping_primary_mode
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        match mgr.disable() {
+            Ok(_) => tracing::info!("listener stopped; restored the previous system proxy"),
+            Err(err) => tracing::warn!(%err, "cannot restore the system proxy"),
+        }
     }
 }
 
@@ -504,18 +529,19 @@ impl OptionService for Runtime {
             candidate
                 .validate()
                 .map_err(|err| ServiceError::new("invalid_option", err.to_string()))?;
-            if matches!(name, "ignore_hosts" | "allow_hosts" | "tcp_hosts") {
-                self.proxy
-                    .update_host_filters(&candidate)
-                    .map_err(|err| ServiceError::new("invalid_option", err.to_string()))?;
-            }
+            // New connections use the new value at once, so the value shown is the value in
+            // effect; open connections keep the options they started with.
+            self.proxy
+                .reconfigure(candidate.clone())
+                .map_err(|err| ServiceError::new("invalid_option", err.to_string()))?;
             *guard = candidate;
             guard.clone()
         };
         let _ = updated;
         // Agents change options for a task; only the user's own choices outlive the session.
         if !enforce_mcp_restrictions {
-            self.settings.update(|settings| {
+            // The option is in effect; a failed save shows in `settings_save_error`.
+            let _ = self.settings.update(|settings| {
                 settings.options.insert(name.to_owned(), values);
             });
         }
@@ -539,7 +565,7 @@ impl OptionService for Runtime {
                 self.proxy
                     .update_host_filters(&candidate)
                     .map_err(|err| ServiceError::new("invalid_option", err.to_string()))?;
-                self.settings.update(|settings| {
+                let _ = self.settings.update(|settings| {
                     let hosts = candidate.ignore_hosts.clone();
                     settings.options.insert("ignore_hosts".into(), hosts);
                 });
@@ -552,6 +578,17 @@ impl OptionService for Runtime {
         });
         Ok(pattern)
     }
+}
+
+/// The address other programs use to reach a listener: a wildcard bind is reached through
+/// the loopback address.
+fn system_proxy_target(addr: std::net::SocketAddr) -> String {
+    let ip = match addr.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
+        std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    std::net::SocketAddr::new(ip, addr.port()).to_string()
 }
 
 fn escape_regex_literal(input: &str) -> String {
@@ -571,7 +608,7 @@ fn escape_regex_literal(input: &str) -> String {
 impl Runtime {
     fn save_plugin_settings(&self) {
         let plugins = self.plugins.settings();
-        self.settings.update(|settings| settings.plugins = plugins);
+        let _ = self.settings.update(|settings| settings.plugins = plugins);
     }
 }
 
@@ -580,8 +617,14 @@ impl SystemService for Runtime {
         self.settings.snapshot().ui
     }
 
-    fn set_ui_preferences(&self, preferences: serde_json::Value) {
-        self.settings.update(|settings| settings.ui = preferences);
+    fn set_ui_preferences(&self, preferences: serde_json::Value) -> Result<(), ServiceError> {
+        self.settings
+            .update(|settings| settings.ui = preferences)
+            .map_err(|message| ServiceError::new("settings_save_failed", message))
+    }
+
+    fn settings_save_error(&self) -> Option<String> {
+        self.settings.save_error()
     }
 
     fn ca_certificate_pem(&self) -> String {
@@ -654,7 +697,14 @@ impl SystemService for Runtime {
                 "system proxy control is not configured on this runtime",
             ));
         };
-        let addr = self.primary_listen_addr();
+        // Only a listener that is actually running may receive the OS traffic.
+        let Some((_, addr)) = self.primary_proxy_mode() else {
+            return Err(ServiceError::new(
+                "proxy_not_running",
+                "start the regular proxy before enabling the system proxy",
+            ));
+        };
+        let addr = system_proxy_target(addr);
         let detected = mgr
             .enable(&addr, DEFAULT_PROXY_BYPASS)
             .map_err(|e| ServiceError::new("system_proxy_enable_failed", e.to_string()))?;
@@ -671,7 +721,8 @@ impl SystemService for Runtime {
         };
         let restored = mgr
             .disable()
-            .map_err(|e| ServiceError::new("system_proxy_disable_failed", e.to_string()))?;
+            .map_err(|e| ServiceError::new("system_proxy_disable_failed", e.to_string()))?
+            .restored();
         *self
             .detected_upstream
             .lock()

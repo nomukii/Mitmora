@@ -233,7 +233,10 @@ pub fn parse_size(text: &str) -> Option<u64> {
     if let Ok(bytes) = text.parse() {
         return Some(bytes);
     }
-    let (number, unit) = text.split_at(text.len().checked_sub(1)?);
+    // Split off the last character, not the last byte: a multi-byte unit such as `5€` must
+    // be rejected, not split inside the character.
+    let unit_start = text.char_indices().next_back()?.0;
+    let (number, unit) = text.split_at(unit_start);
     let shift = match unit {
         "b" => 0,
         "k" => 10,
@@ -263,6 +266,10 @@ mod tests {
         assert_eq!(parse_size("3k"), Some(3 * 1024));
         assert_eq!(parse_size("2m"), Some(2 * 1024 * 1024));
         assert_eq!(parse_size("1x"), None);
+        assert_eq!(parse_size("5€"), None);
+        assert_eq!(parse_size("€"), None);
+        assert_eq!(parse_size("1ｋ"), None);
+        assert_eq!(parse_size(""), None);
         assert_eq!(parse_size(""), None);
         assert_eq!(parse_size("99999999999t"), None);
     }

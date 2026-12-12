@@ -14,9 +14,10 @@ use mitmora_runtime::{
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData as McpError,
-    Implementation, JsonObject, ListPromptsResult, ListResourcesResult, ListToolsResult,
-    PaginatedRequestParams, Prompt, Resource, ServerCapabilities, ServerConfig, Tool,
-    ToolAnnotations,
+    GetPromptRequestParams, GetPromptResponse, GetPromptResult, Implementation, JsonObject,
+    ListPromptsResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams, Prompt,
+    PromptMessage, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents, Role, ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Value, json};
@@ -50,6 +51,24 @@ impl MitmoraMcpHandler {
                     }),
                     &["format"],
                 ),
+            ),
+            ro_tool(
+                "export_with_plugin",
+                "Export flows with a plugin's `mitmora.exporter` (named `<plugin id>.<exporter \
+                 id>`); returns the text the exporter produced. Plugin exporters are listed by \
+                 `list_exporters`.",
+                schema_req(
+                    json!({
+                        "exporter": { "type": "string" },
+                        "flow_ids": { "type": "array", "items": { "type": "string" } }
+                    }),
+                    &["exporter", "flow_ids"],
+                ),
+            ),
+            ro_tool(
+                "list_exporters",
+                "List the export formats installed plugins add (`mitmora.exporter`).",
+                schema_obj(json!({})),
             ),
             ro_tool(
                 "list_flows",
@@ -253,7 +272,7 @@ impl MitmoraMcpHandler {
         // Expose plugin-contributed `mitmora.mcpTool` declarations (FR-PLUG-009).
         if let Ok(exts) = self.runtime.extensions("mitmora.mcpTool") {
             for (plugin_id, ext) in exts {
-                let is_ro = ext.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
+                let is_ro = self.plugin_tool_is_read_only(&plugin_id, &ext);
                 if self.read_only && !is_ro {
                     continue;
                 }
@@ -284,6 +303,56 @@ impl MitmoraMcpHandler {
         }
 
         tools
+    }
+
+    /// Whether a plugin tool may run in a read-only session. The plugin's own `readOnly`
+    /// claim is not enough: it must say so explicitly, and its permissions must
+    /// leave it no way to change flows, its storage or the outside world.
+    fn plugin_tool_is_read_only(
+        &self,
+        plugin_id: &mitmora_runtime::PluginId,
+        ext: &JsonObject,
+    ) -> bool {
+        ext.get("readOnly").and_then(Value::as_bool) == Some(true)
+            && self.plugin_is_side_effect_free(plugin_id)
+    }
+
+    /// Whether the plugin's permissions leave it no way to change flows, its storage or the
+    /// outside world, so calling it cannot have side effects.
+    fn plugin_is_side_effect_free(&self, plugin_id: &mitmora_runtime::PluginId) -> bool {
+        self.runtime
+            .plugins()
+            .into_iter()
+            .find(|plugin| &plugin.id == plugin_id)
+            .is_some_and(|plugin| {
+                let permissions = &plugin.permissions;
+                permissions.flows != mitmora_runtime::FlowAccess::Write
+                    && !permissions.storage
+                    && permissions.fetch.is_empty()
+            })
+    }
+
+    /// Finds the plugin contribution of `point` whose public name is `name`
+    /// (`<plugin id>.<name>`), with the handler id to call.
+    fn plugin_contribution(
+        &self,
+        point: &str,
+        key: &str,
+        name: &str,
+    ) -> Option<(mitmora_runtime::PluginId, String)> {
+        let exts = self.runtime.extensions(point).ok()?;
+        exts.into_iter().find_map(|(plugin_id, ext)| {
+            let public = ext.get(key).and_then(Value::as_str)?;
+            let full = if key == "uri" {
+                public.to_owned()
+            } else {
+                format!("{plugin_id}.{public}")
+            };
+            (full == name).then(|| {
+                let handler = ext.get("id").and_then(Value::as_str).unwrap_or(public);
+                (plugin_id, handler.to_owned())
+            })
+        })
     }
 
     async fn dispatch(&self, name: &str, args: Value) -> Result<Value, ServiceError> {
@@ -320,6 +389,65 @@ impl MitmoraMcpHandler {
                     .map_err(|error| {
                         ServiceError::new("flow_file_task_failed", error.to_string())
                     })?
+            }
+            "list_exporters" => {
+                let exporters: Vec<Value> = self
+                    .runtime
+                    .extensions("mitmora.exporter")
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(plugin_id, ext)| {
+                        let id = ext.get("id").and_then(Value::as_str)?;
+                        Some(json!({
+                            "exporter": format!("{plugin_id}.{id}"),
+                            "name": ext.get("name").cloned().unwrap_or(Value::Null),
+                            "description": ext.get("description").cloned().unwrap_or(Value::Null),
+                        }))
+                    })
+                    .collect();
+                Ok(json!({ "exporters": exporters }))
+            }
+            "export_with_plugin" => {
+                let exporter = req_str(&args, "exporter")?;
+                let Some((plugin_id, handler)) =
+                    self.plugin_contribution("mitmora.exporter", "id", exporter)
+                else {
+                    return Err(ServiceError::new(
+                        "invalid_params",
+                        format!("unknown exporter `{exporter}`"),
+                    ));
+                };
+                if self.read_only && !self.plugin_is_side_effect_free(&plugin_id) {
+                    return Err(ServiceError::new(
+                        "read_only_mode",
+                        format!("exporter `{exporter}` is disabled in read-only mode"),
+                    ));
+                }
+                let ids: Vec<String> = args
+                    .get("flow_ids")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| invalid("flow_ids", "must be an array of flow IDs"))?
+                    .iter()
+                    .map(|id| {
+                        id.as_str()
+                            .filter(|id| id.parse::<FlowId>().is_ok())
+                            .map(str::to_owned)
+                            .ok_or_else(|| invalid("flow_ids", "must contain valid flow IDs"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                let output = self
+                    .runtime
+                    .call_plugin_extension(
+                        &plugin_id,
+                        "exporter",
+                        &handler,
+                        &json!({ "flowIds": ids }),
+                    )
+                    .await?;
+                let text = output.as_str().ok_or_else(|| {
+                    ServiceError::new("plugin_script_error", "exporter must return a string")
+                })?;
+                Ok(json!({ "text": text }))
             }
             "list_flows" => {
                 let filter = args.get("filter").and_then(Value::as_str);
@@ -480,9 +608,15 @@ impl MitmoraMcpHandler {
                         ServiceError::new("invalid_params", "`values` must be an array of strings")
                     })?
                     .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect();
+                    .map(|value| {
+                        value.as_str().map(str::to_owned).ok_or_else(|| {
+                            ServiceError::new(
+                                "invalid_params",
+                                format!("`values` must contain only strings, got {value}"),
+                            )
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
                 // Always enforce FR-MCP-004 restrictions on MCP calls.
                 let updated = self.runtime.set_option(opt_name, values, true)?;
                 to_json_value(updated)
@@ -498,8 +632,7 @@ impl MitmoraMcpHandler {
                             continue;
                         };
                         if format!("{plugin_id}.{tool_name}") == other {
-                            let is_ro =
-                                ext.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
+                            let is_ro = self.plugin_tool_is_read_only(&plugin_id, &ext);
                             if self.read_only && !is_ro {
                                 return Err(ServiceError::new(
                                     "read_only_mode",
@@ -613,6 +746,121 @@ impl ServerHandler for MitmoraMcpHandler {
             ..Default::default()
         })
     }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        let Some((plugin_id, handler)) =
+            self.plugin_contribution("mitmora.mcpPrompt", "name", &request.name)
+        else {
+            return Err(McpError::invalid_params(
+                format!("unknown prompt `{}`", request.name),
+                None,
+            ));
+        };
+        if self.read_only && !self.plugin_is_side_effect_free(&plugin_id) {
+            return Err(McpError::invalid_params(
+                format!("prompt `{}` is disabled in read-only mode", request.name),
+                None,
+            ));
+        }
+        let args = Value::Object(request.arguments.unwrap_or_default());
+        let output = self
+            .runtime
+            .call_plugin_extension(&plugin_id, "mcpPrompt", &handler, &args)
+            .await
+            .map_err(|err| McpError::internal_error(err.message, None))?;
+        prompt_result(output)
+            .map(GetPromptResponse::from)
+            .map_err(|message| McpError::internal_error(message, None))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        let Some((plugin_id, handler)) =
+            self.plugin_contribution("mitmora.mcpResource", "uri", &request.uri)
+        else {
+            return Err(McpError::resource_not_found(
+                format!("unknown resource `{}`", request.uri),
+                None,
+            ));
+        };
+        if self.read_only && !self.plugin_is_side_effect_free(&plugin_id) {
+            return Err(McpError::invalid_params(
+                format!("resource `{}` is disabled in read-only mode", request.uri),
+                None,
+            ));
+        }
+        let args = json!({ "uri": request.uri });
+        let output = self
+            .runtime
+            .call_plugin_extension(&plugin_id, "mcpResource", &handler, &args)
+            .await
+            .map_err(|err| McpError::internal_error(err.message, None))?;
+        resource_result(&request.uri, output)
+            .map(ReadResourceResponse::from)
+            .map_err(|message| McpError::internal_error(message, None))
+    }
+}
+
+/// A plugin prompt handler returns a string (one user message) or
+/// `{ description?, messages: [{ role: "user" | "assistant", text }] }`.
+fn prompt_result(output: Value) -> Result<GetPromptResult, String> {
+    if let Some(text) = output.as_str() {
+        return Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+            Role::User,
+            text,
+        )]));
+    }
+    let messages = output
+        .get("messages")
+        .and_then(Value::as_array)
+        .ok_or("prompt handler must return a string or `{ messages: [...] }`")?
+        .iter()
+        .map(|message| {
+            let role = match message.get("role").and_then(Value::as_str) {
+                Some("assistant") => Role::Assistant,
+                Some("user") | None => Role::User,
+                Some(other) => return Err(format!("unknown prompt role `{other}`")),
+            };
+            let text = message
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("every prompt message needs a `text` string")?;
+            Ok(PromptMessage::new_text(role, text))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let result = GetPromptResult::new(messages);
+    Ok(match output.get("description").and_then(Value::as_str) {
+        Some(description) => result.with_description(description),
+        None => result,
+    })
+}
+
+/// A plugin resource handler returns the text, or `{ text, mimeType? }`.
+fn resource_result(uri: &str, output: Value) -> Result<ReadResourceResult, String> {
+    let (text, mime) = match &output {
+        Value::String(text) => (text.clone(), None),
+        Value::Object(map) => (
+            map.get("text")
+                .and_then(Value::as_str)
+                .ok_or("resource handler must return a string or `{ text }`")?
+                .to_owned(),
+            map.get("mimeType").and_then(Value::as_str),
+        ),
+        _ => return Err("resource handler must return a string or `{ text }`".to_owned()),
+    };
+    let contents = ResourceContents::text(text, uri);
+    let contents = match mime {
+        Some(mime) => contents.with_mime_type(mime),
+        None => contents,
+    };
+    Ok(ReadResourceResult::new(vec![contents]))
 }
 
 fn ro_tool(name: &'static str, description: &'static str, schema: JsonObject) -> Tool {
@@ -740,49 +988,85 @@ impl Write for FlowFileBuffer {
     }
 }
 
+/// Parses a `patch` argument. Every field present must have the documented type and range;
+/// anything else is rejected as `invalid_params` naming the field.
 fn parse_patch(value: Option<&Value>) -> Result<FlowPatch, ServiceError> {
     let value =
         value.ok_or_else(|| ServiceError::new("invalid_params", "missing `patch` object"))?;
-    let parse_msg = |obj: &Value| -> MessagePatch {
-        let headers = obj.get("headers").and_then(Value::as_array).map(|items| {
+    if !value.is_object() {
+        return Err(invalid("patch", "must be an object"));
+    }
+    let request = value
+        .get("request")
+        .map(|obj| parse_message(obj, "patch.request"))
+        .transpose()?;
+    let response = value
+        .get("response")
+        .map(|obj| parse_message(obj, "patch.response"))
+        .transpose()?;
+    Ok(FlowPatch {
+        request,
+        response,
+        marked: opt_string(value, "marked", "patch")?,
+        comment: opt_string(value, "comment", "patch")?,
+    })
+}
+
+fn invalid(field: &str, problem: &str) -> ServiceError {
+    ServiceError::new("invalid_params", format!("`{field}` {problem}"))
+}
+
+fn opt_string(obj: &Value, key: &str, parent: &str) -> Result<Option<String>, ServiceError> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(invalid(&format!("{parent}.{key}"), "must be a string")),
+    }
+}
+
+fn parse_message(obj: &Value, path: &str) -> Result<MessagePatch, ServiceError> {
+    if !obj.is_object() {
+        return Err(invalid(path, "must be an object"));
+    }
+    let headers = match obj.get("headers") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => Some(
             items
                 .iter()
-                .filter_map(|pair| {
-                    let arr = pair.as_array()?;
-                    Some((
-                        arr.first()?.as_str()?.to_owned(),
-                        arr.get(1)?.as_str()?.to_owned(),
-                    ))
+                .enumerate()
+                .map(|(index, pair)| match pair.as_array().map(Vec::as_slice) {
+                    Some([Value::String(name), Value::String(value)]) if !name.is_empty() => {
+                        Ok((name.clone(), value.clone()))
+                    }
+                    _ => Err(invalid(
+                        &format!("{path}.headers[{index}]"),
+                        "must be a [name, value] pair of strings",
+                    )),
                 })
-                .collect()
-        });
-        let body = obj
-            .get("body")
-            .and_then(Value::as_str)
-            .map(|s| s.as_bytes().to_vec());
-        MessagePatch {
-            method: obj.get("method").and_then(Value::as_str).map(str::to_owned),
-            url: obj.get("url").and_then(Value::as_str).map(str::to_owned),
-            status_code: obj
-                .get("status_code")
-                .and_then(Value::as_u64)
-                .and_then(|n| u16::try_from(n).ok()),
-            reason: obj.get("reason").and_then(Value::as_str).map(str::to_owned),
-            headers,
-            body,
-        }
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Some(_) => return Err(invalid(&format!("{path}.headers"), "must be an array")),
     };
-    Ok(FlowPatch {
-        request: value.get("request").map(parse_msg),
-        response: value.get("response").map(parse_msg),
-        marked: value
-            .get("marked")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        comment: value
-            .get("comment")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+    let status_code = match obj.get("status_code") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|code| u16::try_from(code).ok())
+                .filter(|code| (100..=999).contains(code))
+                .ok_or_else(|| {
+                    invalid(&format!("{path}.status_code"), "must be an integer 100-999")
+                })?,
+        ),
+    };
+    Ok(MessagePatch {
+        method: opt_string(obj, "method", path)?,
+        url: opt_string(obj, "url", path)?,
+        status_code,
+        reason: opt_string(obj, "reason", path)?,
+        headers,
+        body: opt_string(obj, "body", path)?.map(String::into_bytes),
+        decoded_body: None,
     })
 }
 

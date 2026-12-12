@@ -84,7 +84,11 @@ pub trait SystemService: Send + Sync {
     fn ui_preferences(&self) -> serde_json::Value;
 
     /// Replaces the saved desktop UI preferences.
-    fn set_ui_preferences(&self, preferences: serde_json::Value);
+    /// Fails, keeping the preferences in effect, when they cannot be written to disk.
+    fn set_ui_preferences(&self, preferences: serde_json::Value) -> Result<(), ServiceError>;
+
+    /// Why the settings file is behind the settings in effect (a failed save), if it is.
+    fn settings_save_error(&self) -> Option<String>;
 
     /// PEM-encoded CA certificate for client installation.
     fn ca_certificate_pem(&self) -> String;

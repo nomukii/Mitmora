@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::SocketAddr;
@@ -354,4 +359,116 @@ async fn packed_archive_installs_and_dynamically_replaces_live_hooks() {
     );
 
     let _ = fs::remove_dir_all(&base);
+}
+
+fn script_plugin(
+    dir: &std::path::Path,
+    id: &str,
+    depends: &str,
+    source: &str,
+) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::write(
+        dir.join("plugin.json"),
+        format!(
+            r#"{{"id": "{id}", "name": "{id}", "version": "1.0.0",
+                "compatibility": {{"apiVersion": "^1"}}, "main": "main.js",
+                "depends": [{depends}]}}"#
+        ),
+    )?;
+    fs::write(dir.join("main.js"), source)
+}
+
+#[test]
+fn a_script_that_fails_to_start_stops_the_plugins_requiring_it() {
+    let base = temp_dir("init-failure");
+    script_plugin(
+        &base.join("a"),
+        "org.example.lib",
+        "",
+        "throw new Error('boom');",
+    )
+    .unwrap();
+    script_plugin(
+        &base.join("b"),
+        "org.example.app",
+        r#"{"id": "org.example.lib"}"#,
+        "",
+    )
+    .unwrap();
+    script_plugin(
+        &base.join("c"),
+        "org.example.extra",
+        r#"{"id": "org.example.lib", "optional": true}"#,
+        "",
+    )
+    .unwrap();
+    let host = PluginHost::builder().scan_dir(base.clone()).build();
+    let status = |id: &str| host.plugin(&id.parse().unwrap()).unwrap().status().clone();
+
+    assert!(matches!(status("org.example.lib"), PluginStatus::Failed(_)));
+    let app = status("org.example.app");
+    assert!(
+        matches!(&app, PluginStatus::Failed(reason) if reason.to_string().contains("org.example.lib")),
+        "{app:?}"
+    );
+    assert_eq!(status("org.example.extra"), PluginStatus::Loaded);
+    let loaded: Vec<_> = host
+        .loaded()
+        .map(|p| p.descriptor().id().to_string())
+        .collect();
+    assert_eq!(loaded, ["org.example.extra"]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queued_flow_hooks_share_one_budget_instead_of_waiting_in_turn() {
+    let dir = temp_dir("script-queue");
+    fs::write(
+        dir.join("plugin.json"),
+        r#"{"id": "org.example.slow", "name": "Slow", "version": "1.0.0",
+            "compatibility": {"apiVersion": "^1"}, "main": "main.js",
+            "permissions": {"flows": "write"},
+            "extensions": {"mitmora.flowHook": [
+                {"id": "slow", "hooks": ["request"], "match": "~all"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.js"),
+        r#"mitmora.onFlowHook("slow", () => { while (true) {} });"#,
+    )
+    .unwrap();
+    let host = Arc::new(
+        PluginHost::builder()
+            .external_dir(dir.clone())
+            .script_limits(ScriptLimits {
+                call_timeout: Duration::from_millis(200),
+                max_consecutive_failures: 100,
+                ..ScriptLimits::default()
+            })
+            .build(),
+    );
+    let started = std::time::Instant::now();
+    let calls: Vec<_> = (0..4)
+        .map(|_| {
+            let host = Arc::clone(&host);
+            tokio::spawn(async move {
+                let mut flow = sample_http_flow("any.local", "/");
+                host.flow_hooks().request(&mut flow).await;
+                flow.request.host
+            })
+        })
+        .collect();
+    for call in calls {
+        assert_eq!(
+            call.await.unwrap(),
+            "any.local",
+            "a timed-out hook changes nothing"
+        );
+    }
+    // Waiting in turn would take 4 × 200 ms; with one end-to-end budget the last caller is
+    // released when the first budget runs out.
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(600), "{elapsed:?}");
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -129,7 +129,11 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
                 .margin(Margin::symmetric(8, 5))
                 .hint_text(vm.i18n.t("intercept-filter")),
         );
-        if resp.lost_focus() || resp.changed() {
+        // Typing only checks the expression; Enter applies it.
+        if resp.changed() {
+            vm.check_intercept_filter();
+        }
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             vm.apply_intercept_filter();
         }
         if let Some(err) = &vm.intercept_error {
@@ -184,6 +188,8 @@ fn show_more_menu(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 .size(11.5)
                 .color(tokens.text_muted),
         );
+        crate::views::plugin_actions::menu(ui, vm);
+        crate::views::plugin_columns::menu(ui, vm);
     });
 }
 

@@ -97,3 +97,33 @@ async fn stored_flows_are_replayed_without_interception() {
     );
     proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn dropping_an_unpolled_replay_settles_the_flow_and_releases_the_claim() {
+    let port = counting_server().await;
+    let runtime = Runtime::build(RuntimeConfig {
+        options: Options {
+            listen_port: Some(0),
+            ..Options::default()
+        },
+        ..RuntimeConfig::default()
+    })
+    .unwrap();
+    let proxy = runtime.start().await.unwrap();
+    let mut client = TcpStream::connect(proxy.local_addr()).await.unwrap();
+    let request = format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: x\r\n\r\n");
+    client.write_all(request.as_bytes()).await.unwrap();
+    let id = finished(&runtime).await;
+
+    let replay = runtime.replay(id).unwrap();
+    assert!(stored(&runtime, id).live);
+    drop(replay);
+    let settled = stored(&runtime, id);
+    assert!(!settled.live, "a cancelled replay must not stay live");
+    assert!(settled.error.is_some());
+
+    // The claim is released: the flow can be replayed again and completes.
+    let replayed = runtime.replay(id).unwrap().await;
+    assert!(replayed.response.is_some());
+    proxy.shutdown().await;
+}

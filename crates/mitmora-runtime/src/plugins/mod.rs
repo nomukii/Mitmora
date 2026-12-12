@@ -159,6 +159,10 @@ pub(crate) struct PluginManager {
     callbacks: ScriptHostCallbacks,
     state: Mutex<MutableState>,
     host: RwLock<Arc<PluginHost>>,
+    /// Held while plugins change on disk and while the host is rebuilt, so two reloads (or an
+    /// install and a reload) never interleave and an older snapshot cannot replace a newer
+    /// one.
+    changes: Mutex<()>,
 }
 
 impl PluginManager {
@@ -217,6 +221,7 @@ impl PluginManager {
             callbacks,
             state: Mutex::new(state),
             host: RwLock::new(Arc::new(host)),
+            changes: Mutex::new(()),
         }
     }
 
@@ -232,6 +237,17 @@ impl PluginManager {
 
     /// Rebuilds the plugin host from disk and swaps flow hooks & rules atomically.
     pub(crate) fn reload(&self) {
+        let changes = self.lock_changes();
+        self.reload_locked(&changes);
+    }
+
+    fn lock_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Rebuilds the host; the caller holds [`PluginManager::lock_changes`], so the state read
+    /// here is the newest and the host published is built from it.
+    fn reload_locked(&self, _changes: &std::sync::MutexGuard<'_, ()>) {
         let state_snapshot = {
             let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             MutableState {
@@ -369,11 +385,13 @@ impl PluginManager {
 
     pub(crate) fn install_archive(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
         let dir = self.require_plugins_dir()?;
+        let changes = self.lock_changes();
         let trust = self.install_trust(path)?;
         let installed = install_from_archive(path, dir, trust)
             .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
         let id = installed.descriptor.id().clone();
-        self.reload();
+        self.reload_locked(&changes);
+        drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         self.summaries()
             .into_iter()
@@ -385,10 +403,12 @@ impl PluginManager {
 
     pub(crate) fn install_dir(&self, path: &Path) -> Result<PluginSummary, ServiceError> {
         let dir = self.require_plugins_dir()?;
+        let changes = self.lock_changes();
         let installed = install_from_dir(path, dir)
             .map_err(|e| ServiceError::new("plugin_install_failed", e.to_string()))?;
         let id = installed.descriptor.id().clone();
-        self.reload();
+        self.reload_locked(&changes);
+        drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         self.summaries()
             .into_iter()
@@ -428,6 +448,7 @@ impl PluginManager {
             ));
         }
         let dir = self.require_plugins_dir()?;
+        let changes = self.lock_changes();
         let removed = uninstall_plugin(id, dir, self.data_dir.as_deref())
             .map_err(|e| ServiceError::new("plugin_uninstall_failed", e.to_string()))?;
         {
@@ -435,7 +456,8 @@ impl PluginManager {
             guard.disabled.remove(id);
             guard.order.retain(|x| x != id);
         }
-        self.reload();
+        self.reload_locked(&changes);
+        drop(changes);
         self.bus.publish(BusEvent::PluginChanged { id: id.clone() });
         Ok(removed)
     }

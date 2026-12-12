@@ -99,6 +99,8 @@ pub(crate) struct SystemFixture {
     pub runtime: Arc<Runtime>,
     pub proxy: FakeProxy,
     pub scratch: ScratchDir,
+    /// Runs the regular proxy listener the system proxy points at.
+    pub tokio: tokio::runtime::Runtime,
 }
 
 /// The OS proxy that was active before Mitmora (e.g. a VPN client).
@@ -127,9 +129,21 @@ pub(crate) fn system_fixture(prior: SystemProxySnapshot, first_run: bool) -> Sys
         ..RuntimeConfig::default()
     })
     .unwrap();
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio
+        .block_on(mitmora_runtime::ModeService::start_mode(
+            &runtime,
+            "regular@127.0.0.1:0",
+        ))
+        .unwrap();
     SystemFixture {
         runtime: Arc::new(runtime),
         proxy,
         scratch,
+        tokio,
     }
 }

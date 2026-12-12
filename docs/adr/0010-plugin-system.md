@@ -1,4 +1,4 @@
-# ADR-0010 插件系统：参考 IntelliJ 平台的扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件
+# ADR-0010 插件系统与扩展点
 
 - 状态：已接受
 - 日期：2026-12-09
@@ -6,34 +6,26 @@
 
 ## 背景
 
-维护者希望 Mitmora 有一个足够强大的插件系统，参考 IntelliJ IDEA：
-
-- MCP 这类功能做成内置插件；
-- 用户可以自己写插件分享给别人，别人安装后就能生效，例如“自动拦截并替换某个域名的接口返回”；
-- 插件能改功能（流量处理），也能改界面；
-- 语言包等也以插件形式提供。
-
-原需求里只有一条 P2 的“脚本扩展”（FR-RULE-008），不够用。IntelliJ 平台的插件模型经过十多年验证：
-核心只定义**扩展点**，几乎所有功能（包括 IDE 自带的语言支持、语言包、主题、快捷键方案）都是挂在扩展点上的
-**扩展**，由插件描述文件声明；插件之间可以依赖，也可以互相扩展。Mitmora 沿用这套思路。
+Mitmora 通过插件扩展流量处理、桌面界面、语言包和主题。MCP 等功能随应用以内置插件提供，
+外部插件可打包分享。插件在描述文件中按需声明扩展点、依赖和权限。
 
 ## 决策
 
-### 1. 核心概念（对照 IntelliJ）
+### 1. 核心概念
 
-| Mitmora | IntelliJ 对应物 | 说明 |
-| --- | --- | --- |
-| 插件描述文件 `plugin.json` | `plugin.xml` | id、名称、版本、作者、说明、图标、兼容范围、依赖、扩展、动作、权限 |
-| 扩展点（Extension Point） | `<extensionPoints>` | 有名字和 schema 的“插槽”，核心定义一批，插件也可以定义自己的 |
-| 扩展（Extension） | `<extensions>` | 插件往某个扩展点里放的实现：声明式数据，或指向插件代码里的实现 |
-| 动作（Action）与动作组 | `AnAction` / `<group>` | 统一注册，放进菜单、工具栏、右键菜单；可绑定快捷键；可被全局动作搜索找到 |
-| 消息总线主题（Topic） | Message Bus | 插件订阅事件：流量新增/更新、选项变化、模式启停、插件启停等 |
-| 插件服务（Service） | Service | 插件向依赖它的插件导出 API 对象 |
-| 依赖 `depends` | `<depends>`（含 optional） | 必选依赖缺失则不加载；可选依赖存在时才激活相应扩展 |
-| 兼容范围 `compatibility` | `since-build`/`until-build` | 按插件 API 版本判断能否加载 |
-| 内置插件（bundled） | bundled plugins | 随程序发布、可禁用 |
-| 动态插件 | dynamic plugins | 安装、卸载、启用、禁用都不需要重启 |
-| 插件仓库 | Marketplace / 自定义仓库 | 官方仓库 + 用户添加的仓库 URL（JSON 索引）；检查更新需用户开启（NFR-SEC-006） |
+| 概念 | 说明 |
+| --- | --- |
+| 插件描述文件 `plugin.json` | 记录 ID、版本、作者、资源、兼容范围、依赖、扩展、动作和权限 |
+| 扩展点 | 定义带名称的数据或回调契约，宿主和插件均可声明 |
+| 扩展 | 向扩展点提供资源、声明式数据或代码回调 |
+| 动作与动作组 | 一次注册，可放入菜单、工具栏和右键菜单，也可在全局动作搜索中查找 |
+| 消息总线 | 插件可订阅流量、选项、模式和插件状态变化 |
+| 插件服务 | 插件向依赖它的插件提供 API |
+| 依赖 `depends` | 必选依赖决定是否加载，可选依赖决定相应扩展是否启用 |
+| 兼容范围 `compatibility` | 按宿主的插件 API 版本判断能否加载 |
+| 内置插件 | 随程序发布，可在插件页面启用或禁用 |
+| 外部插件 | 支持在应用运行期间安装、卸载、启用或禁用 |
+| 插件仓库 | 应用通过官方或用户添加的 JSON 索引查询版本和安装包 |
 
 ### 2. 插件的三种形态，一个模型
 
@@ -64,13 +56,32 @@
 界面：
 
 - `mitmora.action` + 动作组（`MainToolbar`、`MainMenu.*`、`FlowContextMenu`、`FlowDetailToolbar` 等）。
-- `mitmora.toolWindow`：侧边/底部工具窗口；`mitmora.flowDetailTab`：详情标签页；`mitmora.flowColumn`：列表列；
+- `mitmora.toolWindow`：独立工具页，入口在左侧「插件」下方；`mitmora.flowDetailTab`：详情标签页；`mitmora.flowColumn`：列表列；
   `mitmora.statusBarWidget`：状态栏项；`mitmora.settingsPage`：设置页；`mitmora.notificationGroup`：通知。
 - 界面由宿主提供的组件声明式组合（文本/Markdown、表格、表单、按钮、代码编辑器、键值列表、树、图表等，持续扩充），
   插件推送视图数据、接收事件回调，由 `mitmora-ui` 按当前主题渲染。插件**不能**直接调用 egui 绘制。
 - `mitmora.locale`：语言包（Fluent `.ftl` 资源），覆盖核心和各插件的文案；插件自己的文案也用它提供多语言。
 - `mitmora.theme`：主题（配色、圆角、间距、字体等设计令牌的 JSON）。
 - `mitmora.keymap`：快捷键方案。
+
+脚本插件按需声明扩展。要添加独立工具，在 `extensions["mitmora.toolWindow"]` 中写入
+`{ "id": "report", "title": "报告", "icon": "chart" }`，并用 `mitmora.onUiRender("report", handler)`
+返回声明式界面。宿主在打开工具时调用渲染函数，并传入 `toolWindowId`、所选 `flowIds` 和 `locale`。
+标题可使用 Fluent 键，图标可省略。工具页在打开时快照所选流量。插件按自己的用途声明以下能力。
+
+- 动作可加入 `FlowContextMenu`、`FlowDetailToolbar`、`MainToolbar`，也可用 Ctrl+Shift+P 搜索。
+  声明 `requiresSelection` 可在没有选中流量时禁用动作。`onAction` 返回通知、复制、保存文件，或导航到原始流量、
+  应用流量筛选及打开本插件的工具页。
+- `mitmora.settingsPage` 从已安装插件的详情打开，以 `settingsPageId` 调用同一个 `onUiRender`。
+  `form` 将文本、下拉选项和复选框的值按字段 ID 提交，`actionTable` 将所点行的值放在 `values.row`。
+  配置持久化使用声明了 `storage` 权限的插件私有存储。
+- `mitmora.flowColumn` 通过 `onFlowColumn` 批量计算字符串，列头和「更多 → 插件列」均可按值筛选。
+  宿主在后台计算，只为可见行或待筛选行取值。
+- SSE 和 NDJSON 响应从响应头之后开始转发。宿主在流打开期间提供最多 64 KiB 的包体前缀，
+  内容视图和声明 `live: true` 的详情标签页可用同一份快照。
+- 动作可返回 `job`，宿主在后台逐项运行 `onJobStep`。状态栏的「后台任务」显示进度及已处理结果，
+  支持取消。任务跨页面继续运行，每项使用既有的脚本时间预算，最多 500 项。成功时可调用 `onJobFinish`，
+  传入按顺序聚合、总计最多 8 MiB 的结果值。
 
 集成：
 

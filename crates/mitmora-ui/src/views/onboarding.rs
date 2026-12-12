@@ -49,7 +49,7 @@ pub(crate) fn show_onboarding(ctx: &egui::Context, vm: &mut AppViewModel, tokens
         .inner_margin(Margin::same(CARD_PADDING));
     let response = egui::Modal::new(Id::new("mitmora_onboarding"))
         .frame(frame)
-        .backdrop_color(egui::Color32::from_black_alpha(110))
+        .backdrop_color(tokens.shadow(110))
         .show(ctx, |ui| {
             let inner = width - padding * 2.0;
             ui.set_width(inner);

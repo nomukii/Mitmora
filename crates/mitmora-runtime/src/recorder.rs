@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use mitmora_model::{Flow, HttpFlow, TcpFlow};
+use mitmora_model::{Body, Flow, HttpFlow, TcpFlow};
 use mitmora_plugins::{BusEvent, MessageBus};
 use mitmora_proxy::{Addon, TlsFailedData};
 use mitmora_store::{FlowStore, StoreEvent};
@@ -144,6 +144,15 @@ impl Addon for StoreRecorder {
     /// still arriving, not only once it is complete.
     async fn response_headers(&self, flow: &mut HttpFlow) {
         self.record(Flow::Http(flow.clone()), false);
+    }
+
+    fn response_body_progress(&self, flow: &HttpFlow, body: Body) {
+        let mut snapshot = flow.clone();
+        if let Some(response) = &mut snapshot.response {
+            response.stream = true;
+            response.body = body;
+        }
+        self.record(Flow::Http(snapshot), false);
     }
 
     async fn response(&self, flow: &mut HttpFlow) {

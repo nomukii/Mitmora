@@ -5,11 +5,12 @@
 //! many flows does not flood their servers. Unlike mitmproxy there is no global queue task: a
 //! replay is a future the caller runs, and the futures take turns.
 
+use std::collections::HashSet;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mitmora_model::{Flow, FlowId, HttpFlow};
+use mitmora_model::{Flow, FlowError, FlowId, HttpFlow};
 use mitmora_proxy::Proxy;
 use mitmora_store::FlowStore;
 use tokio::sync::Mutex;
@@ -45,6 +46,9 @@ pub(crate) struct Replayer {
     store: Arc<FlowStore>,
     /// Held by the replay that is running; fair, so replays run in the order they start.
     turn: Arc<Mutex<()>>,
+    /// Flows with a replay claimed but not settled. Checking and claiming happen under this
+    /// lock, so two callers cannot both start a replay from the same snapshot.
+    claims: Arc<std::sync::Mutex<HashSet<FlowId>>>,
 }
 
 impl Replayer {
@@ -53,6 +57,7 @@ impl Replayer {
             proxy,
             store,
             turn: Arc::default(),
+            claims: Arc::default(),
         }
     }
 
@@ -62,6 +67,10 @@ impl Replayer {
         &self,
         id: FlowId,
     ) -> Result<impl Future<Output = HttpFlow> + Send + 'static, ReplayError> {
+        let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        if claims.contains(&id) {
+            return Err(ReplayError::Live);
+        }
         let stored = self.store.get(id).ok_or(ReplayError::NotFound)?;
         let Flow::Http(flow) = stored.as_ref() else {
             return Err(ReplayError::NotHttp);
@@ -69,13 +78,61 @@ impl Replayer {
         check(flow)?;
         let mut flow = flow.clone();
         flow.start_replay(now());
+        claims.insert(id);
         self.store.upsert(Flow::Http(flow.clone()));
+        drop(claims);
+        let claim = Claim {
+            id,
+            store: Arc::clone(&self.store),
+            claims: Arc::clone(&self.claims),
+            settled: false,
+        };
         let (proxy, turn) = (self.proxy.clone(), Arc::clone(&self.turn));
         Ok(async move {
+            // Move the whole guard in, not just the field (edition 2024 disjoint captures).
+            let mut claim = claim;
             let _turn = turn.lock().await;
-            proxy.replay(flow).await
+            let finished = proxy.replay(flow).await;
+            claim.settled = true;
+            finished
         })
     }
+}
+
+/// A started replay. Dropping it before the replay finished (the future was cancelled or never
+/// polled) settles the stored flow as failed instead of leaving it live forever.
+struct Claim {
+    id: FlowId,
+    store: Arc<FlowStore>,
+    claims: Arc<std::sync::Mutex<HashSet<FlowId>>>,
+    settled: bool,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.store.mutate(self.id, |flow| {
+                if let Flow::Http(http) = flow
+                    && http.live
+                {
+                    http.live = false;
+                    http.error = Some(FlowError {
+                        msg: "Replay cancelled.".to_owned(),
+                        timestamp: now(),
+                    });
+                }
+            });
+        }
+        self.claims
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
+}
+
+/// Checks whether a (possibly edited) flow can be replayed, without starting anything.
+pub(crate) fn check_replayable(flow: &HttpFlow) -> Result<(), ReplayError> {
+    check(flow)
 }
 
 fn check(flow: &HttpFlow) -> Result<(), ReplayError> {

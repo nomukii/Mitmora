@@ -4,6 +4,9 @@
 //! Behaviour ported from mitmproxy `addons/intercept.py` (v12.2.3, MIT) for requests and
 //! responses. The engine holds intercepted flows until its `FlowControl` resumes or kills
 //! them.
+//!
+//! Unlike mitmproxy, a request or response whose body was streamed is not intercepted: its
+//! hook runs after the bytes were forwarded, so editing or dropping it would have no effect.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock};
@@ -70,10 +73,20 @@ impl Addon for Intercept {
     }
 
     async fn request(&self, flow: &mut HttpFlow) {
-        self.process(flow);
+        // A streamed body is on its way to the server already: holding the flow now could not
+        // stop or edit it, so the flow is not offered for editing.
+        if !flow.request.stream {
+            self.process(flow);
+        }
     }
 
     async fn response(&self, flow: &mut HttpFlow) {
-        self.process(flow);
+        if !flow
+            .response
+            .as_ref()
+            .is_some_and(|response| response.stream)
+        {
+            self.process(flow);
+        }
     }
 }

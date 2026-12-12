@@ -46,6 +46,9 @@ pub(crate) struct SettingsFile {
     /// `None` keeps settings in memory only (CLI, tests).
     path: Option<PathBuf>,
     current: Mutex<Settings>,
+    /// The error of the last save, while the file is behind the settings in memory. The next
+    /// update writes again even if it changes nothing.
+    unsaved: Mutex<Option<String>>,
 }
 
 impl SettingsFile {
@@ -55,6 +58,7 @@ impl SettingsFile {
         Self {
             path,
             current: Mutex::new(current),
+            unsaved: Mutex::new(None),
         }
     }
 
@@ -66,19 +70,40 @@ impl SettingsFile {
             .clone()
     }
 
-    /// Applies `change` and saves the file when anything changed.
-    pub(crate) fn update(&self, change: impl FnOnce(&mut Settings)) {
+    /// Applies `change` and saves the file when anything changed, or when an earlier save
+    /// failed. The change stays in effect either way; a failed save is returned (and kept for
+    /// [`SettingsFile::save_error`]) so the caller can tell the user.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
         let saved = {
             let mut guard = self.current.lock().unwrap_or_else(PoisonError::into_inner);
             let before = guard.clone();
             change(&mut guard);
-            (*guard != before).then(|| guard.clone())
+            (*guard != before || unsaved.is_some()).then(|| guard.clone())
         };
-        if let (Some(settings), Some(path)) = (saved, &self.path)
-            && let Err(error) = write(path, &settings)
-        {
-            tracing::warn!(%error, path = %path.display(), "cannot save settings");
+        let (Some(settings), Some(path)) = (saved, &self.path) else {
+            return Ok(());
+        };
+        match write(path, &settings) {
+            Ok(()) => {
+                *unsaved = None;
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(%error, path = %path.display(), "cannot save settings");
+                let message = format!("cannot save settings to {}: {error}", path.display());
+                *unsaved = Some(message.clone());
+                Err(message)
+            }
         }
+    }
+
+    /// Why the settings file is behind the settings in effect, if it is.
+    pub(crate) fn save_error(&self) -> Option<String> {
+        self.unsaved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -150,7 +175,8 @@ mod tests {
                 .insert("listen_port".into(), vec!["9090".into()]);
             settings.plugins.repositories = vec!["https://plugins.mitmora.com/index.json".into()];
             settings.ui = serde_json::json!({ "theme": "dark" });
-        });
+        })
+        .unwrap();
         let reloaded = SettingsFile::load(Some(path)).snapshot();
         assert_eq!(reloaded, file.snapshot());
         assert_eq!(reloaded.ui["theme"], "dark");
@@ -160,7 +186,9 @@ mod tests {
     fn unchanged_settings_are_not_written() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        SettingsFile::load(Some(path.clone())).update(|_| {});
+        SettingsFile::load(Some(path.clone()))
+            .update(|_| {})
+            .unwrap();
         assert!(!path.exists());
     }
 
@@ -201,5 +229,32 @@ mod tests {
         let settings = SettingsFile::load(Some(path)).snapshot();
         assert_eq!(settings.plugins.repositories, ["file:///r.json"]);
         assert!(settings.options.is_empty() && settings.ui.is_null());
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_retried_once_writable_again() {
+        let dir = tempfile::tempdir().unwrap();
+        // The settings path is a directory for now, so writing it fails.
+        let path = dir.path().join("settings.json");
+        fs::create_dir_all(path.join("blocker")).unwrap();
+        let file = SettingsFile::load(Some(path.clone()));
+        let failed = file.update(|settings| settings.ui = serde_json::json!({ "theme": "dark" }));
+        assert!(failed.is_err());
+        assert!(file.save_error().is_some());
+        assert_eq!(
+            file.snapshot().ui["theme"],
+            "dark",
+            "the change stays in effect"
+        );
+
+        fs::remove_dir_all(&path).unwrap();
+        // Saving the same value again writes the file this time.
+        file.update(|settings| settings.ui = serde_json::json!({ "theme": "dark" }))
+            .unwrap();
+        assert!(file.save_error().is_none());
+        assert_eq!(
+            SettingsFile::load(Some(path)).snapshot().ui["theme"],
+            "dark"
+        );
     }
 }

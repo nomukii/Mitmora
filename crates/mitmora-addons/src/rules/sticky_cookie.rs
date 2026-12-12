@@ -10,7 +10,13 @@
 //!   algorithm;
 //! - a `Domain` attribute matches the domain and its subdomains, with or without a leading
 //!   dot (mitmproxy uses `http.cookiejar` rules, under which `Domain=mitmora.com` does not
-//!   match `www.mitmora.com`).
+//!   match `www.mitmora.com`);
+//! - a cookie stops being sent once its `Max-Age`/`Expires` lifetime is over, and a `Secure`
+//!   cookie is only sent over HTTPS.
+//!
+//! Scope: there is one jar per proxy instance, shared by every client the filter matches.
+//! The rule is meant for one person debugging their own sessions; on a proxy shared by
+//! several people or devices, each would be sent the others' cookies.
 
 use std::net::IpAddr;
 use std::sync::Mutex;
@@ -23,8 +29,19 @@ use super::matches;
 /// Where a cookie applies: domain, port and path.
 type Origin = (String, u16, String);
 
-/// Cookie names and values.
-type Cookies = Vec<(String, String)>;
+/// A remembered cookie.
+#[derive(Debug, Clone)]
+struct Stored {
+    name: String,
+    value: String,
+    /// When it expires (seconds since the Unix epoch); `None` lasts for the session.
+    expires_at: Option<f64>,
+    /// Only sent over HTTPS.
+    secure: bool,
+}
+
+/// The cookies of one origin.
+type Cookies = Vec<Stored>;
 
 /// The cookie jar, filled from every response and used for requests the filter matches.
 #[derive(Debug)]
@@ -66,7 +83,7 @@ impl StickyCookie {
             if cookie.expired {
                 if let Some(position) = position {
                     let cookies = &mut jar[position].1;
-                    cookies.retain(|(name, _)| name != cookie.name);
+                    cookies.retain(|stored| stored.name != cookie.name);
                     if cookies.is_empty() {
                         jar.remove(position);
                     }
@@ -78,20 +95,27 @@ impl StickyCookie {
                 jar.len() - 1
             });
             let cookies = &mut jar[position].1;
-            match cookies.iter_mut().find(|(name, _)| name == cookie.name) {
-                Some((_, value)) => cookie.value.clone_into(value),
-                None => cookies.push((cookie.name.to_owned(), cookie.value.to_owned())),
+            let stored = Stored {
+                name: cookie.name.to_owned(),
+                value: cookie.value.to_owned(),
+                expires_at: cookie.expires_at,
+                secure: cookie.secure,
+            };
+            match cookies.iter_mut().find(|known| known.name == cookie.name) {
+                Some(known) => *known = stored,
+                None => cookies.push(stored),
             }
         }
     }
 
     /// Replaces the `Cookie` header of a matching request with the remembered cookies that
     /// apply to it, if there are any.
-    pub(crate) fn request(&self, flow: &mut HttpFlow) {
+    pub(crate) fn request(&self, flow: &mut HttpFlow, now: f64) {
         if !matches(Some(&self.filter), flow) {
             return;
         }
         let request = &flow.request;
+        let https = request.scheme.eq_ignore_ascii_case(b"https");
         let path = String::from_utf8_lossy(&request.path);
         let jar = self
             .jar
@@ -107,7 +131,9 @@ impl StickyCookie {
             .flat_map(|(_, cookies)| {
                 cookies
                     .iter()
-                    .map(|(name, value)| format!("{name}={value}"))
+                    .filter(|cookie| cookie.expires_at.is_none_or(|at| at > now))
+                    .filter(|cookie| https || !cookie.secure)
+                    .map(|cookie| format!("{}={}", cookie.name, cookie.value))
             })
             .collect();
         drop(jar);
@@ -125,6 +151,10 @@ struct SetCookie<'a> {
     path: Option<&'a str>,
     /// Whether the cookie is expired already, which deletes it.
     expired: bool,
+    /// When it expires, if it says.
+    expires_at: Option<f64>,
+    /// The `Secure` attribute.
+    secure: bool,
 }
 
 impl<'a> SetCookie<'a> {
@@ -138,6 +168,8 @@ impl<'a> SetCookie<'a> {
             domain: None,
             path: None,
             expired: false,
+            expires_at: None,
+            secure: false,
         };
         if cookie.name.is_empty() {
             return None;
@@ -153,14 +185,16 @@ impl<'a> SetCookie<'a> {
                 "path" if value.starts_with('/') => cookie.path = Some(value),
                 "expires" => expires = parse_cookie_date(value).or(expires),
                 "max-age" => max_age = value.parse::<i64>().ok().or(max_age),
+                "secure" => cookie.secure = true,
                 _ => {}
             }
         }
-        cookie.expired = match (max_age, expires) {
-            (Some(seconds), _) => seconds <= 0,
-            (None, Some(expires)) => expires <= now,
-            (None, None) => false,
+        cookie.expires_at = match (max_age, expires) {
+            (Some(seconds), _) => Some(now + seconds as f64),
+            (None, Some(expires)) => Some(expires),
+            (None, None) => None,
         };
+        cookie.expired = cookie.expires_at.is_some_and(|at| at <= now);
         Some(cookie)
     }
 }

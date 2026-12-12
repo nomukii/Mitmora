@@ -76,6 +76,13 @@ impl ContentView for MultipartView {
         let boundary = meta
             .param("boundary")
             .ok_or_else(|| Error::Decode("multipart Content-Type has no boundary".into()))?;
+        // RFC 2046 §5.1.1 caps a boundary at 70 characters. A longer one comes from a broken
+        // or hostile peer; the body is then shown raw instead.
+        if boundary.is_empty() || boundary.len() > MAX_BOUNDARY_LEN {
+            return Err(Error::Decode(format!(
+                "multipart boundary must be 1-{MAX_BOUNDARY_LEN} characters"
+            )));
+        }
         let delimiter = format!("--{boundary}");
         let delim = delimiter.as_bytes();
         let parts = split_multipart(data, delim);
@@ -134,17 +141,12 @@ impl ContentView for MultipartView {
     }
 }
 
+/// The longest boundary RFC 2046 allows.
+const MAX_BOUNDARY_LEN: usize = 70;
+
 fn split_multipart<'a>(data: &'a [u8], delim: &[u8]) -> Vec<&'a [u8]> {
-    let mut positions = Vec::new();
-    let mut pos = 0;
-    while pos + delim.len() <= data.len() {
-        if let Some(found) = find_subslice(&data[pos..], delim) {
-            positions.push(pos + found);
-            pos += found + delim.len();
-        } else {
-            break;
-        }
-    }
+    // One linear-time searcher for the whole body (a naive window scan is O(n·m)).
+    let positions: Vec<usize> = memchr::memmem::find_iter(data, delim).collect();
     let mut parts = Vec::new();
     for pair in positions.windows(2) {
         let mut start = pair[0] + delim.len();
@@ -170,10 +172,7 @@ fn split_multipart<'a>(data: &'a [u8], delim: &[u8]) -> Vec<&'a [u8]> {
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() {
-        return Some(0);
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 fn split_part_headers(part: &[u8]) -> (Vec<(String, String)>, &[u8]) {

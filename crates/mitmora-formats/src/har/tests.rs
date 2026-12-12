@@ -271,3 +271,31 @@ fn times_are_rfc3339_with_milliseconds() {
     assert_eq!(format_time(T0 + 0.25), "2025-12-06T05:46:40.25Z");
     assert_eq!(parse_time("2025-12-06T05:46:40.25Z"), Some(T0 + 0.25));
 }
+
+#[test]
+fn extreme_timestamps_and_missing_phases_export_valid_values() {
+    let mut flow = request_only_flow(1e30);
+    flow.response = None;
+    let har = export(&[flow]);
+    let entry = &har["log"]["entries"][0];
+    assert_eq!(entry["startedDateTime"], "1970-01-01T00:00:00Z");
+    let time = entry["time"].as_f64().unwrap();
+    assert!(time == 0.0 && time.is_sign_positive(), "{time}");
+    assert!(!serde_json::to_string(entry).unwrap().contains("-0.0"));
+}
+
+fn request_only_flow(timestamp: f64) -> HttpFlow {
+    let request = request("GET", "http://far.test/");
+    let client = SocketAddr::from(([127, 0, 0, 1], 50000));
+    let server = ServerConn::new(Some(("far.test".into(), 80)));
+    let mut flow = HttpFlow::new(
+        ClientConn::new(client, client, timestamp),
+        server,
+        request,
+        timestamp,
+    );
+    flow.request.timestamp_start = Some(timestamp);
+    flow.request.timestamp_end = None;
+    flow.live = false;
+    flow
+}

@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use mitmora_model::ClientConn;
 use mitmora_proto::http2::ALPN_H2;
 use mitmora_tls::{CertStore, UpstreamTls};
-use rustls::ClientConfig;
+use rustls::{ClientConfig, RootCertStore};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, lookup_host};
 use tokio::sync::watch;
@@ -49,48 +49,100 @@ impl UpstreamConfigs {
     }
 }
 
-/// The proxy engine: options plus addons. Cheap to clone.
+/// The proxy engine: options plus addons. Cheap to clone; clones share the live configuration.
 #[derive(Debug, Clone)]
 pub struct Proxy {
-    pub(crate) context: Arc<Context>,
+    /// The options the engine was created with.
+    initial: Arc<Options>,
+    /// The configuration new connections start with. Each connection keeps the snapshot it was
+    /// accepted with, so reconfiguring never changes a connection half-way.
+    live: Arc<RwLock<Arc<Context>>>,
+    addons: AddonChain,
+    trusted_roots: Arc<RootCertStore>,
 }
 
-impl Proxy {
-    /// Creates an engine. Fails if the options cannot be run.
-    pub fn new(options: Options, addons: AddonChain, tls: TlsSettings) -> Result<Self, Error> {
+impl Context {
+    fn build(
+        options: Options,
+        addons: AddonChain,
+        certificates: Arc<CertStore>,
+        trusted_roots: &RootCertStore,
+    ) -> Result<Self, Error> {
         options.validate()?;
         let upstream_tls = if options.ssl_insecure {
             UpstreamTls::insecure()
         } else {
-            UpstreamTls::verified(tls.trusted_roots)
+            UpstreamTls::verified(trusted_roots.clone())
         }?;
         let upstream_tls = UpstreamConfigs {
             http1: upstream_tls.client_config(vec![HTTP_1_1.to_vec()]),
             http2: upstream_tls.client_config(vec![ALPN_H2.to_vec(), HTTP_1_1.to_vec()]),
         };
-        let context = Context {
+        Ok(Self {
             hosts: RwLock::new(HostFilter::new(&options)?),
             options,
             addons,
-            certificates: tls.certificates,
+            certificates,
             upstream_tls,
-        };
-        Ok(Self {
-            context: Arc::new(context),
         })
+    }
+}
+
+impl Proxy {
+    /// Creates an engine. Fails if the options cannot be run.
+    pub fn new(options: Options, addons: AddonChain, tls: TlsSettings) -> Result<Self, Error> {
+        let initial = Arc::new(options.clone());
+        let context = Context::build(
+            options,
+            addons.clone(),
+            tls.certificates,
+            &tls.trusted_roots,
+        )?;
+        Ok(Self {
+            initial,
+            live: Arc::new(RwLock::new(Arc::new(context))),
+            addons,
+            trusted_roots: Arc::new(tls.trusted_roots),
+        })
+    }
+
+    /// The configuration new connections use.
+    pub(crate) fn context(&self) -> Arc<Context> {
+        Arc::clone(&self.live.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The options the engine was created with.
     pub fn options(&self) -> &Options {
-        &self.context.options
+        &self.initial
+    }
+
+    /// The options new connections use (see [`Proxy::reconfigure`]).
+    pub fn current_options(&self) -> Options {
+        self.context().options.clone()
+    }
+
+    /// Applies new options to every connection accepted from now on, including the upstream
+    /// TLS verification policy (`ssl_insecure`). Connections already open keep the options
+    /// they started with; listeners already running keep their address. Fails, changing
+    /// nothing, if the options cannot be run.
+    pub fn reconfigure(&self, options: Options) -> Result<(), Error> {
+        let certificates = Arc::clone(&self.context().certificates);
+        let context = Context::build(
+            options,
+            self.addons.clone(),
+            certificates,
+            &self.trusted_roots,
+        )?;
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(context);
+        Ok(())
     }
 
     /// Compiles and applies updated `ignore_hosts`, `allow_hosts` and `tcp_hosts` patterns
     /// immediately for subsequent connections (e.g. one-click ignore on TLS failure, FR-TLS-006).
     pub fn update_host_filters(&self, options: &Options) -> Result<(), Error> {
         let compiled = HostFilter::new(options)?;
-        let mut guard = self
-            .context
+        let context = self.context();
+        let mut guard = context
             .hosts
             .write()
             .unwrap_or_else(PoisonError::into_inner);
@@ -100,14 +152,14 @@ impl Proxy {
 
     /// The handle for resuming and killing intercepted flows.
     pub fn flow_control(&self) -> &crate::FlowControl {
-        self.context.addons.flow_control()
+        self.addons.flow_control()
     }
 
     /// Starts a server for each mode of the `mode` option. Fails, stopping the servers
     /// already started, if one cannot start.
     pub async fn start(&self) -> Result<RunningProxy, Error> {
         let mut servers = Vec::new();
-        for spec in self.context.options.modes()? {
+        for spec in self.context().options.modes()? {
             match self.start_mode(spec).await {
                 Ok(server) => servers.push(server),
                 Err(error) => {
@@ -131,7 +183,7 @@ impl Proxy {
         {
             return Err(Error::UnsupportedMode(spec.to_string()));
         }
-        let Some((host, port)) = self.context.options.listen_address(&spec) else {
+        let Some((host, port)) = self.context().options.listen_address(&spec) else {
             return Err(Error::UnsupportedMode(spec.to_string()));
         };
         // An empty host listens on all (IPv4) interfaces, like mitmproxy's default.
@@ -212,9 +264,10 @@ impl Proxy {
     ) where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let addons = &self.context.addons;
+        let context = self.context();
+        let addons = context.addons.clone();
         addons.client_connected(&client).await;
-        let mut client = Session::new(Arc::clone(&self.context), spec, Box::new(stream), client)
+        let mut client = Session::new(context, spec, Box::new(stream), client)
             .run(destination)
             .await;
         client.timestamp_end = Some(now());
@@ -282,6 +335,9 @@ impl RunningServer {
     }
 }
 
+/// Most client connections one listener serves at once.
+const MAX_CONNECTIONS: usize = 4096;
+
 async fn accept_loop(
     proxy: Proxy,
     spec: Arc<ModeSpec>,
@@ -293,7 +349,8 @@ async fn accept_loop(
         tokio::select! {
             _ = shutdown.changed() => break,
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
-            accepted = listener.accept() => match accepted {
+            // At the connection limit new clients wait in the listen backlog.
+            accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => match accepted {
                 Ok((stream, peername)) => {
                     let sockname = stream.local_addr().unwrap_or(peername);
                     if let Err(error) = stream.set_nodelay(true) {

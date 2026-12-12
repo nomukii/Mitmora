@@ -2,7 +2,7 @@
 
 ## 支持的版本 / Supported versions
 
-1.0 发布前只修复最新版本。Before 1.0, only the latest release receives fixes.
+只修复最新发布的版本（当前为 1.0.x）。Only the latest release (currently 1.0.x) receives fixes.
 
 ## 报告漏洞 / Reporting a vulnerability
 

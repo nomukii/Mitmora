@@ -1,4 +1,20 @@
 app-title = Mitmora
+plugin-flow-unavailable = 这条流量已不存在。
+plugin-action-search = 搜索插件动作
+plugin-action-no-results = 没有匹配的动作
+plugin-jobs = 后台任务
+plugin-job-cancel = 取消任务
+plugin-job-cancelling = 正在取消…
+plugin-job-cancelled = 已取消
+plugin-job-finished = 已完成
+plugin-job-results = 结果
+plugin-job-interrupted = 任务在完成前中断了。
+plugin-job-limit = 同时运行的后台任务过多。
+plugin-job-item-limit = 一个任务需要包含 1 至 500 项。
+plugin-columns = 插件列
+plugin-column-filter = 筛选此列
+plugin-column-apply = 应用筛选
+plugin-column-clear = 清除列筛选
 
 nav-flows = 抓包流量
 nav-capture = 抓包方式
@@ -181,6 +197,7 @@ status-mcp-off = MCP 未开启
 status-mcp-open = 打开 MCP 服务器设置
 
 status-proxy = 代理
+status-proxy-stopped = 代理未运行
 toolbar-capture-tip = 点击暂停或继续捕获
 toolbar-copy-proxy = 点击复制代理地址
 filter-error = 过滤表达式有误
@@ -254,6 +271,7 @@ diff-left = 基准
 diff-right = 当前
 diff-resp-headers = 响应头差异
 diff-resp-body = 响应包体差异
+diff-none = （无）
 
 settings-appearance = 外观
 settings-appearance-desc = 主题配色与界面语言，资源插件可以提供更多选择

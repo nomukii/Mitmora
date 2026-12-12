@@ -92,8 +92,9 @@ pub(crate) fn apply_row_action(ui: &Ui, vm: &mut AppViewModel, id: FlowId, actio
         RowAction::Flow(action) => {
             vm.select_flow(Some(id));
             vm.dispatch_action(action);
-            if let Some(exported) = &vm.last_exported {
-                ui.ctx().copy_text(exported.clone());
+            // Taken, so only the export this action made is copied, and only once.
+            if let Some(exported) = vm.last_exported.take() {
+                ui.ctx().copy_text(exported);
             }
         }
         RowAction::ExportSelected => {

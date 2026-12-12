@@ -20,14 +20,19 @@ use crate::service::{
 /// Upper bound on decoded body size when filtering, searching or rendering (16 MiB).
 const MAX_DECODED_BYTES: usize = 16 << 20;
 
-/// Decoder passed to `mitmora-filter` so `~b` matches decoded bodies.
-struct ProtoDecoder;
+/// Decoder passed to `mitmora-filter` so `~b` matches decoded bodies, including bodies the
+/// store spilled to disk.
+struct ProtoDecoder<'s>(&'s mitmora_store::FlowStore);
 
-impl ContentDecoder for ProtoDecoder {
+impl ContentDecoder for ProtoDecoder<'_> {
     fn decode<'a>(&self, encoding: &str, body: &'a [u8]) -> Option<std::borrow::Cow<'a, [u8]>> {
         mitmora_proto::encoding::decode(body, encoding, MAX_DECODED_BYTES)
             .ok()
             .map(std::borrow::Cow::Owned)
+    }
+
+    fn load(&self, body: &Body) -> Option<Vec<u8>> {
+        self.0.read_body(body).ok().map(|bytes| bytes.to_vec())
     }
 }
 
@@ -42,8 +47,8 @@ fn edit_rejection(runtime: &Runtime, id: FlowId) -> ServiceError {
     }
 }
 
-pub(crate) fn flow_matches(flow: &Flow, filter: &Filter) -> bool {
-    FlowRef::of(flow).is_some_and(|flow| filter.matches_with(flow, &ProtoDecoder))
+pub(crate) fn flow_matches(store: &mitmora_store::FlowStore, flow: &Flow, filter: &Filter) -> bool {
+    FlowRef::of(flow).is_some_and(|flow| filter.matches_with(flow, &ProtoDecoder(store)))
 }
 
 pub(crate) fn apply_patch(flow: &mut HttpFlow, patch: &FlowPatch) -> Result<(), ServiceError> {
@@ -51,7 +56,7 @@ pub(crate) fn apply_patch(flow: &mut HttpFlow, patch: &FlowPatch) -> Result<(), 
         apply_request_patch(flow, req_patch)?;
     }
     if let Some(resp_patch) = &patch.response {
-        apply_response_patch(flow, resp_patch);
+        apply_response_patch(flow, resp_patch)?;
     }
     if let Some(marked) = &patch.marked {
         flow.marked = marked.clone();
@@ -74,13 +79,34 @@ fn apply_request_patch(flow: &mut HttpFlow, patch: &MessagePatch) -> Result<(), 
     if let Some(headers) = &patch.headers {
         flow.request.headers = build_headers(headers);
     }
-    if let Some(body) = &patch.body {
-        flow.request.set_body(body.clone());
+    if let Some(body) = patch_body(&flow.request.headers, patch)? {
+        flow.request.set_body(body);
     }
     Ok(())
 }
 
-fn apply_response_patch(flow: &mut HttpFlow, patch: &MessagePatch) {
+/// The raw body a patch asks for: `decoded_body` re-encoded with the message's
+/// `Content-Encoding`, or the raw `body` as given.
+fn patch_body(headers: &Headers, patch: &MessagePatch) -> Result<Option<Vec<u8>>, ServiceError> {
+    let Some(decoded) = &patch.decoded_body else {
+        return Ok(patch.body.clone());
+    };
+    match headers.get_str("content-encoding") {
+        Some(encoding) if !encoding.trim().is_empty() && !decoded.is_empty() => {
+            mitmora_proto::encoding::encode(decoded, encoding)
+                .map(Some)
+                .map_err(|err| {
+                    ServiceError::new(
+                        "invalid_body",
+                        format!("cannot re-encode edited body as `{encoding}`: {err}"),
+                    )
+                })
+        }
+        _ => Ok(Some(decoded.clone())),
+    }
+}
+
+fn apply_response_patch(flow: &mut HttpFlow, patch: &MessagePatch) -> Result<(), ServiceError> {
     if flow.response.is_none()
         && let Some(status) = patch.status_code
     {
@@ -89,8 +115,8 @@ fn apply_response_patch(flow: &mut HttpFlow, patch: &MessagePatch) {
             .as_deref()
             .map(build_headers)
             .unwrap_or_default();
-        let body = patch.body.clone().unwrap_or_default();
-        flow.response = Some(Response::new(status, headers, body));
+        // Status, reason and body are filled in below like for an existing response.
+        flow.response = Some(Response::new(status, headers, Vec::new()));
     }
     if let Some(resp) = &mut flow.response {
         if let Some(status) = patch.status_code {
@@ -102,10 +128,11 @@ fn apply_response_patch(flow: &mut HttpFlow, patch: &MessagePatch) {
         if let Some(headers) = &patch.headers {
             resp.headers = build_headers(headers);
         }
-        if let Some(body) = &patch.body {
-            resp.set_body(body.clone());
+        if let Some(body) = patch_body(&resp.headers, patch)? {
+            resp.set_body(body);
         }
     }
+    Ok(())
 }
 
 fn build_headers(pairs: &[(String, String)]) -> Headers {
@@ -245,7 +272,7 @@ impl FlowService for Runtime {
             .store
             .all()
             .into_iter()
-            .filter(|flow| flow_matches(flow, &compiled))
+            .filter(|flow| flow_matches(&self.store, flow, &compiled))
             .skip(offset)
             .take(limit)
             .collect();
@@ -261,7 +288,7 @@ impl FlowService for Runtime {
             .store
             .all()
             .iter()
-            .filter(|flow| flow_matches(flow, &compiled))
+            .filter(|flow| flow_matches(&self.store, flow, &compiled))
             .count())
     }
 
@@ -481,22 +508,15 @@ impl FlowService for Runtime {
     }
 
     fn update_flow(&self, id: FlowId, patch: FlowPatch) -> Result<Arc<Flow>, ServiceError> {
-        let mut patch_err: Option<ServiceError> = None;
-        let updated = self.store.mutate_with_events(id, |flow| {
-            if let Flow::Http(http) = flow {
-                if let Err(err) = apply_patch(http, &patch) {
-                    patch_err = Some(err);
-                }
-            } else {
-                patch_err = Some(ServiceError::new(
-                    "not_http_flow",
-                    "only HTTP flows support request/response patches",
-                ));
-            }
-        });
-        if let Some(err) = patch_err {
-            return Err(err);
-        }
+        // The patch is applied to a copy; a failing field leaves the stored flow, its undo
+        // snapshot and the event stream untouched.
+        let updated = self.store.try_mutate_with_events(id, |flow| match flow {
+            Flow::Http(http) => apply_patch(http, &patch),
+            _ => Err(ServiceError::new(
+                "not_http_flow",
+                "only HTTP flows support request/response patches",
+            )),
+        })?;
         let (updated, events) = updated.ok_or_else(|| edit_rejection(self, id))?;
         crate::recorder::publish_store_events(&self.bus, events);
         Ok(updated)
@@ -614,6 +634,17 @@ impl FlowService for Runtime {
         patch: Option<FlowPatch>,
     ) -> Result<Arc<Flow>, ServiceError> {
         if let Some(patch) = patch {
+            // Refuse before committing the edit, so a rejected replay leaves the flow as it was.
+            let stored = self
+                .store
+                .get(id)
+                .ok_or_else(|| ServiceError::flow_not_found(id))?;
+            if let Flow::Http(http) = stored.as_ref() {
+                let mut edited = http.clone();
+                apply_patch(&mut edited, &patch)?;
+                crate::replay::check_replayable(&edited)
+                    .map_err(|err| ServiceError::new("replay_rejected", err.to_string()))?;
+            }
             self.update_flow(id, patch)?;
         }
         let fut = self

@@ -1,8 +1,10 @@
 //! JSON content view.
 //!
-//! Behaviour ported from mitmproxy `contentviews/_view_json.py` (v12.2.3, MIT).
+//! Behaviour ported from mitmproxy `contentviews/_view_json.py` (v12.2.3, MIT). Like
+//! mitmproxy, members keep the order of the payload and numbers are shown as written, so a
+//! 30-digit id is not rounded through a float.
 
-use serde_json::Value;
+use serde::de::IgnoredAny;
 
 use crate::{ContentView, Error, Line, Metadata, Span, TokenKind, View};
 
@@ -32,7 +34,7 @@ impl ContentView for JsonView {
         }
         let trimmed = trim_ascii_start(data);
         if matches!(trimmed.first(), Some(b'{' | b'['))
-            && serde_json::from_slice::<Value>(data).is_ok()
+            && serde_json::from_slice::<IgnoredAny>(data).is_ok()
         {
             return 0.6;
         }
@@ -40,8 +42,14 @@ impl ContentView for JsonView {
     }
 
     fn render(&self, data: &[u8], _meta: &Metadata<'_>) -> Result<View, Error> {
-        let value: Value = serde_json::from_slice(data)
+        // serde_json checks the syntax (and nesting depth); the tree is then read in order.
+        serde_json::from_slice::<IgnoredAny>(data)
             .map_err(|err| Error::Decode(format!("invalid JSON: {err}")))?;
+        let text = std::str::from_utf8(data)
+            .map_err(|err| Error::Decode(format!("invalid JSON: {err}")))?;
+        let value = Parser { text, pos: 0 }
+            .value()
+            .ok_or_else(|| Error::Decode("invalid JSON".into()))?;
         let mut lines = Vec::new();
         let mut current = Vec::new();
         format_value(&value, 0, &mut current, &mut lines);
@@ -69,19 +77,150 @@ fn push_indent(spans: &mut Vec<Span>, depth: usize) {
     }
 }
 
-fn format_value(value: &Value, depth: usize, current: &mut Vec<Span>, lines: &mut Vec<Line>) {
+/// A JSON value with members in payload order and numbers as written.
+enum Node<'a> {
+    Null,
+    Bool(bool),
+    Number(&'a str),
+    /// The string literal as written, quotes included.
+    String(&'a str),
+    Array(Vec<Node<'a>>),
+    Object(Vec<(&'a str, Node<'a>)>),
+}
+
+/// Reads JSON already validated by serde_json; `None` only if the two disagree.
+struct Parser<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn skip_ws(&mut self) {
+        let rest = &self.text.as_bytes()[self.pos..];
+        self.pos += rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.text.as_bytes().get(self.pos).copied()
+    }
+
+    fn eat(&mut self, byte: u8) -> bool {
+        if self.peek() == Some(byte) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn value(&mut self) -> Option<Node<'a>> {
+        match self.peek()? {
+            b'{' => self.object(),
+            b'[' => self.array(),
+            b'"' => self.string().map(Node::String),
+            b't' => self.word("true").map(|()| Node::Bool(true)),
+            b'f' => self.word("false").map(|()| Node::Bool(false)),
+            b'n' => self.word("null").map(|()| Node::Null),
+            _ => self.number().map(Node::Number),
+        }
+    }
+
+    fn word(&mut self, word: &str) -> Option<()> {
+        self.text[self.pos..]
+            .starts_with(word)
+            .then(|| self.pos += word.len())
+    }
+
+    fn number(&mut self) -> Option<&'a str> {
+        let start = self.pos;
+        let rest = &self.text.as_bytes()[start..];
+        let len = rest
+            .iter()
+            .take_while(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E'))
+            .count();
+        (len > 0).then(|| {
+            self.pos += len;
+            &self.text[start..start + len]
+        })
+    }
+
+    fn string(&mut self) -> Option<&'a str> {
+        let start = self.pos;
+        let bytes = self.text.as_bytes();
+        let mut index = start + 1;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\\' => index += 2,
+                b'"' => {
+                    self.pos = index + 1;
+                    return Some(&self.text[start..=index]);
+                }
+                _ => index += 1,
+            }
+        }
+        None
+    }
+
+    fn array(&mut self) -> Option<Node<'a>> {
+        self.pos += 1;
+        let mut items = Vec::new();
+        if self.eat(b']') {
+            return Some(Node::Array(items));
+        }
+        loop {
+            items.push(self.value()?);
+            if self.eat(b']') {
+                return Some(Node::Array(items));
+            }
+            if !self.eat(b',') {
+                return None;
+            }
+        }
+    }
+
+    fn object(&mut self) -> Option<Node<'a>> {
+        self.pos += 1;
+        let mut members = Vec::new();
+        if self.eat(b'}') {
+            return Some(Node::Object(members));
+        }
+        loop {
+            self.peek()?;
+            let key = self.string()?;
+            if !self.eat(b':') {
+                return None;
+            }
+            members.push((key, self.value()?));
+            if self.eat(b'}') {
+                return Some(Node::Object(members));
+            }
+            if !self.eat(b',') {
+                return None;
+            }
+        }
+    }
+}
+
+/// A string literal re-encoded the way mitmproxy shows it (escapes such as `\u00e9`
+/// decoded, the rest JSON-escaped).
+fn display_string(literal: &str) -> String {
+    serde_json::from_str::<String>(literal)
+        .ok()
+        .and_then(|text| serde_json::to_string(&text).ok())
+        .unwrap_or_else(|| literal.to_owned())
+}
+
+fn format_value(value: &Node<'_>, depth: usize, current: &mut Vec<Span>, lines: &mut Vec<Line>) {
     match value {
-        Value::Null => current.push(Span::new(TokenKind::Null, "null")),
-        Value::Bool(b) => current.push(Span::new(
+        Node::Null => current.push(Span::new(TokenKind::Null, "null")),
+        Node::Bool(b) => current.push(Span::new(
             TokenKind::Bool,
             if *b { "true" } else { "false" },
         )),
-        Value::Number(n) => current.push(Span::new(TokenKind::Number, n.to_string())),
-        Value::String(s) => {
-            let encoded = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
-            current.push(Span::new(TokenKind::String, encoded));
-        }
-        Value::Array(items) => {
+        Node::Number(n) => current.push(Span::new(TokenKind::Number, *n)),
+        Node::String(s) => current.push(Span::new(TokenKind::String, display_string(s))),
+        Node::Array(items) => {
             if items.is_empty() {
                 current.push(Span::new(TokenKind::Punctuation, "[]"));
                 return;
@@ -99,7 +238,7 @@ fn format_value(value: &Value, depth: usize, current: &mut Vec<Span>, lines: &mu
             push_indent(current, depth);
             current.push(Span::new(TokenKind::Punctuation, "]"));
         }
-        Value::Object(map) => {
+        Node::Object(map) => {
             if map.is_empty() {
                 current.push(Span::new(TokenKind::Punctuation, "{}"));
                 return;
@@ -109,8 +248,7 @@ fn format_value(value: &Value, depth: usize, current: &mut Vec<Span>, lines: &mu
             let len = map.len();
             for (index, (key, val)) in map.iter().enumerate() {
                 push_indent(current, depth + 1);
-                let encoded = serde_json::to_string(key).unwrap_or_else(|_| format!("\"{key}\""));
-                current.push(Span::new(TokenKind::Key, encoded));
+                current.push(Span::new(TokenKind::Key, display_string(key)));
                 current.push(Span::new(TokenKind::Punctuation, ": "));
                 format_value(val, depth + 1, current, lines);
                 if index + 1 < len {

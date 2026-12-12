@@ -14,8 +14,8 @@
    rmcp、Windows API 各自只出现在一个 crate 里，替换时影响面最小。
 5. **一个服务层，多个入口**：原生界面、CLI、MCP 都在进程内调用同一个服务层（`mitmora-runtime`）。
    没有 Web 界面和 REST API；对外（给其他 agent）只暴露 MCP（ADR-0009）。
-6. **一切皆插件**（ADR-0010，参考 IntelliJ 平台）：核心定义扩展点，功能（MCP、规则、导出格式、内容视图、
-   语言包、主题）以内置插件的形式挂在扩展点上；外部插件（资源插件、JavaScript 脚本插件）用同一套扩展点。
+6. **插件扩展**（ADR-0010）。核心定义扩展点，MCP、规则、导出格式、内容视图、语言包和主题
+   以内置插件提供。外部资源插件和 JavaScript 插件使用同一套扩展点。
 
 ## 2. 参考基线
 
@@ -164,6 +164,7 @@ mitmproxy 过滤表达式：手写递归下降解析为 AST（优先级 `!` > `&
 `Filter::parse(&str)`、`Filter::matches(flow)` / `matches_with(flow, &dyn ContentDecoder)`，`flow` 是
 `FlowRef`（`&HttpFlow` 或 `&TcpFlow`）。错误是 `ParseError { offset, column, kind }`，`ErrorKind` 供界面翻译。
 包体匹配通过 `ContentDecoder` trait 解码（由上层用 `mitmora-proto::encoding` 实现），不依赖同层的 proto；
+溢写到磁盘的包体也经 `ContentDecoder::load` 由上层读取，过滤库本身不做 IO；
 一次匹配里解码后的包体和序列化的头部只算一次，且只在用到时才算（mitmproxy 每个 `~b` 都重新解码）。
 正则用 Rust `regex`（线性时间，不可信的表达式也卡不住代理），默认不区分大小写，编译大小上限 1 MiB。
 与 mitmproxy 的差异（`~h` 里 `$` 能匹配行尾、括号里可以直接放 `~q` 等）写在 crate 文档里；
@@ -266,7 +267,9 @@ msgpack、gRPC、十六进制。输出结构化的“行+高亮片段”，界�
   （TCP 中继在调用钩子时持锁，需先调整）。
 - 引擎对外只暴露：`Proxy::new(options, addons, tls: TlsSettings) -> Proxy`（`TlsSettings` 带
   `CertStore` 和上游根证书，由 runtime 准备，引擎自己不读文件和系统证书库）、`start_mode`、`stop_mode`、
-  `flow_control()`、`replay(flow)`；不知道存储、界面、平台的存在。
+  `flow_control()`、`replay(flow)`、`reconfigure(options)`；不知道存储、界面、平台的存在。
+  `reconfigure` 换掉新连接使用的配置快照（含上游 TLS 校验策略），已建立的连接保留接入时的快照，
+  已在监听的地址不变。
 - 客户端重放（`replay` 模块，对应 mitmproxy `addons/clientplayback.py` 的 `ReplayHandler`）：
   `Proxy::replay(flow)` 把流量作为同一条流量的新一轮（`is_replay = Request`）走
   `request_headers`/`request`/`response_headers`/`response`（失败走 `error`），按请求里的地址连服务器，
@@ -312,8 +315,11 @@ OS 集成，Windows 实现 + 其他平台的 `Unsupported` 实现，全部以 tr
   或 `GetAdaptersAddresses`）。
 - `Elevation`：判断是否管理员、以管理员身份启动子进程。
 - `SingleInstance`：命名互斥体 + 激活已有实例。
-- 恢复记录：系统代理被修改时把原值写入数据目录 `proxy-restore.json`，正常恢复后删除，
-  启动时存在即说明上次异常退出（FR-SYS-002）。
+- 恢复记录：修改系统代理前先把原值和将写入的值写入数据目录 `proxy-restore.json`，正常恢复后删除，
+  启动时存在即说明上次异常退出（FR-SYS-002）。写入中途失败时先回滚，回滚成功才删除记录；恢复前核对
+  系统当前值仍是 Mitmora 写入的值，被其他程序改过就不覆盖（`RestoreOutcome::ChangedElsewhere`）。
+  旧格式（只有原值）的记录仍可恢复。runtime 只在常规/上游代理确实在监听时才写系统代理，
+  该监听停止后立即恢复。
 
 ### L3 `mitmora-addons`
 
@@ -521,5 +527,5 @@ mitmproxy 相同）。上面的签名是方向性草图，M4 实现时以代码�
 - ADR-0007 桌面壳选型（已由 ADR-0009 决定，不再单独编写）
 - ADR-0008 Windows 本机抓包重定向器的分发形式
 - ADR-0009 原生 egui 界面，去掉 Web 界面和 REST API，MCP 作为对外接口
-- ADR-0010 插件系统：参考 IntelliJ 扩展点模型，内置 Rust 插件 + 外部 JavaScript/资源插件
+- ADR-0010 插件系统与扩展点
 - ADR-0013 HTTP/2 的协议选择与 HTTP/2 → HTTP/1 桥接

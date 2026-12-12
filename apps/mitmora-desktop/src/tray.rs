@@ -95,8 +95,10 @@ mod imp {
     pub(crate) struct SystemTray;
 
     impl SystemTray {
+        /// There is no tray on this platform; failing keeps close-to-tray from hiding a
+        /// window that nothing could bring back.
         pub(crate) fn create(_on_command: TrayCallback) -> anyhow::Result<Self> {
-            Ok(Self)
+            anyhow::bail!("no system tray on this platform")
         }
     }
 }

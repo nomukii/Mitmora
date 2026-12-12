@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 #[cfg(test)]
 mod common;
 
@@ -166,6 +171,18 @@ fn view_model_filters_edits_diffs_exports_and_handles_tls_failures() {
             .unwrap()
             .contains("https://cdn.mitmora.com/app.js")
     );
+    // Other actions never bring an earlier export back, and a failed export clears it.
+    vm.last_exported.take();
+    vm.dispatch_action(UiActionId::PinForDiff);
+    assert!(vm.last_exported.is_none());
+    vm.select_flow(None);
+    vm.last_exported = Some("stale".into());
+    vm.dispatch_action(UiActionId::CopyAs(ExportFormat::Curl));
+    assert!(
+        vm.last_exported.is_none(),
+        "nothing is copied without a fresh export"
+    );
+    vm.select_flow(Some(id2));
 
     // One-click ignore on TLS failure (FR-TLS-006).
     vm.ignore_tls_failure("pinned.mitmora.com", 443);
@@ -301,9 +318,7 @@ fn plugin_page_manages_repositories_catalog_order_and_install_errors() {
         "never reads repositories on its own"
     );
     vm.set_plugin_tab(PluginTab::Repository);
-    while vm.plugin_page.is_busy() {
-        vm.poll_plugin_tasks();
-    }
+    settle_plugin_tasks(&mut vm);
     let catalog = vm.plugin_page.catalog.clone().unwrap();
     std::fs::remove_file(&index).ok();
     let listed: Vec<&str> = catalog
@@ -335,9 +350,7 @@ fn plugin_page_manages_repositories_catalog_order_and_install_errors() {
 
     // A missing package fails the preview with a visible error instead of installing.
     vm.install_plugin_from_path("D:\\missing\\demo.mitmora-plugin", false);
-    while vm.plugin_page.is_busy() {
-        vm.poll_plugin_tasks();
-    }
+    settle_plugin_tasks(&mut vm);
     let notice = vm.plugin_page.notice.clone().unwrap();
     assert!(notice.is_error && notice.detail.is_some());
     assert!(vm.plugin_page.pending_install.is_none());
@@ -381,6 +394,10 @@ struct FakeHost {
 impl DesktopHost for FakeHost {
     fn poll_commands(&self) -> Vec<HostCommand> {
         std::mem::take(&mut *self.queued.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn supports_tray(&self) -> bool {
+        true
     }
 
     fn set_proxy_enabled(&self, enabled: bool) {
@@ -673,9 +690,7 @@ fn plugins_install_from_the_file_dialog_or_a_drop_after_reviewing_permissions() 
     let dusk: PluginId = "io.github.tester.dusk".parse().unwrap();
     let settle = |vm: &mut AppViewModel| {
         vm.poll_file_tasks();
-        while vm.plugin_page.is_busy() {
-            vm.poll_plugin_tasks();
-        }
+        settle_plugin_tasks(vm);
     };
 
     vm.request_plugin_install(false, false);
@@ -701,4 +716,306 @@ fn plugins_install_from_the_file_dialog_or_a_drop_after_reviewing_permissions() 
     settle(&mut vm);
     assert!(vm.plugin(&dusk).is_some());
     assert!(vm.plugin_page.pending_install.is_none());
+}
+
+#[test]
+fn edit_draft_sends_only_the_fields_the_user_changed() {
+    let mut draft = mitmora_ui::EditDraft {
+        method: "POST".into(),
+        url: "https://a.test/x".into(),
+        req_headers: "Content-Encoding: gzip".into(),
+        req_body: "\u{fffd}binary".into(),
+        status_code: "200".into(),
+        resp_headers: "Content-Type: text/plain".into(),
+        resp_body: "hello".into(),
+        ..Default::default()
+    }
+    .with_baseline();
+
+    let untouched = draft.to_patch(true);
+    assert_eq!(untouched, mitmora_runtime::FlowPatch::default());
+
+    draft.req_headers = "Content-Encoding: gzip\nX-New: 1".into();
+    let patch = draft.to_patch(true);
+    let request = patch.request.unwrap();
+    assert!(request.headers.is_some());
+    assert!(request.decoded_body.is_none() && request.body.is_none());
+    assert!(request.method.is_none() && request.url.is_none());
+    assert!(patch.response.is_none());
+
+    draft.resp_body = "edited".into();
+    let response = draft.to_patch(true).response.unwrap();
+    assert_eq!(response.decoded_body.as_deref(), Some(&b"edited"[..]));
+    assert!(response.headers.is_none());
+}
+
+#[test]
+fn system_proxy_needs_a_running_listener_and_is_restored_when_it_stops() {
+    use mitmora_runtime::ModeService;
+    let fx = common::system_fixture(common::prior_upstream(), false);
+    let spec = fx
+        .runtime
+        .modes()
+        .into_iter()
+        .find(|m| m.state == mitmora_runtime::ModeState::Running)
+        .unwrap()
+        .spec;
+    let mut vm = AppViewModel::new(Arc::clone(&fx.runtime), Arc::new(NoopMcpController));
+    assert!(vm.toggle_system_proxy());
+    assert!(fx.proxy.0.lock().unwrap().server.as_deref() != Some("10.0.0.5:7890"));
+
+    // Stopping the listener hands the OS proxy back instead of pointing at a closed port.
+    fx.tokio
+        .block_on(ModeService::stop_mode(fx.runtime.as_ref(), &spec))
+        .unwrap();
+    assert_eq!(*fx.proxy.0.lock().unwrap(), common::prior_upstream());
+
+    // With no listener the system proxy cannot be enabled at all.
+    vm.refresh_system_state();
+    assert!(!vm.toggle_system_proxy());
+    assert_eq!(*fx.proxy.0.lock().unwrap(), common::prior_upstream());
+}
+
+#[test]
+fn closing_without_a_tray_quits_instead_of_hiding_the_window() {
+    let fx = common::system_fixture(SystemProxySnapshot::default(), false);
+    let mut app = MitmoraApp::new_with_host(
+        Arc::clone(&fx.runtime),
+        Arc::new(NoopMcpController),
+        Arc::new(mitmora_ui::NoopDesktopHost) as Arc<dyn DesktopHost>,
+    );
+    assert!(app.vm.close_to_tray, "the preference stays on");
+    let ctx = egui::Context::default();
+    let commands = host_frame(&mut app, &ctx, true);
+    assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    assert!(!commands.contains(&egui::ViewportCommand::Visible(false)));
+}
+
+#[test]
+fn paused_capture_keeps_new_flows_out_but_updates_listed_ones() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    let listed = make_http_flow("listed.test", "/", 200, "text/plain", "a");
+    runtime.store().upsert(listed.clone());
+    runtime.publish(BusEvent::FlowAdded(Arc::new(listed.clone())));
+    vm.poll_events();
+    assert_eq!(vm.rows.len(), 1);
+
+    vm.capture_paused = true;
+    // A new flow: added at its request, updated at its response.
+    let fresh = make_http_flow("fresh.test", "/", 200, "text/plain", "b");
+    runtime.store().upsert(fresh.clone());
+    runtime.publish(BusEvent::FlowAdded(Arc::new(fresh.clone())));
+    runtime.publish(BusEvent::FlowUpdated(Arc::new(fresh)));
+    // The listed flow changes too.
+    let Flow::Http(mut changed) = listed.clone() else {
+        unreachable!()
+    };
+    changed.comment = "edited".into();
+    runtime.store().upsert(Flow::Http(changed.clone()));
+    runtime.publish(BusEvent::FlowUpdated(Arc::new(Flow::Http(changed))));
+    vm.poll_events();
+
+    assert_eq!(
+        vm.rows.len(),
+        1,
+        "no row for a flow that started while paused"
+    );
+    assert_eq!(vm.rows[0].id, listed.id());
+    vm.capture_paused = false;
+}
+
+#[test]
+fn intercept_filter_draft_is_applied_only_when_submitted() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    vm.intercept_filter_text = "~d api.test".into();
+    vm.check_intercept_filter();
+    assert!(vm.intercept_error.is_none());
+    assert!(
+        !runtime.is_intercept_active(),
+        "typing alone applies nothing"
+    );
+    vm.apply_intercept_filter();
+    assert!(runtime.is_intercept_active());
+
+    // Turned off; submitting the unchanged filter again must not turn it back on.
+    vm.dispatch_action(UiActionId::ToggleIntercept);
+    assert!(!runtime.is_intercept_active());
+    vm.apply_intercept_filter();
+    assert!(!runtime.is_intercept_active());
+
+    // A trailing space being typed survives an option change event.
+    vm.intercept_filter_text = "~d api.test ".into();
+    runtime.publish(BusEvent::OptionChanged {
+        name: "intercept".into(),
+    });
+    vm.poll_events();
+    assert_eq!(vm.intercept_filter_text, "~d api.test ");
+
+    vm.intercept_filter_text = "~zzz(".into();
+    vm.check_intercept_filter();
+    assert!(vm.intercept_error.is_some());
+}
+
+#[test]
+fn a_dialog_callback_the_host_drops_counts_as_cancelled() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
+    vm.files.dialogs_available = true;
+    vm.request_har_import();
+    let (_, done) = vm.files.take_dialog().unwrap();
+    assert!(vm.files.busy());
+    // Like a host whose dialog thread failed to start.
+    drop(done);
+    vm.poll_file_tasks();
+    assert!(!vm.files.busy(), "the UI must not stay busy forever");
+    vm.request_har_import();
+    assert!(
+        vm.files.take_dialog().is_some(),
+        "and dialogs can be opened again"
+    );
+}
+
+#[test]
+fn large_bodies_render_off_the_ui_thread_and_late_results_are_dropped() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    let big = format!("[{}1]", "1,".repeat(400_000));
+    let big: &'static str = Box::leak(big.into_boxed_str());
+    let large = make_http_flow("big.test", "/", 200, "application/json", big);
+    let small = make_http_flow("small.test", "/", 200, "text/plain", "tiny");
+    for flow in [&large, &small] {
+        runtime.store().upsert(flow.clone());
+        runtime.publish(BusEvent::FlowAdded(Arc::new(flow.clone())));
+    }
+    vm.poll_events();
+
+    let started = Instant::now();
+    vm.select_flow(Some(large.id()));
+    assert!(
+        vm.detail_jobs.rendering(large.id()),
+        "large bodies go to a worker"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+
+    // Switching away first: the late result must not show for the small flow.
+    vm.select_flow(Some(small.id()));
+    assert!(!vm.detail_jobs.pending());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    vm.poll_detail_jobs();
+    assert_eq!(vm.detail_cache.flow_id, Some(small.id()));
+
+    vm.select_flow(Some(large.id()));
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    while vm.detail_jobs.pending() {
+        assert!(
+            Instant::now() < deadline,
+            "background rendering never finished"
+        );
+        vm.poll_detail_jobs();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(vm.detail_cache.resp_rendered.is_some());
+}
+
+#[test]
+fn a_plugin_reload_drops_tab_renderings_bound_to_the_old_tab_list() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(runtime, Arc::new(NoopMcpController));
+    let flow = FlowId::new();
+    vm.plugin_tasks.tab_view = Some(mitmora_ui::model::PluginTabView {
+        flow,
+        tab: 0,
+        generation: 0,
+        result: Err("old".into()),
+    });
+    vm.refresh_plugin_contributions();
+    assert!(vm.plugin_tasks.tab_view.is_none());
+}
+
+#[test]
+fn late_flow_events_neither_roll_rows_back_nor_resurrect_cleared_flows() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    let old = make_http_flow("order.test", "/", 200, "text/plain", "a");
+    let Flow::Http(mut newer) = old.clone() else {
+        unreachable!()
+    };
+    newer.response.as_mut().unwrap().status_code = 404;
+    runtime.store().upsert(Flow::Http(newer.clone()));
+    // The older snapshot's event arrives after the newer commit.
+    runtime.publish(BusEvent::FlowUpdated(Arc::new(Flow::Http(newer))));
+    runtime.publish(BusEvent::FlowUpdated(Arc::new(old.clone())));
+    vm.poll_events();
+    assert_eq!(vm.rows.len(), 1);
+    assert_eq!(vm.rows[0].status, Some(404), "the committed state wins");
+
+    runtime.clear();
+    runtime.publish(BusEvent::FlowsCleared);
+    runtime.publish(BusEvent::FlowAdded(Arc::new(old)));
+    vm.poll_events();
+    assert!(
+        vm.rows.is_empty(),
+        "a late event does not bring a cleared flow back"
+    );
+}
+
+/// Real-store benchmark: 100 000 flows go through the store and bus like captured
+/// traffic, then the list is filtered and the first flow's detail opened. Run in release:
+/// `cargo test -p mitmora-ui --release --test view_model real_store_benchmark -- --ignored
+/// --nocapture`, and record the printed timings in `docs/benchmarks.md`.
+#[test]
+#[ignore = "benchmark; run in release and record the numbers"]
+fn real_store_benchmark_100k_flows_events_filter_and_detail() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let mut vm = AppViewModel::new(Arc::clone(&runtime), Arc::new(NoopMcpController));
+    let count = 100_000;
+    let flows: Vec<Flow> = (0..count)
+        .map(|i| {
+            make_http_flow(
+                &format!("svc-{}.mitmora.com", i % 50),
+                "/api/v1/item",
+                if i % 20 == 0 { 502 } else { 200 },
+                "application/json",
+                r#"{"ok":true}"#,
+            )
+        })
+        .collect();
+    let started = Instant::now();
+    for (i, flow) in flows.iter().enumerate() {
+        runtime.store().upsert(flow.clone());
+        runtime.publish(BusEvent::FlowAdded(Arc::new(flow.clone())));
+        if i % 1000 == 999 {
+            vm.poll_events();
+        }
+    }
+    vm.poll_events();
+    let ingest = started.elapsed();
+    let started = Instant::now();
+    vm.set_filter_text("~s 502".into());
+    let filter = started.elapsed();
+    let started = Instant::now();
+    vm.select_flow(Some(flows[0].id()));
+    let detail = started.elapsed();
+    println!(
+        "rows={} ingest={ingest:?} ({:.0} events/s) filter={filter:?} first_detail={detail:?}",
+        vm.rows.len(),
+        count as f64 / ingest.as_secs_f64()
+    );
+    assert_eq!(vm.rows.len(), count);
+}
+
+/// Waits for the plugin page's background task, failing instead of hanging when it never
+/// finishes.
+fn settle_plugin_tasks(vm: &mut AppViewModel) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while vm.plugin_page.is_busy() {
+        assert!(
+            Instant::now() < deadline,
+            "plugin task did not finish within 30 s"
+        );
+        vm.poll_plugin_tasks();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
