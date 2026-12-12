@@ -66,6 +66,7 @@ quick-ws = WS
 quick-err = 错误
 
 col-index = #
+flow-table-columns = 表格列
 col-method = 方法
 col-url = URL
 col-status = 状态
@@ -93,6 +94,12 @@ detail-tab-diff = 对比
 
 detail-headers = 头部
 detail-body = 包体
+detail-copy-body = 复制包体
+detail-copy-headers = 复制头部
+detail-copy-base64 = 已将包体复制为 Base64
+detail-copy-prefix = 已复制保留的包体开头
+detail-copy-prefix-base64 = 已将保留的包体开头复制为 Base64
+detail-copy-failed = 无法复制包体
 detail-view-auto = 自动识别
 detail-copy-as = 复制为
 detail-replay = 重放

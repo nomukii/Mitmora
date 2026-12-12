@@ -267,6 +267,9 @@ impl MitmoraApp {
         if let Some(text) = self.vm.plugin_tasks.clipboard.take() {
             ctx.copy_text(text);
         }
+        if let Some(text) = self.vm.poll_body_copy() {
+            ctx.copy_text(text);
+        }
         self.vm.persist_preferences();
         if self.vm.system.task_pending()
             || self.vm.capture.pending()

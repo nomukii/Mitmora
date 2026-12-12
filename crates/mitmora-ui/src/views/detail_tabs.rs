@@ -1,19 +1,21 @@
 //! Per-tab bodies of the flow detail inspector: overview, request/response (headers +
 //! syntax-highlighted body or edit form), cookies, query, timeline, TLS, WebSocket and diff.
 
+use egui::scroll_area::ScrollSource;
 use egui::text::LayoutJob;
 use egui::{
     Align, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Stroke, TextEdit,
     TextFormat, Ui,
 };
-use mitmora_model::HttpFlow;
+use mitmora_model::{Body, Headers, HttpFlow};
 use mitmora_runtime::ContentViewOutput;
 
 use crate::extensions::DetailTabId;
+use crate::model::state::format_headers_text;
 use crate::model::{AppViewModel, PLUGIN_VIEW_PREFIX, format_duration, format_size};
 use crate::theme::DesignTokens;
-use crate::views::detail::{card, kv_row, kv_row_colored, mono_wrapped, muted, surface_frame};
-use crate::views::widgets::split_row;
+use crate::views::detail::{card, kv_row, kv_row_colored, mono_wrapped, muted};
+use crate::views::widgets::{split_row, subtle_button};
 
 pub(crate) fn show_http_detail(
     ui: &mut Ui,
@@ -99,7 +101,7 @@ fn show_overview(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &D
     }
 }
 
-pub(crate) fn show_message(
+fn show_message(
     ui: &mut Ui,
     vm: &mut AppViewModel,
     http: &HttpFlow,
@@ -110,137 +112,173 @@ pub(crate) fn show_message(
         show_message_editor(ui, vm, is_response, tokens);
         return;
     }
-    let headers = if is_response {
+    let (headers, body) = if is_response {
         match &http.response {
-            Some(resp) => &resp.headers,
+            Some(resp) => (&resp.headers, &resp.body),
             None => {
                 muted(ui, &vm.i18n.t("detail-no-response"), tokens);
                 return;
             }
         }
     } else {
-        &http.request.headers
+        (&http.request.headers, &http.request.body)
     };
 
-    let title = format!("{} ({})", vm.i18n.t("detail-headers"), headers.len());
-    card(ui, &title, tokens, |ui| {
-        for (key, value) in headers.iter() {
-            kv_row_colored(
-                ui,
-                &String::from_utf8_lossy(key),
-                &String::from_utf8_lossy(value),
-                tokens.tok_key,
-                tokens,
-            );
-        }
-    });
-    ui.add_space(10.0);
-    show_body_card(ui, vm, is_response, tokens);
+    let show_headers = ui
+        .horizontal(|ui| {
+            let show_headers = if is_response {
+                &mut vm.show_response_headers
+            } else {
+                &mut vm.show_request_headers
+            };
+            ui.selectable_value(show_headers, false, vm.i18n.t("detail-body"));
+            let title = format!("{} ({})", vm.i18n.t("detail-headers"), headers.len());
+            ui.selectable_value(show_headers, true, title);
+            let show_headers = *show_headers;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if show_headers {
+                    let copy = ui.add_enabled_ui(!headers.is_empty(), |ui| {
+                        subtle_button(ui, &vm.i18n.t("detail-copy-headers"), false, tokens)
+                    });
+                    if copy.inner.clicked() {
+                        ui.ctx().copy_text(format_headers_text(headers));
+                    }
+                } else {
+                    show_body_controls(ui, vm, headers, body, is_response, tokens);
+                }
+            });
+            show_headers
+        })
+        .inner;
+    ui.add_space(4.0);
+    if show_headers {
+        ScrollArea::vertical()
+            .id_salt(("message_headers", is_response))
+            .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
+            .show(ui, |ui| show_message_headers(ui, vm, headers, tokens));
+    } else {
+        show_body_preview(ui, vm, is_response, tokens);
+    }
 }
 
-/// Body card with ContentView selector (FR-VIEW-004) and a horizontally scrolling code area.
-fn show_body_card(ui: &mut Ui, vm: &mut AppViewModel, is_response: bool, tokens: &DesignTokens) {
+fn show_message_headers(ui: &mut Ui, vm: &AppViewModel, headers: &Headers, tokens: &DesignTokens) {
+    if headers.is_empty() {
+        muted(ui, &vm.i18n.t("detail-none"), tokens);
+    }
+    for (key, value) in headers.iter() {
+        kv_row_colored(
+            ui,
+            &String::from_utf8_lossy(key),
+            &String::from_utf8_lossy(value),
+            tokens.tok_key,
+            tokens,
+        );
+    }
+}
+
+fn show_body_controls(
+    ui: &mut Ui,
+    vm: &mut AppViewModel,
+    headers: &Headers,
+    body: &Body,
+    is_response: bool,
+    tokens: &DesignTokens,
+) {
     let current_id = if is_response {
         vm.detail_cache.resp_view_id.clone()
     } else {
         vm.detail_cache.req_view_id.clone()
     };
     let mut chosen = current_id.clone();
-    surface_frame(tokens).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(vm.i18n.t("detail-body")).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let auto = vm.i18n.t("detail-view-auto");
-                let selected_text = if chosen == "auto" {
-                    auto.clone()
-                } else {
-                    vm.plugin_contributions
-                        .content_view(&chosen)
-                        .map_or_else(|| chosen.clone(), |view| view.name.clone())
-                };
-                egui::ComboBox::from_id_salt(if is_response {
-                    "resp_view_combo"
-                } else {
-                    "req_view_combo"
-                })
-                .selected_text(selected_text)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, "auto".into(), auto);
-                    for info in &vm.content_views {
-                        ui.selectable_value(&mut chosen, info.id.clone(), &info.name);
-                    }
-                    for view in &vm.plugin_contributions.content_views {
-                        let name =
-                            format!("{} {}", egui_phosphor::regular::PUZZLE_PIECE, view.name);
-                        ui.selectable_value(&mut chosen, view.key.clone(), name);
-                    }
-                });
-            });
-        });
-        let rendered = if is_response {
-            vm.detail_cache.resp_rendered.as_ref()
-        } else {
-            vm.detail_cache.req_rendered.as_ref()
-        };
-        let loading = rendered.is_none()
-            && vm.selected_flow.is_some_and(|flow| {
-                vm.plugin_tasks.rendering_any(is_response, flow) || vm.detail_jobs.rendering(flow)
-            });
-        match rendered {
-            _ if loading => {
-                ui.add_space(4.0);
-                muted(ui, &vm.i18n.t("plugin-tab-loading"), tokens);
-            }
-            Some((used_id, view))
-                if view.lines.is_empty() && used_id.starts_with(PLUGIN_VIEW_PREFIX) =>
-            {
-                // A plugin view that failed reports why in its description.
-                ui.add_space(4.0);
-                muted(ui, &view.description, tokens);
-            }
-            Some((used_id, view)) if !view.lines.is_empty() => {
-                let used = vm
-                    .plugin_contributions
-                    .content_view(used_id)
-                    .map_or(used_id.as_str(), |view| view.name.as_str());
-                ui.label(
-                    RichText::new(format!("{} · {used}", view.description))
-                        .size(11.5)
-                        .color(tokens.text_muted),
-                );
-                ui.add_space(6.0);
-                code_frame(ui, is_response, view, tokens);
-            }
-            _ => {
-                ui.add_space(4.0);
-                muted(ui, &vm.i18n.t("detail-body-empty"), tokens);
-            }
+    let auto = vm.i18n.t("detail-view-auto");
+    let selected_text = if chosen == "auto" {
+        auto.clone()
+    } else {
+        vm.plugin_contributions
+            .content_view(&chosen)
+            .map_or_else(|| chosen.clone(), |view| view.name.clone())
+    };
+    egui::ComboBox::from_id_salt(if is_response {
+        "resp_view_combo"
+    } else {
+        "req_view_combo"
+    })
+    .selected_text(selected_text)
+    .show_ui(ui, |ui| {
+        ui.selectable_value(&mut chosen, "auto".into(), auto);
+        for info in &vm.content_views {
+            ui.selectable_value(&mut chosen, info.id.clone(), &info.name);
+        }
+        for view in &vm.plugin_contributions.content_views {
+            let name = format!("{} {}", egui_phosphor::regular::PUZZLE_PIECE, view.name);
+            ui.selectable_value(&mut chosen, view.key.clone(), name);
         }
     });
+    let copy = ui.add_enabled_ui(!body.is_empty() && !vm.detail_jobs.copy_pending(), |ui| {
+        subtle_button(ui, &vm.i18n.t("detail-copy-body"), false, tokens)
+    });
+    if copy.inner.clicked() {
+        vm.copy_http_body(headers, body);
+    }
     if chosen != current_id {
         vm.set_content_view(is_response, chosen);
     }
 }
 
+fn show_body_preview(ui: &mut Ui, vm: &AppViewModel, is_response: bool, tokens: &DesignTokens) {
+    let rendered = if is_response {
+        vm.detail_cache.resp_rendered.as_ref()
+    } else {
+        vm.detail_cache.req_rendered.as_ref()
+    };
+    let loading = rendered.is_none()
+        && vm.selected_flow.is_some_and(|flow| {
+            vm.plugin_tasks.rendering_any(is_response, flow) || vm.detail_jobs.rendering(flow)
+        });
+    match rendered {
+        _ if loading => {
+            ui.add_space(4.0);
+            muted(ui, &vm.i18n.t("plugin-tab-loading"), tokens);
+        }
+        Some((used_id, view))
+            if view.lines.is_empty() && used_id.starts_with(PLUGIN_VIEW_PREFIX) =>
+        {
+            // A plugin view that failed reports why in its description.
+            ui.add_space(4.0);
+            muted(ui, &view.description, tokens);
+        }
+        Some((used_id, view)) if !view.lines.is_empty() => {
+            if used_id.starts_with(PLUGIN_VIEW_PREFIX) && !view.description.is_empty() {
+                muted(ui, &view.description, tokens);
+            }
+            code_frame(ui, is_response, view, tokens);
+        }
+        _ => {
+            ui.add_space(4.0);
+            muted(ui, &vm.i18n.t("detail-body-empty"), tokens);
+        }
+    }
+}
+
 fn code_frame(ui: &mut Ui, is_response: bool, view: &ContentViewOutput, tokens: &DesignTokens) {
     let width = ui.available_width();
-    Frame::new()
+    let frame = Frame::new()
         .fill(tokens.bg_canvas)
         .stroke(Stroke::new(1.0_f32, tokens.border))
         .corner_radius(CornerRadius::same(tokens.radius_sm as u8))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(width - 22.0);
-            ScrollArea::horizontal()
-                .id_salt(if is_response {
-                    "resp_body_code"
-                } else {
-                    "req_body_code"
-                })
-                .auto_shrink([false, true])
-                .show(ui, |ui| show_highlighted_view(ui, view, tokens));
-        });
+        .inner_margin(Margin::same(8));
+    frame.show(ui, |ui| {
+        ui.set_width((width - frame.total_margin().sum().x).max(0.0));
+        ScrollArea::both()
+            .id_salt(if is_response {
+                "resp_body_code"
+            } else {
+                "req_body_code"
+            })
+            .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
+            .auto_shrink([false, true])
+            .show(ui, |ui| show_highlighted_view(ui, view, tokens));
+    });
 }
 
 fn show_message_editor(
@@ -312,7 +350,11 @@ fn show_highlighted_view(ui: &mut Ui, view: &ContentViewOutput, tokens: &DesignT
         }
     }
     job.wrap.max_width = f32::INFINITY;
-    ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend));
+    ui.add(
+        egui::Label::new(job)
+            .wrap_mode(egui::TextWrapMode::Extend)
+            .selectable(true),
+    );
 }
 
 fn show_cookies(ui: &mut Ui, vm: &AppViewModel, http: &HttpFlow, tokens: &DesignTokens) {

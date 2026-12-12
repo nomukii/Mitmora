@@ -35,7 +35,16 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
     if let Flow::Http(http) = flow.as_ref() {
         show_tabs(ui, vm, http, tokens);
     }
-    ui.add_space(10.0);
+    ui.add_space(6.0);
+
+    if let Flow::Http(http) = flow.as_ref()
+        && !http.intercepted
+        && !vm.editing_selected
+        && matches!(vm.detail_tab, DetailTabId::Request | DetailTabId::Response)
+    {
+        crate::views::detail_tabs::show_http_detail(ui, vm, http, tokens);
+        return;
+    }
 
     ScrollArea::vertical()
         .id_salt("detail_scroll")
@@ -348,7 +357,7 @@ fn plugin_tabs(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
 
 // ----- small layout helpers -------------------------------------------------------------
 
-pub(crate) fn surface_frame(tokens: &DesignTokens) -> Frame {
+fn surface_frame(tokens: &DesignTokens) -> Frame {
     Frame::new()
         .fill(tokens.bg_surface)
         .stroke(Stroke::new(1.0_f32, tokens.border))

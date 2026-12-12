@@ -188,6 +188,10 @@ fn show_more_menu(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 .size(11.5)
                 .color(tokens.text_muted),
         );
+        ui.separator();
+        ui.menu_button(vm.i18n.t("flow-table-columns"), |ui| {
+            crate::views::flow_table::show_column_choices(ui, vm);
+        });
         crate::views::plugin_actions::menu(ui, vm);
         crate::views::plugin_columns::menu(ui, vm);
     });

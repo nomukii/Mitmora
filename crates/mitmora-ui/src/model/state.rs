@@ -298,6 +298,8 @@ pub struct AppViewModel {
     pub detail_tab: DetailTabId,
     /// Cached rendered request/response views for the selected flow.
     pub detail_cache: DetailCache,
+    pub(crate) show_request_headers: bool,
+    pub(crate) show_response_headers: bool,
     /// Large bodies of the selected flow being decoded and rendered off the UI thread.
     pub detail_jobs: crate::model::detail_jobs::DetailJobs,
     /// Available content view descriptors.
@@ -425,6 +427,8 @@ impl AppViewModel {
                 resp_view_id: "auto".into(),
                 ..Default::default()
             },
+            show_request_headers: false,
+            show_response_headers: false,
             content_views,
             draft: EditDraft::default(),
             editing_selected: false,
@@ -852,6 +856,8 @@ impl AppViewModel {
             return;
         };
         if self.detail_cache.flow_id != Some(id) {
+            self.show_request_headers = false;
+            self.show_response_headers = false;
             self.detail_cache.req_rendered = None;
             self.detail_cache.resp_rendered = None;
         }
@@ -1396,7 +1402,7 @@ impl AppViewModel {
     }
 }
 
-fn format_headers_text(headers: &Headers) -> String {
+pub(crate) fn format_headers_text(headers: &Headers) -> String {
     headers
         .iter()
         .map(|(k, v)| {

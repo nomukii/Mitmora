@@ -66,6 +66,7 @@ quick-ws = WS
 quick-err = Errors
 
 col-index = #
+flow-table-columns = Table columns
 col-method = Method
 col-url = URL
 col-status = Status
@@ -93,6 +94,12 @@ detail-tab-diff = Diff
 
 detail-headers = Headers
 detail-body = Body
+detail-copy-body = Copy body
+detail-copy-headers = Copy headers
+detail-copy-base64 = Body copied as Base64
+detail-copy-prefix = Captured body prefix copied
+detail-copy-prefix-base64 = Captured body prefix copied as Base64
+detail-copy-failed = Couldn't copy body
 detail-view-auto = Auto
 detail-copy-as = Copy as
 detail-replay = Replay
