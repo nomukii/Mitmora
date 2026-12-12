@@ -1,7 +1,6 @@
 //! Independent tool windows contributed by script plugins.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use mitmora_model::FlowId;
 use mitmora_runtime::{PluginId, PluginService, PluginText, UiNode};
@@ -181,12 +180,12 @@ impl AppViewModel {
             context.values = values;
             self.invoke_plugin_command(tool.plugin, action, tool.title, context, Some(generation))
         } else {
-            let runtime = Arc::clone(self.runtime());
+            let Some(session) = self.runtime().plugin_session(&tool.plugin) else {
+                return;
+            };
             self.plugin_tasks
-                .spawn(async move {
-                    let result = runtime
-                        .invoke_plugin_ui(&tool.plugin, &tool.id, &json!(context))
-                        .await;
+                .spawn(session.activation().clone(), async move {
+                    let result = session.render_ui(&tool.id, &json!(context)).await;
                     Outcome::ToolView { generation, result }
                 })
                 .is_ok()

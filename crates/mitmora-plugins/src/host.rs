@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mitmora_contentview::{Line, Span, TokenKind, View};
 use mitmora_filter::Filter;
@@ -14,6 +15,7 @@ use mitmora_plugin_api::{
 };
 use serde::Deserialize;
 
+use crate::PluginActivation;
 use crate::builtin::{BuiltinPlugin, FlowHookHandler};
 use crate::bus::BusEvent;
 use crate::dispatch::{FlowHookAddon, Hook};
@@ -66,6 +68,7 @@ pub struct Plugin {
     status: PluginStatus,
     warnings: Vec<String>,
     logs: Arc<PluginLogBuffer>,
+    activation: Option<PluginActivation>,
 }
 
 impl std::fmt::Debug for Plugin {
@@ -80,6 +83,16 @@ impl std::fmt::Debug for Plugin {
 }
 
 impl Plugin {
+    /// The activation lease, when this plugin was resolved and loaded.
+    pub fn activation(&self) -> Option<&PluginActivation> {
+        self.activation.as_ref()
+    }
+
+    /// Whether the plugin and all required dependencies are available.
+    pub fn is_active(&self) -> bool {
+        self.activation().is_some_and(PluginActivation::is_active)
+    }
+
     /// Its descriptor.
     pub fn descriptor(&self) -> &Descriptor {
         &self.descriptor
@@ -116,11 +129,21 @@ impl Plugin {
 
     /// Whether a script plugin was auto-disabled due to consecutive runtime failures.
     pub fn is_auto_disabled(&self) -> bool {
-        match &self.backend {
-            PluginBackend::External {
-                runtime: Some(rt), ..
-            } => rt.is_auto_disabled(),
-            _ => false,
+        self.status == PluginStatus::Failed(LoadFailure::AutoDisabled)
+            || match &self.backend {
+                PluginBackend::External {
+                    runtime: Some(rt), ..
+                } => rt.is_auto_disabled(),
+                _ => false,
+            }
+    }
+
+    /// Why calls to this unavailable plugin are refused.
+    fn refusal(&self) -> ScriptError {
+        if self.is_auto_disabled() {
+            ScriptError::AutoDisabled
+        } else {
+            ScriptError::Closed
         }
     }
 
@@ -146,6 +169,7 @@ pub struct PluginHostBuilder {
     external_dirs: Vec<PathBuf>,
     scan_dirs: Vec<PathBuf>,
     disabled: BTreeSet<PluginId>,
+    quarantined: BTreeSet<PluginId>,
     order_override: Vec<PluginId>,
     data_dir: Option<PathBuf>,
     script_limits: ScriptLimits,
@@ -174,6 +198,12 @@ impl PluginHostBuilder {
     /// Keeps the plugin with this id from loading, as the user chose.
     pub fn disable(mut self, id: PluginId) -> Self {
         self.disabled.insert(id);
+        self
+    }
+
+    /// Keeps a failing script stopped when rebuilding for unrelated plugin changes.
+    pub fn quarantine(mut self, id: PluginId) -> Self {
+        self.quarantined.insert(id);
         self
     }
 
@@ -286,6 +316,8 @@ impl PluginHostBuilder {
                 Some(PluginStatus::Failed(failure.clone()))
             } else if self.disabled.contains(descriptor.id()) {
                 Some(PluginStatus::Disabled)
+            } else if self.quarantined.contains(descriptor.id()) {
+                Some(PluginStatus::Failed(LoadFailure::AutoDisabled))
             } else {
                 None
             };
@@ -357,6 +389,7 @@ impl PluginHostBuilder {
                     status,
                     warnings: Vec::new(),
                     logs,
+                    activation: None,
                 }
             })
             .collect();
@@ -427,8 +460,8 @@ pub struct PluginHost {
     plugins: Vec<Plugin>,
     /// Indices of loaded plugins, dependencies first.
     order: Vec<usize>,
-    /// Extension points of loaded plugins, plus the core ones.
-    active_points: HashSet<ExtensionPointName>,
+    /// Shared by the contributions and in-flight calls of this generation.
+    retired: Arc<AtomicBool>,
     flow_hooks: Arc<FlowHookAddon>,
     rules: Vec<LoadedRule>,
     locales: Vec<LoadedLocale>,
@@ -458,11 +491,8 @@ impl PluginHost {
         mut filters: Vec<Compiled>,
         rejected: Vec<Rejected>,
     ) -> Self {
-        let active_points: HashSet<ExtensionPointName> = order
-            .iter()
-            .flat_map(|&index| plugins[index].descriptor.extension_points())
-            .map(|point| point.name.clone())
-            .collect();
+        let retired = Arc::new(AtomicBool::new(false));
+        let mut activations: HashMap<PluginId, PluginActivation> = HashMap::new();
         let mut hooks = Vec::new();
         let mut rules = Vec::new();
         let mut locales = Vec::new();
@@ -471,7 +501,18 @@ impl PluginHost {
 
         for &index in &order {
             let plugin = &mut plugins[index];
-            plugin.warnings = inactive_extensions(&plugin.descriptor, &active_points);
+            let required = plugin
+                .descriptor
+                .depends()
+                .iter()
+                .filter(|dep| !dep.optional)
+                .filter_map(|dep| activations.get(&dep.id));
+            let disabled = plugin
+                .script_runtime()
+                .map(|runtime| runtime.disabled_flag());
+            let activation = PluginActivation::new(&retired, disabled, required);
+            activations.insert(plugin.descriptor.id().clone(), activation.clone());
+            plugin.activation = Some(activation.clone());
             plugin
                 .warnings
                 .extend(unconsumed_points(&plugin.descriptor));
@@ -504,6 +545,7 @@ impl PluginHost {
                     } => Some(Arc::new(ScriptFlowHook {
                         id: hook.id.clone(),
                         runtime: Arc::clone(rt),
+                        activation: activation.clone(),
                     })),
                     PluginBackend::External { runtime: None, .. } => None,
                 };
@@ -518,14 +560,26 @@ impl PluginHost {
                     id: hook.id.clone(),
                     filter,
                     handler,
+                    activation: activation.clone(),
                 };
                 hooks.push((hook.hooks.clone(), entry));
             }
         }
+        let active_points = order
+            .iter()
+            .flat_map(|&index| plugins[index].descriptor.extension_points())
+            .map(|point| point.name.clone())
+            .collect();
+        for &index in &order {
+            let plugin = &mut plugins[index];
+            plugin
+                .warnings
+                .extend(inactive_extensions(&plugin.descriptor, &active_points));
+        }
         Self {
             plugins: std::mem::take(plugins),
             order,
-            active_points,
+            retired,
             flow_hooks: Arc::new(FlowHookAddon::new(hooks)),
             rules,
             locales,
@@ -547,6 +601,14 @@ impl PluginHost {
             .find(|plugin| plugin.descriptor.id() == id)
     }
 
+    /// An activation lease for a currently available plugin.
+    pub fn activation(&self, id: &PluginId) -> Option<PluginActivation> {
+        self.plugin(id)?
+            .activation()
+            .filter(|lease| lease.is_active())
+            .cloned()
+    }
+
     /// Plugins whose descriptor could not be read.
     pub fn rejected(&self) -> &[Rejected] {
         &self.rejected
@@ -554,7 +616,15 @@ impl PluginHost {
 
     /// The loaded plugins, dependencies first.
     pub fn loaded(&self) -> impl Iterator<Item = &Plugin> {
-        self.order.iter().map(|&index| &self.plugins[index])
+        self.order
+            .iter()
+            .map(|&index| &self.plugins[index])
+            .filter(|plugin| plugin.is_active())
+    }
+
+    /// Invalidates the old generation when a replacement host is committed.
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
     }
 
     /// The active extensions of `point`, in load order, with the plugin providing each.
@@ -562,7 +632,14 @@ impl PluginHost {
         &'a self,
         point: &'a ExtensionPointName,
     ) -> impl Iterator<Item = (&'a PluginId, &'a RawExtension)> + 'a {
-        let active = point.is_core() || self.active_points.contains(point);
+        let active = point.is_core()
+            || self.loaded().any(|plugin| {
+                plugin
+                    .descriptor
+                    .extension_points()
+                    .iter()
+                    .any(|decl| decl.name == *point)
+            });
         self.loaded()
             .filter(move |_| active)
             .flat_map(move |plugin| {
@@ -615,7 +692,7 @@ impl PluginHost {
     /// Returns the running QuickJS runtime for a loaded script plugin, if any.
     pub fn script_runtime(&self, plugin_id: &PluginId) -> Option<Arc<ScriptRuntime>> {
         self.plugin(plugin_id)
-            .filter(|p| p.status == PluginStatus::Loaded)
+            .filter(|p| p.is_active())
             .and_then(Plugin::script_runtime)
     }
 
@@ -627,10 +704,22 @@ impl PluginHost {
         id: &str,
         payload: &serde_json::Value,
     ) -> Result<serde_json::Value, ScriptError> {
-        let Some(rt) = self.script_runtime(plugin_id) else {
+        let Some(plugin) = self.plugin(plugin_id) else {
             return Err(ScriptError::Closed);
         };
-        rt.call(category, id, payload).await
+        if !plugin.is_active() {
+            return Err(plugin.refusal());
+        }
+        let Some(rt) = plugin.script_runtime() else {
+            return Err(ScriptError::Closed);
+        };
+        let result = rt.call(category, id, payload).await?;
+        // The plugin may have been stopped while the call ran; its result no longer applies.
+        if plugin.is_active() {
+            Ok(result)
+        } else {
+            Err(plugin.refusal())
+        }
     }
 
     /// Invokes a script `mitmora.contentView` extension with a decoded body and converts its
@@ -777,6 +866,10 @@ fn bus_event_payload(event: &BusEvent) -> (&'static str, serde_json::Value) {
         BusEvent::PluginChanged { id } => (
             "plugin.changed",
             serde_json::json!({ "topic": "plugin.changed", "id": id.as_str() }),
+        ),
+        BusEvent::PluginsReloaded => (
+            "plugins.reloaded",
+            serde_json::json!({ "topic": "plugins.reloaded" }),
         ),
         BusEvent::TlsHandshakeFailed {
             host,

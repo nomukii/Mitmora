@@ -207,14 +207,37 @@ fn invalid(option: &str, value: &str, reason: impl Into<String>) -> Error {
 /// The addon applying every configured rule.
 #[derive(Debug, Default)]
 pub struct Rules {
-    block_list: Vec<Block>,
+    block_list: Vec<Guarded<Block>>,
     anticache: bool,
     anticomp: bool,
-    map_remote: Vec<MapRemote>,
-    map_local: Vec<MapLocal>,
-    modify_body: Vec<ModifyBody>,
-    modify_headers: Vec<ModifyHeaders>,
+    map_remote: Vec<Guarded<MapRemote>>,
+    map_local: Vec<Guarded<MapLocal>>,
+    modify_body: Vec<Guarded<ModifyBody>>,
+    modify_headers: Vec<Guarded<ModifyHeaders>>,
     sticky_cookie: Option<StickyCookie>,
+}
+
+type RuleGate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+pub(crate) struct Guarded<T> {
+    rule: T,
+    gate: Option<RuleGate>,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Guarded<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.rule.fmt(f)
+    }
+}
+
+impl<T> Guarded<T> {
+    pub(crate) fn is_active(&self) -> bool {
+        self.gate.as_ref().is_none_or(|gate| gate())
+    }
+
+    pub(crate) fn active(&self) -> Option<&T> {
+        self.is_active().then_some(&self.rule)
+    }
 }
 
 impl Rules {
@@ -226,35 +249,65 @@ impl Rules {
 
     /// Adds a rule after the rules of its kind; an invalid rule changes nothing.
     pub fn add_rule(&mut self, rule: Rule) -> Result<(), Error> {
-        self.add(rule.filter, rule.kind)
+        self.add_rule_with_gate(rule, None)
+    }
+
+    /// Adds a rule whose provider must remain active for it to run.
+    pub fn add_conditional_rule(
+        &mut self,
+        rule: Rule,
+        active: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<(), Error> {
+        self.add_rule_with_gate(rule, Some(std::sync::Arc::new(active)))
+    }
+
+    fn add_rule_with_gate(&mut self, rule: Rule, gate: Option<RuleGate>) -> Result<(), Error> {
+        self.add(rule.filter, rule.kind, gate)
             .map_err(|reason| Error::InvalidRule {
                 name: rule.name,
                 reason,
             })
     }
 
-    fn add(&mut self, filter: Option<Filter>, kind: RuleKind) -> Result<(), String> {
+    fn add(
+        &mut self,
+        filter: Option<Filter>,
+        kind: RuleKind,
+        gate: Option<RuleGate>,
+    ) -> Result<(), String> {
         match kind {
             RuleKind::MapLocal { url, path } => {
-                self.map_local.push(MapLocal::new(filter, &url, &path)?);
+                self.map_local.push(Guarded {
+                    rule: MapLocal::new(filter, &url, &path)?,
+                    gate,
+                });
             }
             RuleKind::MapRemote { url, replacement } => {
-                self.map_remote
-                    .push(MapRemote::new(filter, &url, &replacement)?);
+                self.map_remote.push(Guarded {
+                    rule: MapRemote::new(filter, &url, &replacement)?,
+                    gate,
+                });
             }
             RuleKind::ModifyHeaders { name, value } => {
                 let value = value.unwrap_or(Replacement::Literal(bytes::Bytes::new()));
-                self.modify_headers
-                    .push(ModifyHeaders::new(filter, name, value)?);
+                self.modify_headers.push(Guarded {
+                    rule: ModifyHeaders::new(filter, name, value)?,
+                    gate,
+                });
             }
             RuleKind::ModifyBody {
                 pattern,
                 replacement,
             } => {
-                self.modify_body
-                    .push(ModifyBody::new(filter, &pattern, replacement)?);
+                self.modify_body.push(Guarded {
+                    rule: ModifyBody::new(filter, &pattern, replacement)?,
+                    gate,
+                });
             }
-            RuleKind::Block { status } => self.block_list.push(Block::new(filter, status)?),
+            RuleKind::Block { status } => self.block_list.push(Guarded {
+                rule: Block::new(filter, status)?,
+                gate,
+            }),
         }
         Ok(())
     }
@@ -300,10 +353,14 @@ fn parse_all<T>(
     option: &str,
     values: &[String],
     parse: impl Fn(&str) -> Result<T, String>,
-) -> Result<Vec<T>, Error> {
+) -> Result<Vec<Guarded<T>>, Error> {
     values
         .iter()
-        .map(|value| parse(value).map_err(|reason| invalid(option, value, reason)))
+        .map(|value| {
+            parse(value)
+                .map(|rule| Guarded { rule, gate: None })
+                .map_err(|reason| invalid(option, value, reason))
+        })
         .collect()
 }
 

@@ -4,10 +4,8 @@
 //! Plugin calls take up to the script time budget, so they run in the background; the results
 //! are collected by [`AppViewModel::poll_plugin_calls`].
 
-use std::sync::Arc;
-
 use mitmora_model::FlowId;
-use mitmora_runtime::{ContentViewOutput, PluginId, ServiceError, UiNode};
+use mitmora_runtime::{ContentViewOutput, PluginActivation, PluginId, ServiceError, UiNode};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -40,6 +38,7 @@ enum Outcome {
         for_response: bool,
         flow: FlowId,
         key: String,
+        generation: u64,
         result: Result<ContentViewOutput, ServiceError>,
     },
     Tab {
@@ -70,7 +69,7 @@ pub struct PluginTabView {
 /// Plugin calls in flight and their latest results.
 #[derive(Default)]
 pub struct PluginTasks {
-    pending: Vec<oneshot::Receiver<Outcome>>,
+    pending: Vec<(PluginActivation, oneshot::Receiver<Outcome>)>,
     /// Content views being rendered: `(for_response, flow, key)`.
     rendering: Vec<(bool, FlowId, String)>,
     deferred_body: [Option<BodyViewRequest>; 2],
@@ -135,17 +134,19 @@ impl PluginTasks {
         self.tab_pending == Some((flow, tab))
     }
 
-    fn spawn<F>(&mut self, work: F) -> Result<(), ()>
+    fn spawn<F>(&mut self, activation: PluginActivation, work: F) -> Result<(), ()>
     where
         F: std::future::Future<Output = Outcome> + Send + 'static,
     {
         let handle = tokio::runtime::Handle::try_current().map_err(|_| ())?;
         let (tx, rx) = oneshot::channel();
+        let lease = activation.clone();
         handle.spawn(async move {
-            // The receiver is gone only if the interface shut down.
-            let _ = tx.send(work.await);
+            if lease.is_active() {
+                let _ = tx.send(work.await);
+            }
         });
-        self.pending.push(rx);
+        self.pending.push((activation, rx));
         Ok(())
     }
 }
@@ -153,7 +154,34 @@ impl PluginTasks {
 impl AppViewModel {
     /// Reloads what plugins add to the interface (after a plugin change).
     pub fn refresh_plugin_contributions(&mut self) {
-        self.plugin_contributions = PluginContributions::load(self.runtime().as_ref(), &self.i18n);
+        use crate::extensions::DetailTabId;
+
+        let next = PluginContributions::load(self.runtime().as_ref(), &self.i18n);
+        if let DetailTabId::Plugin(index) = self.detail_tab {
+            let current = self
+                .plugin_contributions
+                .detail_tabs
+                .get(usize::from(index));
+            self.detail_tab = current
+                .and_then(|current| {
+                    next.detail_tabs
+                        .iter()
+                        .position(|tab| tab.plugin == current.plugin && tab.id == current.id)
+                })
+                .and_then(|index| u16::try_from(index).ok())
+                .map_or(DetailTabId::Request, DetailTabId::Plugin);
+        }
+        let refresh_body = self.plugin_contributions.content_views != next.content_views
+            || !self.plugin_tasks.rendering.is_empty()
+            || [
+                &self.detail_cache.req_rendered,
+                &self.detail_cache.resp_rendered,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|(id, _)| id.starts_with(PLUGIN_VIEW_PREFIX));
+        self.plugin_contributions = next;
+        self.cancel_inactive_plugin_jobs();
         self.plugin_tasks.contributions_generation += 1;
         self.plugin_tasks.tab_view = None;
         self.plugin_tasks.tab_pending = None;
@@ -172,19 +200,33 @@ impl AppViewModel {
         if filtered {
             self.rebuild_visible();
         }
-        self.plugin_tasks.tab_view = None;
         if let Some(tool) = &self.plugin_tasks.tool
             && self.active_plugin_tool().is_some()
         {
             self.open_plugin_tool_with_flows(&tool.key.clone(), tool.flows.clone());
         } else if self.active_page == ActivePage::PluginTool {
+            self.close_plugin_tool();
             self.set_active_page(ActivePage::Flows);
         }
-        // A tab whose plugin went away falls back to the request.
-        if let crate::extensions::DetailTabId::Plugin(tab) = self.detail_tab
-            && usize::from(tab) >= self.plugin_contributions.detail_tabs.len()
-        {
-            self.detail_tab = crate::extensions::DetailTabId::Request;
+        if refresh_body {
+            self.plugin_tasks.rendering.clear();
+            for chosen in [
+                &mut self.detail_cache.req_view_id,
+                &mut self.detail_cache.resp_view_id,
+            ] {
+                if chosen.starts_with(PLUGIN_VIEW_PREFIX)
+                    && self.plugin_contributions.content_view(chosen).is_none()
+                {
+                    *chosen = "auto".into();
+                }
+            }
+            self.clear_pending_plugin_view(false);
+            self.clear_pending_plugin_view(true);
+            self.detail_cache.req_rendered = None;
+            self.detail_cache.resp_rendered = None;
+            if !self.editing_selected {
+                self.refresh_selected_detail();
+            }
         }
     }
 
@@ -221,12 +263,12 @@ impl AppViewModel {
         context: ActionContext,
         tool_generation: Option<u64>,
     ) -> bool {
-        let runtime = Arc::clone(self.runtime());
+        let Some(session) = self.runtime().plugin_session(&plugin) else {
+            return false;
+        };
         self.plugin_tasks
-            .spawn(async move {
-                let result = runtime
-                    .invoke_plugin_action(&plugin, &id, &json!(context))
-                    .await;
+            .spawn(session.activation().clone(), async move {
+                let result = session.call("action", &id, &json!(context)).await;
                 Outcome::Action {
                     tool_generation,
                     action: ActionResult {
@@ -266,19 +308,23 @@ impl AppViewModel {
             return;
         }
         self.plugin_tasks.deferred_body[slot] = None;
-        let runtime = Arc::clone(self.runtime());
+        let Some(session) = self.runtime().plugin_session(&view.plugin) else {
+            return;
+        };
         let task_key = key.clone();
-        let spawned = self.plugin_tasks.spawn(async move {
-            let result = runtime
-                .invoke_plugin_content_view(&view.plugin, &view.id, &content_type, &body)
-                .await;
-            Outcome::ContentView {
-                for_response,
-                flow,
-                key: task_key,
-                result,
-            }
-        });
+        let generation = self.plugin_tasks.contributions_generation;
+        let spawned = self
+            .plugin_tasks
+            .spawn(session.activation().clone(), async move {
+                let result = session.render_body(&view.id, &content_type, &body).await;
+                Outcome::ContentView {
+                    for_response,
+                    flow,
+                    key: task_key,
+                    generation,
+                    result,
+                }
+            });
         if spawned.is_ok() {
             self.plugin_tasks.rendering.push((for_response, flow, key));
         }
@@ -319,21 +365,23 @@ impl AppViewModel {
         let Some(detail) = self.plugin_contributions.detail_tabs.get(tab).cloned() else {
             return;
         };
-        let runtime = Arc::clone(self.runtime());
+        let Some(session) = self.runtime().plugin_session(&detail.plugin) else {
+            return;
+        };
         let locale = self.i18n.language_code().to_owned();
         let generation = self.plugin_tasks.contributions_generation;
-        let spawned = self.plugin_tasks.spawn(async move {
-            let context = json!({ "flowId": flow.to_string(), "locale": locale });
-            let result = runtime
-                .invoke_plugin_ui(&detail.plugin, &detail.id, &context)
-                .await;
-            Outcome::Tab {
-                flow,
-                tab,
-                generation,
-                result,
-            }
-        });
+        let spawned = self
+            .plugin_tasks
+            .spawn(session.activation().clone(), async move {
+                let context = json!({ "flowId": flow.to_string(), "locale": locale });
+                let result = session.render_ui(&detail.id, &context).await;
+                Outcome::Tab {
+                    flow,
+                    tab,
+                    generation,
+                    result,
+                }
+            });
         if spawned.is_ok() {
             self.plugin_tasks.tab_pending = Some((flow, tab));
             self.plugin_tasks.live_tab_dirty = false;
@@ -378,9 +426,11 @@ impl AppViewModel {
         let mut finished = Vec::new();
         self.plugin_tasks
             .pending
-            .retain_mut(|rx| match rx.try_recv() {
+            .retain_mut(|(activation, rx)| match rx.try_recv() {
                 Ok(outcome) => {
-                    finished.push(outcome);
+                    if activation.is_active() {
+                        finished.push(outcome);
+                    }
                     false
                 }
                 Err(oneshot::error::TryRecvError::Empty) => true,
@@ -424,8 +474,12 @@ impl AppViewModel {
                 for_response,
                 flow,
                 key,
+                generation,
                 result,
             } => {
+                if generation != self.plugin_tasks.contributions_generation {
+                    return;
+                }
                 self.plugin_tasks
                     .rendering
                     .retain(|(r, f, k)| !(*r == for_response && *f == flow && *k == key));

@@ -23,8 +23,7 @@ const QUERY_MIN_WIDTH: f32 = 200.0;
 
 /// Renders the toolbar above the traffic split view.
 pub(crate) fn show_toolbar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
-    let intercept_field =
-        vm.runtime().is_intercept_active() || !vm.intercept_filter_text.is_empty();
+    let intercept_field = intercept_field_visible(vm);
     let needed = ONE_ROW_WIDTH
         + if intercept_field {
             INTERCEPT_FIELD_WIDTH
@@ -85,28 +84,11 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
         vm.dispatch_action(UiActionId::TogglePauseCapture);
     }
 
-    let intercept_on = vm.runtime().is_intercept_active();
-    let label = format!("{} {}", icons::HAND_PALM, vm.i18n.t("toolbar-intercept"));
-    let (fill, fg, stroke) = if intercept_on {
-        (
-            tokens.warning_bg,
-            tokens.warning_fg,
-            Stroke::new(1.0_f32, tokens.warning_fg.gamma_multiply(0.35)),
-        )
-    } else {
-        (
-            tokens.bg_surface,
-            tokens.text_primary,
-            Stroke::new(1.0_f32, tokens.border),
-        )
-    };
-    let button = egui::Button::new(RichText::new(label).color(fg))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(tokens.radius_sm as u8))
-        .min_size(vec2(0.0, CONTROL_HEIGHT));
-    if ui.add(button).clicked() {
-        vm.dispatch_action(UiActionId::ToggleIntercept);
+    if vm
+        .runtime()
+        .is_plugin_active(mitmora_runtime::INTERCEPT_PLUGIN_ID)
+    {
+        show_intercept_button(ui, vm, tokens);
     }
 
     let held = vm.intercepted_count();
@@ -121,7 +103,7 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
         }
     }
 
-    if intercept_on || !vm.intercept_filter_text.is_empty() {
+    if intercept_field_visible(vm) {
         let resp = ui.add(
             TextEdit::singleline(&mut vm.intercept_filter_text)
                 .desired_width(INTERCEPT_FIELD_WIDTH)
@@ -144,6 +126,38 @@ fn show_capture_controls(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignToke
     let clear = format!("{} {}", icons::TRASH, vm.i18n.t("toolbar-clear"));
     if subtle_button(ui, &clear, false, tokens).clicked() {
         vm.dispatch_action(UiActionId::ClearFlows);
+    }
+}
+
+fn intercept_field_visible(vm: &AppViewModel) -> bool {
+    vm.runtime()
+        .is_plugin_active(mitmora_runtime::INTERCEPT_PLUGIN_ID)
+        && (vm.runtime().is_intercept_active() || !vm.intercept_filter_text.is_empty())
+}
+
+fn show_intercept_button(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    let intercept_on = vm.runtime().is_intercept_active();
+    let label = format!("{} {}", icons::HAND_PALM, vm.i18n.t("toolbar-intercept"));
+    let (fill, fg, stroke) = if intercept_on {
+        (
+            tokens.warning_bg,
+            tokens.warning_fg,
+            Stroke::new(1.0_f32, tokens.warning_fg.gamma_multiply(0.35)),
+        )
+    } else {
+        (
+            tokens.bg_surface,
+            tokens.text_primary,
+            Stroke::new(1.0_f32, tokens.border),
+        )
+    };
+    let button = egui::Button::new(RichText::new(label).color(fg))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(tokens.radius_sm as u8))
+        .min_size(vec2(0.0, CONTROL_HEIGHT));
+    if ui.add(button).clicked() {
+        vm.dispatch_action(UiActionId::ToggleIntercept);
     }
 }
 

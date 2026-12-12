@@ -18,7 +18,6 @@ use mitmora_plugins::{
 use mitmora_proxy::{Mode, ModeSpec, Options, RunningServer};
 use tokio::sync::broadcast;
 
-use crate::Runtime;
 use crate::capture::RunningCapture;
 use crate::plugins::catalog::PluginCatalog;
 use crate::service::{
@@ -26,6 +25,7 @@ use crate::service::{
     OptionKind, OptionMeta, OptionService, OptionValue, PluginService, PluginSummary, ServiceError,
     SystemProxyStatus, SystemService, TlsFailureRecord,
 };
+use crate::{FlowService, Runtime};
 
 /// Tracks dynamically started/stopped mode servers for [`ModeService`].
 #[derive(Debug, Default)]
@@ -463,7 +463,7 @@ impl OptionService for Runtime {
         option_metas(
             &opts,
             self.interception.filter(),
-            self.interception.is_active(),
+            self.is_intercept_active(),
         )
     }
 
@@ -489,12 +489,10 @@ impl OptionService for Runtime {
 
         if name == "intercept" {
             let filter = values.first().map(String::as_str);
-            self.interception
-                .set_filter(filter.map(str::trim).filter(|s| !s.is_empty()))
-                .map_err(|err| ServiceError::invalid_filter(&err))?;
-            self.bus.publish(BusEvent::OptionChanged {
-                name: name.to_owned(),
-            });
+            FlowService::set_intercept_filter(
+                self,
+                filter.map(str::trim).filter(|s| !s.is_empty()),
+            )?;
             return self.get_option(name);
         }
         if name == "intercept_active" {
@@ -509,10 +507,13 @@ impl OptionService for Runtime {
                     ));
                 }
             };
-            self.interception.set_active(active);
-            self.bus.publish(BusEvent::OptionChanged {
-                name: name.to_owned(),
-            });
+            if active && !self.is_plugin_active(crate::INTERCEPT_PLUGIN_ID) {
+                return Err(ServiceError::new(
+                    "plugin_inactive",
+                    "the interception plugin is inactive",
+                ));
+            }
+            FlowService::set_intercept_active(self, active);
             return self.get_option(name);
         }
 
@@ -831,6 +832,9 @@ impl PluginService for Runtime {
     }
 
     fn set_plugin_enabled(&self, id: &PluginId, enabled: bool) -> Result<(), ServiceError> {
+        if !enabled && id.as_str() == crate::INTERCEPT_PLUGIN_ID {
+            self.interception.set_active(false);
+        }
         self.plugins.set_enabled(id, enabled)?;
         self.save_plugin_settings();
         Ok(())

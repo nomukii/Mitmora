@@ -20,7 +20,6 @@ use mitmora_model::{
 use mitmora_runtime::{Runtime, RuntimeConfig};
 use mitmora_ui::{
     ActivePage, FlowRow, MitmoraApp, NoopMcpController, SettingsCategory, UiActionId,
-    builtin_plugins,
 };
 
 fn sample_flow() -> Flow {
@@ -59,7 +58,6 @@ fn sample_flow() -> Flow {
 fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
     let runtime = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -89,7 +87,6 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
     // Also verify dedicated Settings and MCP pages render cleanly.
     let runtime2 = Arc::new(
         Runtime::build(RuntimeConfig {
-            plugins: builtin_plugins(),
             ..RuntimeConfig::default()
         })
         .unwrap(),
@@ -240,7 +237,6 @@ mod layout_geometry {
     fn build_runtime() -> Arc<Runtime> {
         Arc::new(
             Runtime::build(RuntimeConfig {
-                plugins: builtin_plugins(),
                 ..RuntimeConfig::default()
             })
             .unwrap(),

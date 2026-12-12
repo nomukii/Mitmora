@@ -5,7 +5,6 @@ use egui::{CornerRadius, Frame, Margin, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icons;
 use mitmora_model::FlowId;
-use mitmora_runtime::SystemService;
 
 use crate::extensions::FlowColumnId;
 use crate::model::{
@@ -368,7 +367,6 @@ fn url_cell(ui: &mut Ui, row: &FlowRow, tokens: &DesignTokens) {
 /// the proxy address and the certificate installation page, both one click to copy.
 fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
     let proxy_addr = vm.primary_proxy_addr();
-    let cert_url = vm.runtime().onboarding_url();
     let copy_label = format!("{} {}", icons::COPY, vm.i18n.t("copy-btn"));
 
     let top = ((ui.available_height() - 320.0) * 0.4).max(24.0);
@@ -412,19 +410,9 @@ fn show_empty_state(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
                 ui.ctx().copy_text(proxy_addr.clone());
                 vm.notify(vm.i18n.t("mcp-copied"));
             }
+            let action = system::cert_download_row(ui, vm, "empty-cert-url", tokens);
             row_divider(ui, tokens);
-            if copy_field_row(
-                ui,
-                &vm.i18n.t("empty-cert-url"),
-                &cert_url,
-                &copy_label,
-                tokens,
-            ) {
-                ui.ctx().copy_text(cert_url.clone());
-                vm.notify(vm.i18n.t("mcp-copied"));
-            }
-            row_divider(ui, tokens);
-            system::cert_trust_row(ui, vm, tokens)
+            action.or(system::cert_trust_row(ui, vm, tokens))
         });
         if let Some(action) = cert_action {
             system::apply_action(&ui.ctx().clone(), vm, action);

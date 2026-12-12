@@ -260,6 +260,10 @@ impl ScriptRuntime {
         self.disabled.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn disabled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.disabled)
+    }
+
     /// Re-enables an auto-disabled plugin and clears its failure counter.
     pub fn reset_auto_disable(&self) {
         self.consecutive_failures.store(0, Ordering::Relaxed);
@@ -334,6 +338,9 @@ impl ScriptRuntime {
             self.logs.push(PluginLogLevel::Error, msg.clone());
             tracing::warn!(plugin = %self.plugin_id, "{msg}");
             if let Some(bus) = &self.callbacks.bus {
+                bus.publish(BusEvent::PluginChanged {
+                    id: self.plugin_id.clone(),
+                });
                 bus.publish(BusEvent::Log {
                     level: "WARN".into(),
                     target: format!("plugin.{}", self.plugin_id),

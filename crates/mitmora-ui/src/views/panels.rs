@@ -257,7 +257,7 @@ pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if mcp_status_link(ui, vm, tokens).clicked() {
+            if vm.mcp_available && mcp_status_link(ui, vm, tokens).clicked() {
                 vm.open_mcp_settings();
             }
             crate::views::plugin_jobs::status(ui, vm);

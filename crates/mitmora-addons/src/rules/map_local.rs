@@ -14,7 +14,7 @@ use mitmora_model::{Headers, HttpFlow, Response};
 use regex::Regex;
 
 use super::spec::parse_spec;
-use super::{SERVER, matches};
+use super::{Guarded, SERVER, matches};
 
 /// One `[/flow-filter]/url-regex/file-or-directory` rule.
 #[derive(Debug)]
@@ -108,13 +108,16 @@ fn safe_join(root: &Path, untrusted: &str) -> Option<PathBuf> {
 
 /// Answers the request from the first rule that has a file for it; with a 404 if rules apply
 /// but none of their files exist.
-pub(crate) async fn apply(rules: &[MapLocal], flow: &mut HttpFlow) {
+pub(crate) async fn apply(rules: &[Guarded<MapLocal>], flow: &mut HttpFlow) {
     if rules.is_empty() {
         return;
     }
     let url = flow.request.pretty_url();
     let mut tried = Vec::new();
-    for rule in rules {
+    for guarded in rules {
+        let Some(rule) = guarded.active() else {
+            continue;
+        };
         let Some(candidates) = rule.candidates(flow, &url).await else {
             continue;
         };
@@ -126,18 +129,24 @@ pub(crate) async fn apply(rules: &[MapLocal], flow: &mut HttpFlow) {
                 continue;
             }
             match tokio::fs::read(candidate).await {
-                Ok(contents) => {
+                Ok(contents) if guarded.is_active() => {
                     flow.response = Some(file_response(candidate, contents.into()));
                     return;
                 }
+                Ok(_) => break,
                 Err(error) => {
                     tracing::warn!(path = %candidate.display(), %error, "cannot read file");
                     break;
                 }
             }
         }
-        tried.extend(candidates);
+        tried.push((guarded, candidates));
     }
+    let tried: Vec<_> = tried
+        .into_iter()
+        .filter(|(guarded, _)| guarded.is_active())
+        .flat_map(|(_, candidates)| candidates)
+        .collect();
     if !tried.is_empty() {
         tracing::info!(url, candidates = ?tried, "none of the local file candidates exist");
         flow.response = Some(Response::new(404, Headers::new(), Bytes::new()));

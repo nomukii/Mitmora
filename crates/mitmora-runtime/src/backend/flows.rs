@@ -558,6 +558,12 @@ impl FlowService for Runtime {
     }
 
     fn set_intercept_filter(&self, filter: Option<&str>) -> Result<(), ServiceError> {
+        if filter.is_some() && !self.is_plugin_active(crate::INTERCEPT_PLUGIN_ID) {
+            return Err(ServiceError::new(
+                "plugin_inactive",
+                "the interception plugin is inactive",
+            ));
+        }
         let normalized = filter.map(str::trim).filter(|s| !s.is_empty());
         self.interception
             .set_filter(normalized)
@@ -573,6 +579,9 @@ impl FlowService for Runtime {
     }
 
     fn set_intercept_active(&self, active: bool) {
+        if active && !self.is_plugin_active(crate::INTERCEPT_PLUGIN_ID) {
+            return;
+        }
         self.interception.set_active(active);
         self.bus.publish(BusEvent::OptionChanged {
             name: "intercept_active".into(),
@@ -580,7 +589,7 @@ impl FlowService for Runtime {
     }
 
     fn is_intercept_active(&self) -> bool {
-        self.interception.is_active()
+        self.is_plugin_active(crate::INTERCEPT_PLUGIN_ID) && self.interception.is_active()
     }
 
     fn intercepted_flows(&self) -> Vec<FlowId> {

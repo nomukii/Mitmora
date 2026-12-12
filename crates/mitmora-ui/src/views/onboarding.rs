@@ -11,7 +11,8 @@ use crate::icon::paint_brand_mark;
 use crate::model::AppViewModel;
 use crate::theme::DesignTokens;
 use crate::views::system::{
-    SystemAction, apply_action, badge, cert_badge, cert_button, copy_row, proxy_badge, proxy_switch,
+    SystemAction, apply_action, badge, cert_badge, cert_button, cert_download_row, copy_row,
+    proxy_badge, proxy_switch,
 };
 use crate::views::widgets::{primary_button, split_row, subtle_button, two_col_row};
 use mitmora_runtime::CertTrustStatus;
@@ -218,15 +219,7 @@ fn cert_step(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<Sy
     if vm.system.cert_trust != CertTrustStatus::Unsupported {
         return action;
     }
-    ui.add_space(4.0);
-    let url = vm.system.onboarding_url.clone();
-    action.or(copy_row(
-        ui,
-        vm,
-        &vm.i18n.t("system-cert-download"),
-        &url,
-        tokens,
-    ))
+    action.or(cert_download_row(ui, vm, "system-cert-download", tokens))
 }
 
 fn proxy_step(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<SystemAction> {
@@ -254,13 +247,5 @@ fn lan_step(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) -> Option<Sys
         .next()
         .unwrap_or_else(|| vm.primary_proxy_addr());
     let action = copy_row(ui, vm, &vm.i18n.t("onboarding-proxy-addr"), &proxy, tokens);
-    ui.add_space(6.0);
-    let url = vm.system.onboarding_url.clone();
-    action.or(copy_row(
-        ui,
-        vm,
-        &vm.i18n.t("system-cert-download"),
-        &url,
-        tokens,
-    ))
+    action.or(cert_download_row(ui, vm, "system-cert-download", tokens))
 }

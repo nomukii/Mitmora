@@ -50,6 +50,11 @@ pub enum Error {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct McpPlugin;
 
+impl McpPlugin {
+    /// ID of the bundled server plugin.
+    pub const ID: &str = "mitmora.mcp";
+}
+
 impl BuiltinPlugin for McpPlugin {
     fn descriptor(&self) -> &str {
         include_str!("plugin.json")
