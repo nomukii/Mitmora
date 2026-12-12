@@ -267,6 +267,7 @@ fn show_action_bar(
         if subtle_button(ui, &compare, vm.diff_left == Some(flow_id), tokens).clicked() {
             vm.dispatch_action(UiActionId::PinForDiff);
         }
+        crate::views::plugin_detail::detail_action_buttons(ui, vm, flow_id, tokens);
         ui.menu_button(
             format!("{} {}", icons::EXPORT, vm.i18n.t("detail-copy-as")),
             |ui| {
@@ -291,6 +292,10 @@ fn show_tabs(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &Desig
     let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(16.0, 0.0);
         for &tab in DetailTabId::ALL {
+            // Plugin tabs come before the overview, which closes the row.
+            if tab == DetailTabId::Overview {
+                plugin_tabs(ui, vm, tokens);
+            }
             let relevant = match tab {
                 DetailTabId::WebSocket => http.websocket.is_some(),
                 DetailTabId::Diff => vm.diff_left.is_some(),
@@ -317,6 +322,25 @@ fn show_tabs(ui: &mut Ui, vm: &mut AppViewModel, http: &HttpFlow, tokens: &Desig
             Stroke::new(1.0_f32, tokens.border),
         ),
     );
+}
+
+/// The tabs plugins add, labelled with their own titles.
+fn plugin_tabs(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTokens) {
+    let titles: Vec<String> = vm
+        .plugin_contributions
+        .detail_tabs
+        .iter()
+        .map(|tab| tab.title.clone())
+        .collect();
+    for (index, title) in titles.iter().enumerate() {
+        let Ok(id) = u16::try_from(index) else {
+            break;
+        };
+        let tab = DetailTabId::Plugin(id);
+        if underline_tab(ui, vm.detail_tab == tab, title, tokens).clicked() {
+            vm.detail_tab = tab;
+        }
+    }
 }
 
 // ----- small layout helpers -------------------------------------------------------------

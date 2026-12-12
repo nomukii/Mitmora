@@ -36,6 +36,13 @@ fn show(request: FileDialogRequest) -> Vec<PathBuf> {
         FileDialogRequest::OpenPluginFolder => {
             rfd::FileDialog::new().pick_folder().into_iter().collect()
         }
+        FileDialogRequest::SaveFile { file_name } => {
+            let mut dialog = rfd::FileDialog::new().set_file_name(&file_name);
+            if let Some((_, extension)) = file_name.rsplit_once('.') {
+                dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
+            }
+            dialog.save_file().into_iter().collect()
+        }
     }
 }
 

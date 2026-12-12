@@ -165,6 +165,9 @@ pub trait PluginService: Send + Sync {
     /// Returns all active extensions for a validated [`ExtensionPointName`].
     fn extensions_by_name(&self, point: &ExtensionPointName) -> Vec<(PluginId, RawExtension)>;
 
+    /// Actions declared by loaded plugins (FR-PLUG-005), in load order.
+    fn plugin_actions(&self) -> Vec<(PluginId, mitmora_plugin_api::Action)>;
+
     /// Loaded external Fluent locale packs (`mitmora.locale`).
     fn plugin_locales(&self) -> Vec<LoadedLocale>;
 

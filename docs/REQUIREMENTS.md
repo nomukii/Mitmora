@@ -222,6 +222,7 @@ Mitmora 是一个全新的开源项目，用 Rust 从头编写原生抓包软件
 | FR-PLUG-015 | 开发体验：TypeScript 类型定义、插件模板、示例插件、开发模式热重载（`mitmora run --plugin <目录>`） | P1 | M6 |
 | FR-PLUG-016 | 插件签名与官方插件市场 | P2 | — |
 | FR-PLUG-017 | 插件读取流量：声明 `flows` 权限（`read`/`write`）的脚本可用 `mitmora.flows.list(过滤表达式, 数量)` 查询最新的流量摘要（单次最多 1000 条）、`get(id)` 取完整请求与响应、`har(ids)` 导出 HAR；钩子和 `get` 给出的包体都按 `Content-Encoding` 解码，文本给 `bodyText`，二进制给 `bodyBase64`（上限 2 MiB） | P0 | M11 |
+| FR-PLUG-018 | 插件界面接入（插件 API 1.1，用到这些能力的插件声明 `"apiVersion": "^1.1"`）：`plugin.json` 中分组为 `FlowContextMenu`/`FlowDetailToolbar` 的动作出现在流量右键菜单（多选时作用于所选流量）与详情工具栏，`onAction` 可返回 `notify`（浮动通知）、`copy`（复制）、`saveFile`（通过保存对话框写文件）；`mitmora.flowDetailTab` 在详情标签栏显示，内容由 `onUiRender` 返回的声明式界面绘制，按钮回调 `onAction`；`mitmora.contentView` 出现在包体视图选择器，声明 `contentTypes` 的视图在「自动」模式下优先使用；插件调用在后台执行；`mitmora.notify` 显示为浮动通知，`mitmora.clipboard.write` 写入系统剪贴板 | P0 | M11 |
 
 ## 6. 兼容性清单（与 mitmproxy）
 

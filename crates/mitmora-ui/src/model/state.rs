@@ -18,6 +18,7 @@ use crate::model::capture::CaptureState;
 use crate::model::files::FileTasks;
 use crate::model::flow_row::{FlowRow, QuickFilter, SortDirection};
 use crate::model::hosts::HostList;
+use crate::model::plugin_ext::{PLUGIN_VIEW_PREFIX, PluginContributions, PluginTasks};
 use crate::model::plugins::PluginPage;
 use crate::model::selection::FlowSelection;
 use crate::model::system::SystemState;
@@ -312,6 +313,10 @@ pub struct AppViewModel {
 
     /// Notifications shown over the window (results of actions, errors).
     pub toasts: Toasts,
+    /// Actions, detail tabs and content views added by plugins.
+    pub plugin_contributions: PluginContributions,
+    /// Plugin calls in flight and their results.
+    pub plugin_tasks: PluginTasks,
     /// Last exported text snippet (for copy-to-clipboard and testing).
     pub last_exported: Option<String>,
     /// Whether the search/filter input should request focus on the next frame.
@@ -403,6 +408,8 @@ impl AppViewModel {
             mcp_read_only_input,
             mcp_require_token_input,
             toasts: Toasts::default(),
+            plugin_contributions: PluginContributions::default(),
+            plugin_tasks: PluginTasks::default(),
             last_exported: None,
             focus_search_requested: false,
             system,
@@ -411,6 +418,7 @@ impl AppViewModel {
             capture,
         };
         vm.reload_plugin_resources();
+        vm.refresh_plugin_contributions();
         vm.restore_preferences();
         vm.reload_all_flows();
         vm
@@ -474,6 +482,17 @@ impl AppViewModel {
                         }
                         BusEvent::TlsHandshakeFailed { .. } => {
                             self.tls_failures = self.runtime.tls_failures();
+                        }
+                        BusEvent::PluginNotification { title, body, .. } => {
+                            let text = if body.is_empty() {
+                                title
+                            } else {
+                                format!("{title}: {body}")
+                            };
+                            self.notify(text);
+                        }
+                        BusEvent::ClipboardWrite { text, .. } => {
+                            self.plugin_tasks.clipboard = Some(text);
                         }
                         _ => {}
                     }
@@ -731,15 +750,7 @@ impl AppViewModel {
             .unwrap_or_default();
         let req_ct = http.request.headers.get_str("content-type");
         let req_grpc = http.request.headers.get_str("grpc-encoding");
-        self.detail_cache.req_rendered = self
-            .runtime
-            .render_content(
-                Some(&self.detail_cache.req_view_id),
-                &req_bytes,
-                req_ct,
-                req_grpc,
-            )
-            .ok();
+        self.render_body(false, &req_bytes, req_ct, req_grpc);
 
         let resp_bytes: Vec<u8> = if let Some(resp) = &http.response {
             let bytes = self
@@ -748,10 +759,7 @@ impl AppViewModel {
                 .unwrap_or_default();
             let ct = resp.headers.get_str("content-type");
             let grpc = resp.headers.get_str("grpc-encoding");
-            self.detail_cache.resp_rendered = self
-                .runtime
-                .render_content(Some(&self.detail_cache.resp_view_id), &bytes, ct, grpc)
-                .ok();
+            self.render_body(true, &bytes, ct, grpc);
             bytes.to_vec()
         } else {
             self.detail_cache.resp_rendered = None;
@@ -779,6 +787,48 @@ impl AppViewModel {
                 mark: http.marked.clone(),
                 comment: http.comment.clone(),
             };
+        }
+    }
+
+    /// Renders a decoded body with the chosen view. A plugin view (chosen, or picked
+    /// automatically for the content type) renders in the background; built-in views render
+    /// here.
+    fn render_body(
+        &mut self,
+        for_response: bool,
+        bytes: &[u8],
+        content_type: Option<&str>,
+        grpc: Option<&str>,
+    ) {
+        let chosen = if for_response {
+            &self.detail_cache.resp_view_id
+        } else {
+            &self.detail_cache.req_view_id
+        };
+        let plugin_view = if chosen.starts_with(PLUGIN_VIEW_PREFIX) {
+            Some(chosen.clone())
+        } else if chosen == "auto" && !bytes.is_empty() {
+            self.plugin_contributions
+                .auto_content_view(content_type)
+                .map(|view| view.key.clone())
+        } else {
+            None
+        };
+        let rendered = match plugin_view {
+            Some(key) => {
+                let content_type = content_type.unwrap_or_default().to_owned();
+                self.render_plugin_view(for_response, key, bytes.to_vec(), content_type);
+                None
+            }
+            None => self
+                .runtime
+                .render_content(Some(chosen), bytes, content_type, grpc)
+                .ok(),
+        };
+        if for_response {
+            self.detail_cache.resp_rendered = rendered;
+        } else {
+            self.detail_cache.req_rendered = rendered;
         }
     }
 

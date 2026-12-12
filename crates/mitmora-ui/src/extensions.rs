@@ -149,6 +149,8 @@ pub enum DetailTabId {
     WebSocket,
     /// Side-by-side flow diff.
     Diff,
+    /// A plugin tab (`mitmora.flowDetailTab`): index into the plugin contributions.
+    Plugin(u16),
 }
 
 impl DetailTabId {
@@ -177,6 +179,8 @@ impl DetailTabId {
             Self::Tls => "detail-tab-tls",
             Self::WebSocket => "detail-tab-websocket",
             Self::Diff => "detail-tab-diff",
+            // Plugin tabs carry their own title.
+            Self::Plugin(_) => "",
         }
     }
 }

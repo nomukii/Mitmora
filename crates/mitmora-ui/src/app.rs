@@ -254,6 +254,10 @@ impl MitmoraApp {
         self.vm.poll_file_tasks();
         self.vm.poll_about_tasks();
         self.poll_application_update(ctx);
+        self.vm.poll_plugin_calls();
+        if let Some(text) = self.vm.plugin_tasks.clipboard.take() {
+            ctx.copy_text(text);
+        }
         self.vm.persist_preferences();
         if self.vm.system.task_pending()
             || self.vm.capture.pending()
@@ -261,6 +265,7 @@ impl MitmoraApp {
             || self.vm.about.pending()
             || self.update_staging.is_some()
             || self.vm.plugin_page.is_busy()
+            || self.vm.plugin_tasks.busy()
         {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
         }

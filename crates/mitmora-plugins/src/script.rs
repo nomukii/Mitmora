@@ -640,13 +640,12 @@ fn install_host_bindings<'js>(
         if !allow_notify {
             return "permission denied: plugin does not declare `notifications` permission".into();
         }
-        let msg = format!("[{notify_plugin}] {title}: {body}");
-        notify_logs.push(PluginLogLevel::Info, msg.clone());
+        notify_logs.push(PluginLogLevel::Info, format!("notify: {title}: {body}"));
         if let Some(bus) = &notify_bus {
-            bus.publish(BusEvent::Log {
-                level: "INFO".into(),
-                target: format!("plugin.{notify_plugin}"),
-                message: msg,
+            bus.publish(BusEvent::PluginNotification {
+                plugin: notify_plugin.clone(),
+                title,
+                body,
             });
         }
         String::new()
@@ -659,12 +658,20 @@ fn install_host_bindings<'js>(
     // Clipboard binding (gated by permissions.clipboard).
     let allow_clip = permissions.clipboard;
     let clip_cb = callbacks.clipboard.clone();
+    let clip_bus = callbacks.bus.clone();
+    let clip_plugin = plugin_id.clone();
     let clip_fn = Function::new(ctx.clone(), move |text: String| -> String {
         if !allow_clip {
             return "permission denied: plugin does not declare `clipboard` permission".into();
         }
+        // A host callback takes precedence; otherwise the interface copies it from the bus.
         if let Some(cb) = &clip_cb {
             cb(text);
+        } else if let Some(bus) = &clip_bus {
+            bus.publish(BusEvent::ClipboardWrite {
+                plugin: clip_plugin.clone(),
+                text,
+            });
         }
         String::new()
     })

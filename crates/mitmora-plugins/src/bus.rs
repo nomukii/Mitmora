@@ -49,6 +49,22 @@ pub enum BusEvent {
         /// Unix timestamp in seconds.
         timestamp: f64,
     },
+    /// A plugin asked to show a notification (`mitmora.notify`).
+    PluginNotification {
+        /// The plugin.
+        plugin: PluginId,
+        /// Short title.
+        title: String,
+        /// Message text.
+        body: String,
+    },
+    /// A plugin asked to put text on the clipboard (`mitmora.clipboard.write`).
+    ClipboardWrite {
+        /// The plugin.
+        plugin: PluginId,
+        /// The text.
+        text: String,
+    },
     /// An application log entry (WARN and above for the UI log panel).
     Log {
         /// Severity label (`WARN`, `ERROR`, `INFO`).

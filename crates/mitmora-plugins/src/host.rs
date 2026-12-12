@@ -631,7 +631,8 @@ impl PluginHost {
         rt.call(category, id, payload).await
     }
 
-    /// Invokes a script `mitmora.contentView` extension and converts its output to [`View`].
+    /// Invokes a script `mitmora.contentView` extension with a decoded body and converts its
+    /// output to [`View`].
     pub async fn invoke_content_view(
         &self,
         plugin_id: &PluginId,
@@ -639,9 +640,12 @@ impl PluginHost {
         content_type: &str,
         body: &[u8],
     ) -> Result<View, ScriptError> {
+        // `body` is already decoded; it is handed over as text, or base64 when binary.
+        let decoded = crate::body::ScriptBody::new(&mitmora_model::Headers::new(), body);
         let payload = serde_json::json!({
             "contentType": content_type,
-            "bodyText": String::from_utf8_lossy(body),
+            "bodyText": decoded.body_text,
+            "bodyBase64": decoded.body_base64,
             "size": body.len(),
         });
         let val = self
@@ -788,6 +792,24 @@ fn bus_event_payload(event: &BusEvent) -> (&'static str, serde_json::Value) {
                 "error": error,
                 "timestamp": timestamp,
             }),
+        ),
+        BusEvent::PluginNotification {
+            plugin,
+            title,
+            body,
+        } => (
+            "plugin.notification",
+            serde_json::json!({
+                "topic": "plugin.notification",
+                "plugin": plugin.as_str(),
+                "title": title,
+                "body": body,
+            }),
+        ),
+        // Other plugins are told that the clipboard changed, never what it holds.
+        BusEvent::ClipboardWrite { plugin, .. } => (
+            "plugin.clipboard",
+            serde_json::json!({ "topic": "plugin.clipboard", "plugin": plugin.as_str() }),
         ),
         BusEvent::Log {
             level,

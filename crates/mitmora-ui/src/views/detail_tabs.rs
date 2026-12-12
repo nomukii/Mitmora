@@ -10,7 +10,7 @@ use mitmora_model::HttpFlow;
 use mitmora_runtime::ContentViewOutput;
 
 use crate::extensions::DetailTabId;
-use crate::model::{AppViewModel, format_duration, format_size};
+use crate::model::{AppViewModel, PLUGIN_VIEW_PREFIX, format_duration, format_size};
 use crate::theme::DesignTokens;
 use crate::views::detail::{card, kv_row, kv_row_colored, mono_wrapped, muted, surface_frame};
 use crate::views::widgets::split_row;
@@ -31,6 +31,9 @@ pub(crate) fn show_http_detail(
         DetailTabId::Tls => show_tls(ui, vm, http, tokens),
         DetailTabId::WebSocket => show_websocket(ui, vm, http, tokens),
         DetailTabId::Diff => show_diff(ui, vm, tokens),
+        DetailTabId::Plugin(tab) => {
+            crate::views::plugin_detail::show_plugin_tab(ui, vm, usize::from(tab), tokens);
+        }
     }
 }
 
@@ -152,7 +155,9 @@ fn show_body_card(ui: &mut Ui, vm: &mut AppViewModel, is_response: bool, tokens:
                 let selected_text = if chosen == "auto" {
                     auto.clone()
                 } else {
-                    chosen.clone()
+                    vm.plugin_contributions
+                        .content_view(&chosen)
+                        .map_or_else(|| chosen.clone(), |view| view.name.clone())
                 };
                 egui::ComboBox::from_id_salt(if is_response {
                     "resp_view_combo"
@@ -165,6 +170,11 @@ fn show_body_card(ui: &mut Ui, vm: &mut AppViewModel, is_response: bool, tokens:
                     for info in &vm.content_views {
                         ui.selectable_value(&mut chosen, info.id.clone(), &info.name);
                     }
+                    for view in &vm.plugin_contributions.content_views {
+                        let name =
+                            format!("{} {}", egui_phosphor::regular::PUZZLE_PIECE, view.name);
+                        ui.selectable_value(&mut chosen, view.key.clone(), name);
+                    }
                 });
             });
         });
@@ -173,10 +183,29 @@ fn show_body_card(ui: &mut Ui, vm: &mut AppViewModel, is_response: bool, tokens:
         } else {
             vm.detail_cache.req_rendered.as_ref()
         };
+        let loading = rendered.is_none()
+            && vm
+                .selected_flow
+                .is_some_and(|flow| vm.plugin_tasks.rendering_any(is_response, flow));
         match rendered {
+            _ if loading => {
+                ui.add_space(4.0);
+                muted(ui, &vm.i18n.t("plugin-tab-loading"), tokens);
+            }
+            Some((used_id, view))
+                if view.lines.is_empty() && used_id.starts_with(PLUGIN_VIEW_PREFIX) =>
+            {
+                // A plugin view that failed reports why in its description.
+                ui.add_space(4.0);
+                muted(ui, &view.description, tokens);
+            }
             Some((used_id, view)) if !view.lines.is_empty() => {
+                let used = vm
+                    .plugin_contributions
+                    .content_view(used_id)
+                    .map_or(used_id.as_str(), |view| view.name.as_str());
                 ui.label(
-                    RichText::new(format!("{} · {used_id}", view.description))
+                    RichText::new(format!("{} · {used}", view.description))
                         .size(11.5)
                         .color(tokens.text_muted),
                 );
