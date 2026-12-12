@@ -4,7 +4,19 @@ All notable changes to this project are documented in this file. It is generated
 [Conventional Commits](https://www.conventionalcommits.org/) by [git-cliff](https://git-cliff.org/)
 (`cliff.toml`); do not edit released sections by hand.
 
-## [Unreleased]
+## [1.0.3] - 2026-12-12
+
+### Features
+
+- **ui**: Request and response each have Body and Headers tabs, opening on the body; bodies copy whole or by selection; the flow table shows method, status and URL by default
+
+### Bug Fixes
+
+- **plugins**: One availability rule for every plugin: disabled, auto-disabled or dependency-less plugins withdraw their actions, tabs, tools, columns, views, languages, themes, MCP tools and rules, and results of calls made before a change are dropped
+- **ui**: Disabling the MCP, interception, rules or certificate page plugin removes its settings and entries and stops its service
+- **ui**: The built-in Chinese and English languages and light and dark themes are no longer listed as plugins that could not actually be disabled
+
+## [1.0.2] - 2026-12-11
 
 ### Features
 
