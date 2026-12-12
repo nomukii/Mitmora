@@ -25,7 +25,11 @@ impl PluginFlowSource for RuntimeFlowSource {
             .all()
             .iter()
             .rev()
-            .filter(|flow| filter.as_ref().is_none_or(|f| flow_matches(flow, f)))
+            .filter(|flow| {
+                filter
+                    .as_ref()
+                    .is_none_or(|f| flow_matches(&self.store, flow, f))
+            })
             .take(limit)
             .map(|flow| summary(flow))
             .collect();

@@ -72,6 +72,12 @@ pub enum PluginTask {
         /// Plugin to download.
         id: PluginId,
     },
+    /// Turn a plugin on or off (rebuilds every plugin, so not on the UI thread).
+    SetEnabled(PluginId, bool),
+    /// Apply a new priority order.
+    Reorder(Vec<PluginId>),
+    /// Remove an installed plugin.
+    Uninstall(PluginId),
 }
 
 /// Result of a [`PluginTask`].
@@ -83,6 +89,8 @@ enum TaskOutcome {
     DevAdded(Result<(), ServiceError>),
     Reloaded,
     Catalog(PluginCatalog),
+    /// Enable, reorder or uninstall finished; the uninstalled id, if any.
+    Changed(Result<Option<PluginId>, ServiceError>),
 }
 
 impl PluginTask {
@@ -106,6 +114,16 @@ impl PluginTask {
                     .download_repository_plugin(&repository, &id)
                     .and_then(|path| preview(runtime, path)),
             ),
+            Self::SetEnabled(id, enabled) => {
+                TaskOutcome::Changed(runtime.set_plugin_enabled(&id, enabled).map(|()| None))
+            }
+            Self::Reorder(order) => {
+                runtime.set_plugin_order(order);
+                TaskOutcome::Changed(Ok(None))
+            }
+            Self::Uninstall(id) => {
+                TaskOutcome::Changed(runtime.uninstall_plugin(&id).map(|_| Some(id)))
+            }
         }
     }
 }
@@ -298,6 +316,13 @@ impl AppViewModel {
             }
             TaskOutcome::Reloaded => self.set_plugin_notice("plugin-reloaded", None, false),
             TaskOutcome::Catalog(catalog) => self.plugin_page.catalog = Some(catalog),
+            TaskOutcome::Changed(Ok(Some(id))) => {
+                self.set_plugin_notice("plugin-uninstalled", Some(id.to_string()), false);
+            }
+            TaskOutcome::Changed(Ok(None)) => {}
+            TaskOutcome::Changed(Err(err)) => {
+                self.set_plugin_notice("plugin-error", Some(err.message), true);
+            }
             TaskOutcome::Preview(Err(err))
             | TaskOutcome::Installed(Err(err))
             | TaskOutcome::DevAdded(Err(err)) => {
@@ -364,19 +389,16 @@ impl AppViewModel {
     }
 
     /// Enables or disables a plugin without restarting.
+    /// Rebuilding the plugins runs in the background.
     pub fn set_plugin_enabled_from_ui(&mut self, id: &PluginId, enabled: bool) {
-        if let Err(err) = self.runtime().set_plugin_enabled(id, enabled) {
-            self.set_plugin_notice("plugin-error", Some(err.message), true);
-        }
-        self.refresh_plugins();
+        self.start_plugin_task(PluginTask::SetEnabled(id.clone(), enabled));
     }
 
     /// Moves a plugin `delta` places in the priority order.
     pub fn move_plugin(&mut self, id: &PluginId, delta: isize) {
         let ids: Vec<PluginId> = self.plugins.iter().map(|p| p.id.clone()).collect();
         if let Some(order) = reorder(&ids, id, delta) {
-            self.runtime().set_plugin_order(order);
-            self.refresh_plugins();
+            self.start_plugin_task(PluginTask::Reorder(order));
         }
     }
 
@@ -403,11 +425,7 @@ impl AppViewModel {
             return;
         }
         self.plugin_page.confirm_uninstall = None;
-        match self.runtime().uninstall_plugin(id) {
-            Ok(_) => self.set_plugin_notice("plugin-uninstalled", Some(id.to_string()), false),
-            Err(err) => self.set_plugin_notice("plugin-error", Some(err.message), true),
-        }
-        self.refresh_plugins();
+        self.start_plugin_task(PluginTask::Uninstall(id.clone()));
     }
 
     /// Adds the URL in the repository field to the custom repository list.

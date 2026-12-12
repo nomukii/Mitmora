@@ -228,7 +228,8 @@ impl PluginHostBuilder {
                 let mut found: Vec<PathBuf> = entries
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.is_dir() && p.join("plugin.json").is_file())
+                    // Dot-directories hold staged or backed-up installs that are not committed.
+                    .filter(|p| !is_hidden_dir(p) && p.is_dir() && p.join("plugin.json").is_file())
                     .collect();
                 found.sort();
                 ext_dirs.extend(found);
@@ -291,76 +292,74 @@ impl PluginHostBuilder {
             filters.push(compiled.unwrap_or_default());
             preset.push(status);
         }
+        let logs: Vec<Arc<PluginLogBuffer>> = candidates
+            .iter()
+            .map(|_| Arc::new(PluginLogBuffer::default()))
+            .collect();
 
-        let descriptors: Vec<&Descriptor> = candidates.iter().map(|(d, _)| d).collect();
-        let mut resolution = resolve(&descriptors, preset);
+        // Scripts start in load order. A script that fails to start fails like an unmet
+        // dependency, so the plugins requiring it do not load either: resolve
+        // again with the failure and go on from there.
+        let mut runtimes: Vec<Option<Result<ScriptRuntime, String>>> =
+            candidates.iter().map(|_| None).collect();
+        let resolution = loop {
+            let descriptors: Vec<&Descriptor> = candidates.iter().map(|(d, _)| d).collect();
+            let resolution = resolve(&descriptors, preset.clone());
+            let failed = resolution.order.iter().copied().find_map(|index| {
+                let (descriptor, source) = &candidates[index];
+                let CandidateSource::ExternalDir(root) = source else {
+                    return None;
+                };
+                if descriptor.kind() != PluginKind::Script || runtimes[index].is_some() {
+                    return None;
+                }
+                let spawned = spawn_script_plugin(
+                    descriptor,
+                    root,
+                    self.data_dir.as_ref(),
+                    self.script_limits,
+                    Arc::clone(&logs[index]),
+                    self.callbacks.clone(),
+                );
+                let failure = spawned.as_ref().err().cloned();
+                runtimes[index] = Some(spawned);
+                failure.map(|message| (index, message))
+            });
+            match failed {
+                Some((index, message)) => {
+                    preset[index] = Some(PluginStatus::Failed(LoadFailure::ScriptInit(message)));
+                }
+                None => break resolution,
+            }
+        };
 
         let mut plugins: Vec<Plugin> = candidates
             .into_iter()
             .zip(resolution.statuses)
-            .map(|((descriptor, source), status)| {
-                let logs = Arc::new(PluginLogBuffer::default());
-                match source {
-                    CandidateSource::Bundled(implementation) => Plugin {
-                        descriptor,
-                        backend: PluginBackend::Bundled(implementation),
-                        status,
-                        warnings: Vec::new(),
-                        logs,
-                    },
-                    CandidateSource::ExternalDir(root) => {
-                        if status == PluginStatus::Loaded && descriptor.kind() == PluginKind::Script
-                        {
-                            match spawn_script_plugin(
-                                &descriptor,
-                                &root,
-                                self.data_dir.as_ref(),
-                                self.script_limits,
-                                Arc::clone(&logs),
-                                self.callbacks.clone(),
-                            ) {
-                                Ok(rt) => Plugin {
-                                    descriptor,
-                                    backend: PluginBackend::External {
-                                        root,
-                                        runtime: Some(Arc::new(rt)),
-                                    },
-                                    status,
-                                    warnings: Vec::new(),
-                                    logs,
-                                },
-                                Err(msg) => Plugin {
-                                    descriptor,
-                                    backend: PluginBackend::External {
-                                        root,
-                                        runtime: None,
-                                    },
-                                    status: PluginStatus::Failed(LoadFailure::ScriptInit(msg)),
-                                    warnings: Vec::new(),
-                                    logs,
-                                },
-                            }
-                        } else {
-                            Plugin {
-                                descriptor,
-                                backend: PluginBackend::External {
-                                    root,
-                                    runtime: None,
-                                },
-                                status,
-                                warnings: Vec::new(),
-                                logs,
-                            }
-                        }
+            .zip(runtimes)
+            .zip(logs)
+            .map(|((((descriptor, source), status), runtime), logs)| {
+                let backend = match source {
+                    CandidateSource::Bundled(implementation) => {
+                        PluginBackend::Bundled(implementation)
                     }
+                    CandidateSource::ExternalDir(root) => PluginBackend::External {
+                        root,
+                        runtime: runtime
+                            .and_then(Result::ok)
+                            .filter(|_| status == PluginStatus::Loaded)
+                            .map(Arc::new),
+                    },
+                };
+                Plugin {
+                    descriptor,
+                    backend,
+                    status,
+                    warnings: Vec::new(),
+                    logs,
                 }
             })
             .collect();
-
-        // Filter `order` in case a script failed to initialize after dependency resolution.
-        resolution
-            .order
-            .retain(|&idx| plugins[idx].status == PluginStatus::Loaded);
 
         PluginHost::assemble(&mut plugins, resolution.order, filters, rejected)
     }
@@ -473,6 +472,9 @@ impl PluginHost {
         for &index in &order {
             let plugin = &mut plugins[index];
             plugin.warnings = inactive_extensions(&plugin.descriptor, &active_points);
+            plugin
+                .warnings
+                .extend(unconsumed_points(&plugin.descriptor));
             let compiled = std::mem::take(&mut filters[index]);
             let id = plugin.descriptor.id().clone();
             let plugin_root = plugin.root_dir().map(Path::to_path_buf);
@@ -836,5 +838,37 @@ fn inactive_extensions(
         .keys()
         .filter(|point| !point.is_core() && !active.contains(*point))
         .map(|point| format!("extensions to `{point}` are inactive: no loaded plugin provides it"))
+        .collect()
+}
+
+fn is_hidden_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with('.'))
+}
+
+/// Core extension points this version registers but does not call from any product feature
+/// yet; they are reachable only through `call_script_extension`. `exporter` is
+/// used by the MCP tools `list_exporters` and `export_with_plugin`. Listed so a
+/// plugin author sees it on the plugin page instead of guessing why nothing happens.
+pub const NOT_YET_CONSUMED_POINTS: &[&str] = &[
+    "mitmora.ruleType",
+    "mitmora.bodyCodec",
+    "mitmora.filterPredicate",
+    "mitmora.importer",
+    "mitmora.codeGenerator",
+];
+
+fn unconsumed_points(descriptor: &Descriptor) -> Vec<String> {
+    descriptor
+        .extensions()
+        .keys()
+        .filter(|point| NOT_YET_CONSUMED_POINTS.contains(&point.as_str()))
+        .map(|point| {
+            format!(
+                "`{point}` is accepted but not used by this version of Mitmora yet; only \
+                 MCP and direct calls can reach it"
+            )
+        })
         .collect()
 }

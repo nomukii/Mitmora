@@ -131,6 +131,8 @@ struct DesktopShellHost {
     waker: Mutex<Option<WakerFn>>,
     single_instance: Option<Arc<SingleInstanceGuard>>,
     stop_watcher: AtomicBool,
+    /// Set once the tray icon was created; closing hides to the tray only then.
+    tray_available: AtomicBool,
     #[cfg(all(windows, target_arch = "x86_64"))]
     updater: Option<Arc<updater::Updater>>,
 }
@@ -144,6 +146,7 @@ impl DesktopShellHost {
             waker: Mutex::new(None),
             single_instance,
             stop_watcher: AtomicBool::new(false),
+            tray_available: AtomicBool::new(false),
             #[cfg(all(windows, target_arch = "x86_64"))]
             updater: updater::Updater::new(Arc::clone(runtime)).map(Arc::new),
         }
@@ -207,6 +210,10 @@ impl DesktopHost for DesktopShellHost {
 
     fn supports_file_dialogs(&self) -> bool {
         dialogs::AVAILABLE
+    }
+
+    fn supports_tray(&self) -> bool {
+        self.tray_available.load(Ordering::Relaxed)
     }
 
     fn pick_files(&self, request: FileDialogRequest, done: PickedFiles) {
@@ -376,7 +383,10 @@ fn run() -> anyhow::Result<()> {
 
     let tray_host = Arc::clone(&shell_host);
     let tray = match tray::SystemTray::create(Arc::new(move |cmd| tray_host.push(cmd))) {
-        Ok(t) => Some(t),
+        Ok(t) => {
+            shell_host.tray_available.store(true, Ordering::Relaxed);
+            Some(t)
+        }
         Err(err) => {
             tracing::warn!(%err, "system tray initialization failed; continuing without tray");
             None

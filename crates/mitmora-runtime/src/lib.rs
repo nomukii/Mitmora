@@ -258,6 +258,11 @@ pub struct Runtime {
     options_state: Mutex<Options>,
     modes: Mutex<ModeTracker>,
     mode_changes: tokio::sync::Mutex<()>,
+    /// Set while the primary proxy mode is being replaced on the same address, so the system
+    /// proxy is not released in between.
+    swapping_primary_mode: std::sync::atomic::AtomicBool,
+    /// Bus events dropped before plugin listeners received them.
+    lost_plugin_events: std::sync::atomic::AtomicU64,
     ca_pem: String,
     ca_der: Vec<u8>,
     ca_p12: Result<Vec<u8>, String>,
@@ -382,8 +387,14 @@ impl Runtime {
             let mgr = ManagedSystemProxy::new(backend, restore);
             // Crash recovery (FR-SYS-002): restore any proxy left behind by an abnormal exit.
             match mgr.recover_if_dirty() {
-                Ok(true) => tracing::info!("recovered system proxy left behind by previous run"),
-                Ok(false) => {}
+                Ok(mitmora_platform::RestoreOutcome::Restored) => {
+                    tracing::info!("recovered system proxy left behind by previous run");
+                }
+                Ok(mitmora_platform::RestoreOutcome::ChangedElsewhere) => tracing::info!(
+                    "system proxy was changed by another program since the previous run; \
+                     left as is"
+                ),
+                Ok(mitmora_platform::RestoreOutcome::NotOwned) => {}
                 Err(err) => tracing::warn!(%err, "failed to recover previous system proxy"),
             }
             mgr
@@ -405,6 +416,8 @@ impl Runtime {
             options_state,
             modes: Mutex::new(initial_modes),
             mode_changes: tokio::sync::Mutex::new(()),
+            swapping_primary_mode: std::sync::atomic::AtomicBool::new(false),
+            lost_plugin_events: std::sync::atomic::AtomicU64::new(0),
             ca_pem,
             ca_der,
             ca_p12,
@@ -439,18 +452,6 @@ impl Runtime {
         })
     }
 
-    pub(crate) fn primary_listen_addr(&self) -> String {
-        if let Some((_, addr)) = self.primary_proxy_mode() {
-            return addr.to_string();
-        }
-        let opts = self
-            .options_state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let port = opts.listen_port.unwrap_or(8080);
-        format!("{}:{port}", opts.listen_host)
-    }
-
     /// Forwards the proxy clients already use to `upstream_url` (e.g. an existing Clash/VPN
     /// proxy detected before Mitmora enabled the system proxy, FR-MODE-004).
     ///
@@ -467,8 +468,22 @@ impl Runtime {
         let listen = format!("@{}:{}", addr.ip(), addr.port());
         let spec = format!("upstream:{upstream_url}{listen}");
         ModeSpec::parse(&spec).map_err(|err| ServiceError::new("invalid_mode", err.to_string()))?;
+        let swapping = &self.swapping_primary_mode;
+        swapping.store(true, std::sync::atomic::Ordering::SeqCst);
+        let result = self.swap_primary_mode(&current, &spec, &listen).await;
+        swapping.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.release_system_proxy_without_listener();
+        result
+    }
+
+    async fn swap_primary_mode(
+        &self,
+        current: &ModeStatus,
+        spec: &str,
+        listen: &str,
+    ) -> Result<ModeStatus, ServiceError> {
         ModeService::stop_mode(self, &current.spec).await?;
-        let error = match ModeService::start_mode(self, &spec).await {
+        let error = match ModeService::start_mode(self, spec).await {
             Ok(status) => return Ok(status),
             Err(error) => error,
         };
@@ -544,13 +559,21 @@ impl Runtime {
     /// `mitmora.listener` extensions.
     pub fn spawn_plugin_event_bridge(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let runtime = Arc::clone(self);
-        let mut rx = self.bus.subscribe();
+        let rx = self.bus.subscribe();
         tokio::spawn(async move {
-            while let Ok(event) = rx.recv().await {
+            let lost = &runtime.lost_plugin_events;
+            mitmora_plugins::pump_events(rx, lost, |event| {
                 let host = runtime.plugins.host();
-                host.dispatch_bus_event(&event).await;
-            }
+                async move { host.dispatch_bus_event(&event).await }
+            })
+            .await;
         })
+    }
+
+    /// How many bus events plugin listeners missed because they fell behind.
+    pub fn lost_plugin_events(&self) -> u64 {
+        self.lost_plugin_events
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Spawns a dev-mode hot reload watcher over all configured `--plugin <dir>` directories

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mitmora_plugin_api::{Permissions, PluginId};
 use rquickjs::{Context, Function, Runtime as JsRuntime};
@@ -22,6 +22,14 @@ pub const DEFAULT_MEMORY_LIMIT_BYTES: usize = 16 << 20;
 pub const DEFAULT_STACK_LIMIT_BYTES: usize = 512 << 10;
 /// Default wall-clock timeout for a single script invocation (100 ms, ADR-0010 §4).
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_millis(100);
+/// Calls that may wait for a plugin's thread at once; more are refused at once.
+pub(crate) const MAX_QUEUED_CALLS: usize = 64;
+/// How long a call other than a flow hook (a render, an action, a job step) may wait for the
+/// plugin's thread on top of its execution time.
+const QUEUE_WAIT: Duration = Duration::from_secs(2);
+/// Thread hand-off allowance added to a flow hook's execution time.
+const HOOK_GRACE: Duration = Duration::from_millis(20);
+
 /// Default consecutive error/timeout threshold before a plugin is automatically disabled.
 pub const DEFAULT_MAX_CONSECUTIVE_FAILURES: u32 = 5;
 
@@ -64,6 +72,10 @@ pub struct PluginFetchRequest {
     /// Optional UTF-8 request body.
     #[serde(default)]
     pub body: Option<String>,
+    /// What is left of the calling handler's time budget, set by the host. A fetch runs
+    /// outside the script's interrupt check, so the fetcher must not take longer.
+    #[serde(skip)]
+    pub budget: Option<Duration>,
 }
 
 fn default_get() -> String {
@@ -131,6 +143,9 @@ pub enum ScriptError {
     /// The plugin runtime thread has shut down.
     #[error("script runtime is closed")]
     Closed,
+    /// Too many calls are already waiting for the plugin; this one was not run.
+    #[error("plugin is busy: {0} calls are waiting")]
+    Busy(usize),
 }
 
 enum Command {
@@ -138,6 +153,8 @@ enum Command {
         category: String,
         id: String,
         payload_json: String,
+        /// When the caller stops waiting; a call still queued then is not run at all.
+        deadline: Instant,
         reply: oneshot::Sender<Result<String, ScriptError>>,
     },
     Shutdown,
@@ -148,7 +165,7 @@ pub struct ScriptRuntime {
     plugin_id: PluginId,
     permissions: Permissions,
     limits: ScriptLimits,
-    tx: mpsc::Sender<Command>,
+    tx: mpsc::SyncSender<Command>,
     logs: Arc<PluginLogBuffer>,
     disabled: Arc<AtomicBool>,
     consecutive_failures: Arc<AtomicU32>,
@@ -166,7 +183,8 @@ impl std::fmt::Debug for ScriptRuntime {
 
 impl Drop for ScriptRuntime {
     fn drop(&mut self) {
-        let _ = self.tx.send(Command::Shutdown);
+        // A full queue drains and the thread ends once the sender is gone.
+        let _ = self.tx.try_send(Command::Shutdown);
     }
 }
 
@@ -182,7 +200,7 @@ impl ScriptRuntime {
         logs: Arc<PluginLogBuffer>,
         callbacks: ScriptHostCallbacks,
     ) -> Result<Self, ScriptError> {
-        let (tx, rx) = mpsc::channel::<Command>();
+        let (tx, rx) = mpsc::sync_channel::<Command>(MAX_QUEUED_CALLS);
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), ScriptError>>(1);
         let thread_plugin = plugin_id.clone();
         let thread_perms = permissions.clone();
@@ -260,17 +278,35 @@ impl ScriptRuntime {
         }
         let payload_json = serde_json::to_string(payload)
             .map_err(|e| ScriptError::Execution(format!("serialize payload: {e}")))?;
+        // A flow hook holds up traffic, so its budget covers waiting for the thread as well as
+        // running; other calls may queue a little longer.
+        let budget = if category == "flowHook" {
+            self.limits.call_timeout + HOOK_GRACE
+        } else {
+            self.limits.call_timeout + QUEUE_WAIT
+        };
+        let deadline = Instant::now() + budget;
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
-            .send(Command::Call {
+            .try_send(Command::Call {
                 category: category.to_owned(),
                 id: id.to_owned(),
                 payload_json,
+                deadline,
                 reply: reply_tx,
             })
-            .map_err(|_| ScriptError::Closed)?;
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => ScriptError::Busy(MAX_QUEUED_CALLS),
+                mpsc::TrySendError::Disconnected(_) => ScriptError::Closed,
+            })?;
 
-        let result = reply_rx.await.map_err(|_| ScriptError::Closed)?;
+        // Past the deadline the caller goes on without the result; a late reply is dropped,
+        // so its patch is never applied.
+        let waited = tokio::time::timeout_at(deadline.into(), reply_rx).await;
+        let result = match waited {
+            Ok(reply) => reply.map_err(|_| ScriptError::Closed)?,
+            Err(_) => Err(ScriptError::Timeout(budget.as_millis() as u64)),
+        };
         match result {
             Ok(raw_json) => {
                 self.consecutive_failures.store(0, Ordering::Relaxed);
@@ -480,7 +516,15 @@ fn run_js_thread(
     // Install host bindings and evaluate the plugin entry script under a generous init budget.
     let init_budget = limits.call_timeout.max(Duration::from_millis(500));
     let init_res = context.with(|ctx| -> Result<(), ScriptError> {
-        install_host_bindings(&ctx, &plugin_id, &permissions, &kv, &logs, &callbacks)?;
+        install_host_bindings(
+            &ctx,
+            &plugin_id,
+            &permissions,
+            &kv,
+            &logs,
+            &callbacks,
+            &deadline_ms,
+        )?;
         set_deadline(&deadline_ms, &timed_out, init_budget);
         let eval_res = ctx
             .eval::<(), _>(BOOTSTRAP_JS)
@@ -503,16 +547,24 @@ fn run_js_thread(
                 category,
                 id,
                 payload_json,
+                deadline,
                 reply,
             } => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() || reply.is_closed() {
+                    // Expired while queued: the caller has moved on, so nothing runs.
+                    let _ = reply.send(Err(ScriptError::Timeout(0)));
+                    continue;
+                }
+                let budget = remaining.min(limits.call_timeout);
                 let res = context.with(|ctx| {
-                    set_deadline(&deadline_ms, &timed_out, limits.call_timeout);
+                    set_deadline(&deadline_ms, &timed_out, budget);
                     let call_res = (|| -> rquickjs::Result<String> {
                         let dispatch: Function<'_> = ctx.globals().get("__mitmora_dispatch")?;
                         dispatch.call((category, id, payload_json))
                     })();
                     clear_deadline(&deadline_ms);
-                    map_js_result(&ctx, call_res, &timed_out, limits.call_timeout)
+                    map_js_result(&ctx, call_res, &timed_out, budget)
                 });
                 let _ = reply.send(res);
             }
@@ -527,6 +579,7 @@ fn install_host_bindings<'js>(
     kv: &Arc<PluginKvStore>,
     logs: &Arc<PluginLogBuffer>,
     callbacks: &ScriptHostCallbacks,
+    deadline_ms: &Arc<AtomicU64>,
 ) -> Result<(), ScriptError> {
     let globals = ctx.globals();
 
@@ -579,10 +632,10 @@ fn install_host_bindings<'js>(
         if !allow_storage {
             return "ERR:permission denied: plugin does not declare `storage` permission".into();
         }
-        if kv_del.delete(&key) {
-            "1".into()
-        } else {
-            "0".into()
+        match kv_del.delete(&key) {
+            Ok(true) => "1".into(),
+            Ok(false) => "0".into(),
+            Err(err) => format!("ERR:{err}"),
         }
     })
     .map_err(|e| ScriptError::Init(e.to_string()))?;
@@ -605,11 +658,20 @@ fn install_host_bindings<'js>(
     // Fetch binding (gated by permissions.fetch host whitelist).
     let fetch_perms = permissions.clone();
     let fetcher = callbacks.fetcher.clone();
+    let fetch_deadline = Arc::clone(deadline_ms);
     let fetch_fn = Function::new(ctx.clone(), move |req_json: String| -> String {
-        let req: PluginFetchRequest = match serde_json::from_str(&req_json) {
+        let mut req: PluginFetchRequest = match serde_json::from_str(&req_json) {
             Ok(r) => r,
             Err(e) => return format!("ERR:invalid fetch request: {e}"),
         };
+        let limit = fetch_deadline.load(Ordering::Relaxed);
+        if limit != 0 {
+            let left = limit.saturating_sub(now_ms());
+            if left == 0 {
+                return "ERR:fetch skipped: the handler's time budget is used up".into();
+            }
+            req.budget = Some(Duration::from_millis(left));
+        }
         let uri: http::Uri = match req.url.parse() {
             Ok(u) => u,
             Err(e) => return format!("ERR:invalid fetch URL `{}`: {e}", req.url),

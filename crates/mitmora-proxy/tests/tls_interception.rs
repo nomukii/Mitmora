@@ -282,3 +282,54 @@ async fn requests_redirected_inside_a_tunnel_reach_the_new_destination() {
     );
     proxy.proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn turning_ssl_insecure_off_verifies_new_connections_of_the_running_proxy() {
+    let server_ca = authority("unknown server CA");
+    let upstream = Upstream::start_tls(Arc::new(|_| ok("hello")), &server_ca).await;
+    let target = format!("127.0.0.1:{}", upstream.port);
+    let proxy_ca = authority("Mitmora test proxy CA");
+    let client_roots = roots(&proxy_ca);
+    let options = Options {
+        listen_host: "127.0.0.1".into(),
+        listen_port: Some(0),
+        ssl_insecure: true,
+        ..Options::default()
+    };
+    let engine = mitmora_proxy::Proxy::new(
+        options.clone(),
+        mitmora_proxy::AddonChain::new(vec![]),
+        TlsSettings {
+            certificates: Arc::new(CertStore::new(proxy_ca)),
+            trusted_roots: RootCertStore::empty(),
+        },
+    )
+    .unwrap();
+    let running = engine.start().await.unwrap();
+
+    assert_eq!(status_via(&running, &target, &client_roots).await, 200);
+    engine
+        .reconfigure(Options {
+            ssl_insecure: false,
+            ..options
+        })
+        .unwrap();
+    assert!(!engine.current_options().ssl_insecure);
+    assert_eq!(
+        status_via(&running, &target, &client_roots).await,
+        502,
+        "new connections verify the server"
+    );
+    running.shutdown().await;
+}
+
+async fn status_via(
+    running: &mitmora_proxy::RunningProxy,
+    target: &str,
+    roots: &RootCertStore,
+) -> u16 {
+    let tunnel = Client::tunnel(running, target).await;
+    let mut client = tunnel.start_tls(roots.clone(), "localhost").await.unwrap();
+    client.send(GET).await;
+    client.response("GET").await.status_code
+}

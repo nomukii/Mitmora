@@ -54,6 +54,11 @@ pub struct MessagePatch {
     pub headers: Option<Vec<(String, String)>>,
     /// Replacement raw body bytes (updates `Content-Length` unless chunked).
     pub body: Option<Vec<u8>>,
+    /// Replacement body given as decoded content. It is re-encoded with the message's
+    /// resulting `Content-Encoding` so headers and bytes stay consistent; takes precedence over
+    /// `body`. Used by editors that show decoded text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decoded_body: Option<Vec<u8>>,
 }
 
 /// Editable fields applied to an HTTP flow (either in-store or while intercepted).

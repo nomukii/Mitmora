@@ -272,13 +272,19 @@ impl PendingBody {
                 source.next_piece().await.map_err(RelayError::Read)?
             } else {
                 kept.push(&piece);
-                let transfer = async { tokio::join!(sink.send_data(piece), source.next_piece()) };
-                let (written, next) = match &mut preview {
+                // Either side failing ends the transfer at once instead of waiting for the
+                // other side, which may never complete.
+                let transfer = async {
+                    tokio::try_join!(
+                        async { sink.send_data(piece).await.map_err(RelayError::Write) },
+                        async { source.next_piece().await.map_err(RelayError::Read) },
+                    )
+                };
+                let ((), next) = match &mut preview {
                     Some(preview) => preview.observe(&kept, transfer).await,
                     None => transfer.await,
-                };
-                written.map_err(RelayError::Write)?;
-                next.map_err(RelayError::Read)?
+                }?;
+                next
             };
             match next {
                 Piece::Data(data) => piece = data,
@@ -428,5 +434,73 @@ mod tests {
         let received = receive(&mut source, Some(10), false, limits(Some(5), None)).await;
         assert!(matches!(received, Ok(Received::Streaming(_))));
         assert_eq!(source.0.len(), 2, "nothing was read");
+    }
+
+    /// A source whose next piece never arrives, like a client that stopped sending.
+    struct Stalled;
+
+    impl BodySource for Stalled {
+        async fn next_piece(&mut self) -> Result<Piece, ReadError> {
+            std::future::pending().await
+        }
+    }
+
+    /// A sink whose peer went away.
+    struct Broken;
+
+    impl BodySink for Broken {
+        async fn send_data(&mut self, _data: Bytes) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        async fn finish(&mut self, _trailers: Option<&Headers>) -> io::Result<()> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    /// A sink that never accepts data.
+    struct Blocked;
+
+    impl BodySink for Blocked {
+        async fn send_data(&mut self, _data: Bytes) -> io::Result<()> {
+            std::future::pending().await
+        }
+        async fn finish(&mut self, _trailers: Option<&Headers>) -> io::Result<()> {
+            std::future::pending().await
+        }
+    }
+
+    /// A source that fails right after the first piece.
+    struct Failing;
+
+    impl BodySource for Failing {
+        async fn next_piece(&mut self) -> Result<Piece, ReadError> {
+            Err(ReadError::Closed)
+        }
+    }
+
+    fn pending_with(data: &'static [u8]) -> PendingBody {
+        PendingBody {
+            read: Bytes::from_static(data),
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_write_ends_the_relay_while_the_source_is_still_pending() {
+        let (mut source, mut sink) = (Stalled, Broken);
+        let relay = pending_with(b"abc").relay(&mut source, &mut sink, limits(None, None));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), relay)
+            .await
+            .expect("the relay must not wait for the stalled source");
+        assert!(matches!(result, Err(RelayError::Write(_))));
+    }
+
+    #[tokio::test]
+    async fn failed_read_ends_the_relay_while_the_sink_is_still_pending() {
+        let (mut source, mut sink) = (Failing, Blocked);
+        let relay = pending_with(b"abc").relay(&mut source, &mut sink, limits(None, None));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), relay)
+            .await
+            .expect("the relay must not wait for the blocked sink");
+        assert!(matches!(result, Err(RelayError::Read(_))));
     }
 }

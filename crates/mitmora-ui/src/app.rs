@@ -86,6 +86,12 @@ pub trait DesktopHost: Send + Sync {
     fn needs_polling(&self) -> bool {
         true
     }
+
+    /// Whether a tray icon is running that can show the window again and quit the app.
+    /// Closing the window hides it to the tray only when this is true.
+    fn supports_tray(&self) -> bool {
+        false
+    }
 }
 
 /// Host used when running without a tray or single-instance integration (tests, CLI).
@@ -178,7 +184,9 @@ impl MitmoraApp {
             self.handle_host_command(ctx, command);
         }
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.force_quit && self.vm.close_to_tray {
+        // Without a working tray a hidden window could not be brought back or quit.
+        if close_requested && !self.force_quit && self.vm.close_to_tray && self.host.supports_tray()
+        {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
@@ -255,6 +263,7 @@ impl MitmoraApp {
         self.vm.poll_about_tasks();
         self.poll_application_update(ctx);
         self.vm.poll_plugin_calls();
+        self.vm.poll_detail_jobs();
         if let Some(text) = self.vm.plugin_tasks.clipboard.take() {
             ctx.copy_text(text);
         }
@@ -266,6 +275,7 @@ impl MitmoraApp {
             || self.update_staging.is_some()
             || self.vm.plugin_page.is_busy()
             || self.vm.plugin_tasks.busy()
+            || self.vm.detail_jobs.pending()
         {
             ctx.request_repaint_after(TASK_POLL_INTERVAL);
         }
@@ -439,28 +449,16 @@ impl MitmoraApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let shortcuts = [
-            (
-                KeyboardShortcut::new(Modifiers::COMMAND, Key::K),
-                UiActionId::ClearFlows,
-            ),
-            (
-                KeyboardShortcut::new(Modifiers::COMMAND, Key::P),
-                UiActionId::TogglePauseCapture,
-            ),
-            (
-                KeyboardShortcut::new(Modifiers::COMMAND, Key::I),
-                UiActionId::ToggleIntercept,
-            ),
-            (
-                KeyboardShortcut::new(Modifiers::COMMAND, Key::F),
-                UiActionId::FocusSearch,
-            ),
-            (
-                KeyboardShortcut::new(Modifiers::COMMAND, Key::R),
-                UiActionId::ReplayFlow,
-            ),
-        ];
+        let shortcuts: Vec<(KeyboardShortcut, UiActionId)> = self
+            .vm
+            .extensions
+            .actions
+            .iter()
+            .filter_map(|entry| {
+                let key = entry.shortcut?;
+                Some((KeyboardShortcut::new(Modifiers::COMMAND, key), entry.id))
+            })
+            .collect();
         for (shortcut, action) in shortcuts {
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.vm.dispatch_action(action);

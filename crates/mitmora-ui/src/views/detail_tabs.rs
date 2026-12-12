@@ -184,9 +184,9 @@ fn show_body_card(ui: &mut Ui, vm: &mut AppViewModel, is_response: bool, tokens:
             vm.detail_cache.req_rendered.as_ref()
         };
         let loading = rendered.is_none()
-            && vm
-                .selected_flow
-                .is_some_and(|flow| vm.plugin_tasks.rendering_any(is_response, flow));
+            && vm.selected_flow.is_some_and(|flow| {
+                vm.plugin_tasks.rendering_any(is_response, flow) || vm.detail_jobs.rendering(flow)
+            });
         match rendered {
             _ if loading => {
                 ui.add_space(4.0);
@@ -485,24 +485,24 @@ fn show_websocket(ui: &mut Ui, vm: &AppViewModel, http: &HttpFlow, tokens: &Desi
         ws.messages.omitted().messages
     );
     card(ui, &title, tokens, |ui| {
-        for (idx, msg) in ws.messages.iter().enumerate() {
+        let messages: Vec<_> = ws.messages.iter().collect();
+        let (client, server) = (vm.i18n.t("ws-client"), vm.i18n.t("ws-server"));
+        // Virtualized: only visible messages are laid out.
+        crate::views::detail::virtual_lines(ui, "ws_messages", messages.len(), |idx| {
+            let msg = messages[idx];
             let (dir, color) = if msg.from_client {
-                (vm.i18n.t("ws-client"), tokens.accent)
+                (&client, tokens.accent)
             } else {
-                (vm.i18n.t("ws-server"), tokens.status_2xx)
+                (&server, tokens.status_2xx)
             };
-            ui.label(
-                RichText::new(format!(
-                    "#{idx} {dir} · {}",
-                    format_size(msg.content.len() as u64)
-                ))
-                .color(color)
-                .size(12.0),
-            );
             let preview = String::from_utf8_lossy(&msg.content[..msg.content.len().min(512)]);
-            mono_wrapped(ui, &preview, tokens.text_primary);
-            ui.add_space(4.0);
-        }
+            let text = format!(
+                "#{idx} {dir} · {} · {}",
+                format_size(msg.content.len() as u64),
+                crate::views::detail::one_line(&preview)
+            );
+            (text, color)
+        });
     });
 }
 
@@ -530,28 +530,40 @@ fn show_diff(ui: &mut Ui, vm: &AppViewModel, tokens: &DesignTokens) {
             mono_wrapped(ui, &format!("+ {right}"), tokens.status_2xx);
         }
         if let Some((left, right)) = diff.status_code {
-            let text = format!("{left:?} → {right:?}");
+            let none = vm.i18n.t("diff-none");
+            let show = |code: Option<u16>| code.map_or_else(|| none.clone(), |c| c.to_string());
+            let text = format!("{} → {}", show(left), show(right));
             kv_row(ui, &vm.i18n.t("ov-status"), &text, tokens);
         }
         if !diff.response_headers.is_empty() {
             ui.add_space(6.0);
             ui.label(RichText::new(vm.i18n.t("diff-resp-headers")).strong());
             for h in &diff.response_headers {
-                let text = format!("{}: {:?} → {:?}", h.name, h.left, h.right);
+                let none = vm.i18n.t("diff-none");
+                let show = |values: &Vec<String>| {
+                    if values.is_empty() {
+                        none.clone()
+                    } else {
+                        values.join(", ")
+                    }
+                };
+                let text = format!("{}: {} → {}", h.name, show(&h.left), show(&h.right));
                 mono_wrapped(ui, &text, tokens.text_primary);
             }
         }
         if !diff.response_body_diff.is_empty() {
             ui.add_space(6.0);
             ui.label(RichText::new(vm.i18n.t("diff-resp-body")).strong());
-            for line in &diff.response_body_diff {
+            let lines = &diff.response_body_diff;
+            crate::views::detail::virtual_lines(ui, "diff_body", lines.len(), |index| {
+                let line = &lines[index];
                 let color = if line.starts_with('-') {
                     tokens.error_fg
                 } else {
                     tokens.status_2xx
                 };
-                mono_wrapped(ui, line, color);
-            }
+                (line.clone(), color)
+            });
         }
     });
 }

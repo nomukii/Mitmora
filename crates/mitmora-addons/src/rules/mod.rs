@@ -345,7 +345,7 @@ impl Addon for Rules {
             modify_body::apply(&self.modify_body, flow).await;
         }
         if let Some(sticky_cookie) = &self.sticky_cookie {
-            sticky_cookie.request(flow);
+            sticky_cookie.request(flow, now());
         }
     }
 

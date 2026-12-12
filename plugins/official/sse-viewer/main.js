@@ -136,7 +136,11 @@ function reply() {
   return { provider: null, model: null, stop: null, input: null, output: null, text: "", thinking: "", tools: [] };
 }
 
+// More tool calls than this in one reply are not real; a larger index is ignored.
+const MAX_TOOLS = 128;
+
 function tool(result, index, name) {
+  if (!Number.isInteger(index) || index < 0 || index >= MAX_TOOLS) return { name: "", args: "" };
   while (result.tools.length <= index) result.tools.push({ name: "", args: "" });
   if (name) result.tools[index].name = name;
   return result.tools[index];

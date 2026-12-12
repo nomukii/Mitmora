@@ -106,9 +106,55 @@ impl MessageBus {
     }
 }
 
+/// Hands every event from `rx` to `handle`, in order, until the bus closes.
+///
+/// A consumer that falls behind loses the oldest events (`Lagged`); that is counted in `lost`
+/// and logged, and delivery goes on with the next event instead of ending.
+pub async fn pump_events<F, Fut>(
+    mut rx: broadcast::Receiver<BusEvent>,
+    lost: &std::sync::atomic::AtomicU64,
+    mut handle: F,
+) where
+    F: FnMut(BusEvent) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    loop {
+        match rx.recv().await {
+            Ok(event) => handle(event).await,
+            Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                lost.fetch_add(skipped, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!(skipped, "plugin listeners fell behind; events were dropped");
+            }
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pump_survives_lag_and_ends_when_the_bus_closes() {
+        let (sender, rx) = broadcast::channel(2);
+        for i in 0..5 {
+            let _ = sender.send(BusEvent::OptionChanged {
+                name: format!("o{i}"),
+            });
+        }
+        drop(sender);
+        let lost = std::sync::atomic::AtomicU64::new(0);
+        let mut seen = Vec::new();
+        pump_events(rx, &lost, |event| {
+            if let BusEvent::OptionChanged { name } = event {
+                seen.push(name);
+            }
+            async {}
+        })
+        .await;
+        assert_eq!(seen, ["o3", "o4"], "delivery resumes after the lag");
+        assert_eq!(lost.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
 
     #[test]
     fn subscribers_receive_published_events() {

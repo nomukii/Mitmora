@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 #[cfg(test)]
 mod common;
 
@@ -8,6 +13,7 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use mitmora_model::{
     Body, ClientConn, Flow, FlowId, Headers, HttpFlow, Request, Response, ServerConn,
 };
@@ -72,6 +78,13 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
         });
 
     harness.run_steps(2);
+    assert!(
+        harness
+            .query_all_by_label_contains("api.kittest.local")
+            .next()
+            .is_some(),
+        "the flow list shows the captured flow"
+    );
 
     // Also verify dedicated Settings and MCP pages render cleanly.
     let runtime2 = Arc::new(
@@ -89,6 +102,16 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
             app2.render(ctx);
         });
     settings_harness.run_steps(2);
+    assert!(
+        settings_harness
+            .query_all_by_label_contains("Settings")
+            .next()
+            .is_some()
+            || settings_harness
+                .query_all_by_label_contains("设置")
+                .next()
+                .is_some()
+    );
 
     let runtime3 = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let mut app3 = MitmoraApp::new(runtime3, Arc::new(NoopMcpController));
@@ -100,6 +123,13 @@ fn kittest_renders_main_ui_settings_mcp_and_detail_without_panics() {
             app3.render(ctx);
         });
     mcp_harness.run_steps(2);
+    assert!(
+        mcp_harness
+            .query_all_by_label_contains("MCP")
+            .next()
+            .is_some(),
+        "the MCP settings page is shown"
+    );
 }
 
 #[test]

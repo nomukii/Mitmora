@@ -18,6 +18,13 @@ pub trait ContentDecoder {
     /// The decoded `body`, or `None` to search it as it is (unknown coding, corrupt data,
     /// over a size limit).
     fn decode<'a>(&self, content_encoding: &str, body: &'a [u8]) -> Option<Cow<'a, [u8]>>;
+
+    /// The bytes of a body kept outside memory ([`Body::Spilled`]), or `None` when they
+    /// cannot be loaded. This crate does no IO; a decoder with access to the store loads
+    /// them, so `~b` also searches spilled bodies.
+    fn load(&self, _body: &Body) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Searches bodies as they were transferred.
@@ -154,6 +161,21 @@ impl<'a> Subject<'a> {
     }
 
     fn decode(&self, headers: &Headers, body: &'a Body) -> Cow<'a, [u8]> {
+        if body.spilled_path().is_some() {
+            let Some(raw) = self.decoder.load(body) else {
+                return Cow::Borrowed(&[]);
+            };
+            let coding = headers.get_str("content-encoding").map(str::trim);
+            return match coding {
+                Some(coding) if !coding.is_empty() && !coding.eq_ignore_ascii_case("identity") => {
+                    match self.decoder.decode(coding, &raw) {
+                        Some(decoded) => Cow::Owned(decoded.into_owned()),
+                        None => Cow::Owned(raw),
+                    }
+                }
+                _ => Cow::Owned(raw),
+            };
+        }
         let raw = body.as_bytes();
         let coding = headers.get_str("content-encoding").map(str::trim);
         match coding {

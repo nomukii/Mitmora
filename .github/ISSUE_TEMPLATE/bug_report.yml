@@ -22,7 +22,7 @@ body:
     id: version
     attributes:
       label: 版本 / Version
-      placeholder: 0.1.0（便携版 / 安装版 / CLI）
+      placeholder: 版本号和安装方式（便携版 / 安装版 / CLI）
     validations:
       required: true
   - type: input

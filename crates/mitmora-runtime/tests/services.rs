@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 use std::net::SocketAddr;
 
 use bytes::Bytes;
@@ -286,4 +291,154 @@ async fn chaining_an_upstream_replaces_the_regular_mode_on_the_same_address() {
         running(),
         [format!("upstream:http://127.0.0.1:7890@{addr}")]
     );
+}
+
+fn gzip_flow() -> (Flow, Vec<u8>) {
+    let Flow::Http(mut http) = sample_http_flow("gz.test", "/z", 200, "") else {
+        unreachable!()
+    };
+    let raw = mitmora_proto::encoding::encode(b"{\"zipped\":true}", "gzip").unwrap();
+    let resp = http.response.as_mut().unwrap();
+    resp.headers.append("Content-Encoding", "gzip");
+    resp.set_body(raw.clone());
+    (Flow::Http(http), raw)
+}
+
+fn response_of(flow: &Flow) -> Response {
+    let Flow::Http(http) = flow else {
+        unreachable!()
+    };
+    http.response.clone().unwrap()
+}
+
+#[test]
+fn header_only_edit_keeps_compressed_body_bytes_and_decoded_edit_is_reencoded() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let (flow, raw) = gzip_flow();
+    let id = flow.id();
+    runtime.store().upsert(flow);
+
+    let headers_only = FlowPatch {
+        response: Some(MessagePatch {
+            headers: Some(vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("Content-Encoding".into(), "gzip".into()),
+                ("X-Edited".into(), "1".into()),
+            ]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let updated = runtime.update_flow(id, headers_only).unwrap();
+    assert_eq!(&response_of(&updated).body.to_bytes()[..], &raw[..]);
+
+    let body_edit = FlowPatch {
+        response: Some(MessagePatch {
+            decoded_body: Some(b"{\"edited\":1}".to_vec()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let updated = runtime.update_flow(id, body_edit).unwrap();
+    let resp = response_of(&updated);
+    assert_eq!(resp.headers.get_str("content-encoding"), Some("gzip"));
+    let decoded = mitmora_proto::encoding::decode(&resp.body.to_bytes(), "gzip", 1 << 20).unwrap();
+    assert_eq!(decoded, b"{\"edited\":1}");
+}
+
+#[test]
+fn failing_patch_commits_nothing() {
+    let runtime = Runtime::build(RuntimeConfig::default()).unwrap();
+    let flow = sample_http_flow("atomic.test", "/a", 200, "ok");
+    let id = flow.id();
+    runtime.store().upsert(flow);
+    let mut events = runtime.subscribe();
+
+    let bad = FlowPatch {
+        request: Some(MessagePatch {
+            method: Some("PUT".into()),
+            url: Some("not a url".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(runtime.update_flow(id, bad).is_err());
+    let Flow::Http(http) = runtime.store().get(id).unwrap().as_ref().clone() else {
+        unreachable!()
+    };
+    assert_eq!(&http.request.method[..], b"POST");
+    assert!(!runtime.store().is_modified(id));
+    assert!(events.try_recv().is_err(), "no event for a rejected patch");
+}
+
+#[test]
+fn concurrent_plugin_toggles_end_in_the_state_of_the_last_one() {
+    let runtime = std::sync::Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let id = runtime
+        .plugins()
+        .into_iter()
+        .find(|plugin| plugin.bundled)
+        .map(|plugin| plugin.id)
+        .unwrap();
+    let workers: Vec<_> = (0..8)
+        .map(|i| {
+            let (runtime, id) = (std::sync::Arc::clone(&runtime), id.clone());
+            std::thread::spawn(move || {
+                for round in 0..5 {
+                    let _ = runtime.set_plugin_enabled(&id, (i + round) % 2 == 0);
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    runtime.set_plugin_enabled(&id, false).unwrap();
+    let summary = runtime.plugins().into_iter().find(|p| p.id == id).unwrap();
+    assert!(!summary.enabled);
+    assert_eq!(summary.status, mitmora_runtime::PluginStatus::Disabled);
+}
+
+#[tokio::test]
+async fn spilled_bodies_are_searchable_and_a_vanished_spill_fails_the_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Runtime::build(RuntimeConfig {
+        spill: Some(mitmora_runtime::SpillConfig {
+            dir: dir.path().join("spill"),
+            threshold_bytes: 4,
+        }),
+        ..RuntimeConfig::default()
+    })
+    .unwrap();
+    let flow = sample_http_flow("spill.test", "/s", 200, "needle-in-a-spilled-body");
+    let id = flow.id();
+    runtime.store().upsert(flow);
+    assert_eq!(
+        runtime.count(Some("~b needle")).unwrap(),
+        1,
+        "~b searches spilled bodies"
+    );
+
+    // A snapshot outlives the flow in the store; its spilled file is gone with it.
+    let snapshot = runtime.store().get(id).unwrap();
+    let copy = runtime.duplicate(id).unwrap();
+    let Flow::Http(http) = snapshot.as_ref() else {
+        unreachable!()
+    };
+    let path = http
+        .response
+        .as_ref()
+        .unwrap()
+        .body
+        .spilled_path()
+        .unwrap()
+        .to_path_buf();
+    std::fs::remove_file(&path).unwrap();
+    let out = dir.path().join("out.har");
+    let result = runtime.export_har(&[copy.id()], &out);
+    assert!(
+        result.is_err(),
+        "an unreadable body is an error, not an empty body"
+    );
+    assert!(!out.exists());
 }

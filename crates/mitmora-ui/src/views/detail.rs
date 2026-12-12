@@ -57,31 +57,34 @@ pub(crate) fn show_detail(ui: &mut Ui, vm: &mut AppViewModel, tokens: &DesignTok
                             tokens,
                         );
                     }
-                    for msg in tcp.messages.iter() {
+                    let is_dns = matches!(flow.as_ref(), Flow::Dns(_));
+                    let messages: Vec<_> = tcp.messages.iter().collect();
+                    // Only the visible rows are laid out (and DNS-decoded), so a connection
+                    // with tens of thousands of messages stays fast.
+                    virtual_lines(ui, "tcp_messages", messages.len(), |index| {
+                        let msg = messages[index];
                         let dir = if msg.from_client { "→" } else { "←" };
-                        let preview = if matches!(flow.as_ref(), Flow::Dns(_)) {
+                        let preview = if is_dns {
                             mitmora_runtime::decode_dns(&msg.content).map(|packet| {
                                 let answers = packet.answers.iter().map(|answer| {
-                                    format!("\n    {} {}", answer.record_type, answer.data)
+                                    format!("; {} {}", answer.record_type, answer.data)
                                 });
                                 packet.summary() + &answers.collect::<String>()
                             })
                         } else {
                             None
                         };
-                        let preview = preview.as_deref().map_or_else(
-                            || String::from_utf8_lossy(&msg.content[..msg.content.len().min(256)]),
-                            std::borrow::Cow::Borrowed,
+                        let preview = preview.unwrap_or_else(|| {
+                            String::from_utf8_lossy(&msg.content[..msg.content.len().min(256)])
+                                .into_owned()
+                        });
+                        let text = format!(
+                            "{dir} [{}] {}",
+                            format_size(msg.content.len() as u64),
+                            one_line(&preview)
                         );
-                        mono_wrapped(
-                            ui,
-                            &format!(
-                                "{dir} [{}] {preview}",
-                                format_size(msg.content.len() as u64)
-                            ),
-                            tokens.text_primary,
-                        );
-                    }
+                        (text, tokens.text_primary)
+                    });
                 });
             }
             _ => {}
@@ -274,8 +277,8 @@ fn show_action_bar(
                 for &fmt in ExportFormat::ALL {
                     if ui.button(fmt.id()).clicked() {
                         vm.dispatch_action(UiActionId::CopyAs(fmt));
-                        if let Some(text) = &vm.last_exported {
-                            ui.ctx().copy_text(text.clone());
+                        if let Some(text) = vm.last_exported.take() {
+                            ui.ctx().copy_text(text);
                         }
                         ui.close();
                     }
@@ -375,6 +378,37 @@ pub(crate) fn muted(ui: &mut Ui, text: &str, tokens: &DesignTokens) {
     ui.label(RichText::new(text).color(tokens.text_muted).size(12.5));
 }
 
+/// Height of the scrolling list of a connection's messages.
+const MESSAGE_LIST_HEIGHT: f32 = 420.0;
+
+/// A scrolling list of `count` single-line monospace rows, built by `row` for the visible
+/// rows only.
+pub(crate) fn virtual_lines(
+    ui: &mut Ui,
+    id: &str,
+    count: usize,
+    mut row: impl FnMut(usize) -> (String, egui::Color32),
+) {
+    let row_height =
+        ui.text_style_height(&egui::TextStyle::Monospace) + ui.spacing().item_spacing.y;
+    ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(MESSAGE_LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show_rows(ui, row_height, count, |ui, range| {
+            for index in range {
+                let (text, color) = row(index);
+                let label = egui::Label::new(RichText::new(text).monospace().color(color));
+                ui.add(label.truncate().selectable(true));
+            }
+        });
+}
+
+/// `text` on one line: line breaks become visible markers.
+pub(crate) fn one_line(text: &str) -> String {
+    text.replace("\r\n", "⏎").replace(['\n', '\r'], "⏎")
+}
+
 pub(crate) fn mono_wrapped(ui: &mut Ui, text: &str, color: egui::Color32) {
     let label = egui::Label::new(RichText::new(text).monospace().size(12.0).color(color));
     ui.add(label.wrap().selectable(true));
@@ -409,4 +443,32 @@ pub(crate) fn kv_row_colored(
         |ui| mono_wrapped(ui, value, tokens.text_primary),
     );
     ui.add_space(3.0);
+}
+
+#[cfg(test)]
+mod virtual_lines_tests {
+    use super::*;
+
+    #[test]
+    fn only_visible_rows_are_built() {
+        let ctx = egui::Context::default();
+        let mut built = 0;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                virtual_lines(ui, "test", 100_000, |index| {
+                    built += 1;
+                    (format!("row {index}"), egui::Color32::WHITE)
+                });
+            });
+        });
+        assert!(
+            built > 0 && built < 200,
+            "{built} rows built for a 100 000 row list"
+        );
+    }
+
+    #[test]
+    fn line_breaks_become_markers() {
+        assert_eq!(one_line("a\r\nb\nc\rd"), "a⏎b⏎c⏎d");
+    }
 }

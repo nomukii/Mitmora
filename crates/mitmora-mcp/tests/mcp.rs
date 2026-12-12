@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
@@ -302,6 +307,203 @@ async fn get_flow_shows_transport_payloads_and_decoded_dns() {
     assert_eq!(tcp["messages"][1]["size"], 2);
     assert_eq!(tcp["truncated"], false);
 
+    client.cancel().await.unwrap();
+    server.shutdown().await;
+}
+
+/// Writes a script plugin offering a tool, a prompt and a resource into `<dir>/<id>`.
+fn mcp_plugin(dir: &std::path::Path, id: &str, permissions: &str) {
+    let root = dir.join(id);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("plugin.json"),
+        format!(
+            r#"{{"id": "{id}", "name": "MCP sample", "version": "1.0.0",
+                "compatibility": {{"apiVersion": "^1"}}, "main": "main.js",
+                "permissions": {permissions},
+                "extensions": {{
+                    "mitmora.mcpTool": [{{"id": "peek", "name": "peek",
+                        "description": "d", "readOnly": true}}],
+                    "mitmora.mcpPrompt": [{{"id": "triage", "name": "triage",
+                        "description": "Triage a flow"}}],
+                    "mitmora.mcpResource": [{{"id": "notes", "uri": "mitmora://{id}/notes",
+                        "name": "notes"}}],
+                    "mitmora.exporter": [{{"id": "count", "name": "Count"}}]
+                }}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.js"),
+        r#"mitmora.onMcpTool("peek", () => ({ ok: true }));
+           mitmora.onMcpPrompt("triage", (args) => ({ description: "triage",
+             messages: [{ role: "user", text: "look at " + (args.flow || "?") }] }));
+           mitmora.onMcpResource("notes", ({ uri }) => ({ text: "notes for " + uri,
+             mimeType: "text/markdown" }));
+           mitmora.onExporter("count", ({ flowIds }) => "flows: " + flowIds.length);"#,
+    )
+    .unwrap();
+}
+
+async fn plugin_server(
+    read_only: bool,
+    permissions: &str,
+) -> (mitmora_mcp::RunningMcpServer, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "mitmora-mcp-plugins-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    mcp_plugin(&dir, "org.example.mcp", permissions);
+    let runtime = Arc::new(
+        Runtime::build(RuntimeConfig {
+            plugins_dir: Some(dir),
+            ..RuntimeConfig::default()
+        })
+        .unwrap(),
+    );
+    let server = start_server(
+        runtime,
+        McpConfig {
+            listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            read_only,
+            require_token: true,
+            token: Some("plugin-token".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let url = server.endpoint_url();
+    (server, url)
+}
+
+#[tokio::test]
+async fn plugin_prompts_and_resources_can_be_read_after_listing() {
+    let (server, url) = plugin_server(false, "{}").await;
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(url).auth_header("plugin-token"),
+    );
+    let client = ().serve(transport).await.unwrap();
+
+    let prompts = client.list_all_prompts().await.unwrap();
+    assert_eq!(prompts[0].name, "org.example.mcp.triage");
+    let mut request = rmcp::model::GetPromptRequestParams::new("org.example.mcp.triage");
+    request.arguments = json_args(json!({ "flow": "f1" }));
+    let prompt = client.get_prompt(request).await.unwrap();
+    let text = serde_json::to_string(&prompt).unwrap();
+    assert!(text.contains("look at f1"), "{text}");
+
+    let resources = client.list_all_resources().await.unwrap();
+    let uri = resources[0].uri.clone();
+    let read = client
+        .read_resource(rmcp::model::ReadResourceRequestParams::new(uri.clone()))
+        .await
+        .unwrap();
+    let text = serde_json::to_string(&read).unwrap();
+    assert!(
+        text.contains("notes for mitmora://org.example.mcp/notes"),
+        "{text}"
+    );
+    assert!(text.contains("text/markdown"));
+
+    assert!(
+        client
+            .read_resource(rmcp::model::ReadResourceRequestParams::new(
+                "mitmora://none"
+            ))
+            .await
+            .is_err()
+    );
+
+    let listed = client
+        .call_tool(CallToolRequestParams::new("list_exporters"))
+        .await
+        .unwrap();
+    assert!(
+        listed.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("org.example.mcp.count")
+    );
+    let mut export = CallToolRequestParams::new("export_with_plugin");
+    export.arguments = json_args(json!({
+        "exporter": "org.example.mcp.count",
+        "flow_ids": [mitmora_model::FlowId::new().to_string()]
+    }));
+    let exported = client.call_tool(export).await.unwrap();
+    let text = &exported.content[0].as_text().unwrap().text;
+    assert!(text.contains("flows: 1"), "{text}");
+    client.cancel().await.unwrap();
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn read_only_sessions_do_not_trust_a_plugin_that_can_write() {
+    let (server, url) = plugin_server(true, r#"{"storage": true}"#).await;
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(url).auth_header("plugin-token"),
+    );
+    let client = ().serve(transport).await.unwrap();
+    let tools = client.list_all_tools().await.unwrap();
+    assert!(
+        tools.iter().all(|t| t.name != "org.example.mcp.peek"),
+        "a plugin with storage cannot promise a read-only call"
+    );
+    let res = client
+        .call_tool(CallToolRequestParams::new("org.example.mcp.peek"))
+        .await
+        .unwrap();
+    assert_eq!(res.is_error, Some(true));
+    client.cancel().await.unwrap();
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn invalid_patch_fields_are_rejected_instead_of_dropped() {
+    let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
+    let flow = sample_flow();
+    let id = flow.id();
+    runtime.store().upsert(flow);
+    let server = start_server(
+        Arc::clone(&runtime),
+        McpConfig {
+            listen_addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+            read_only: false,
+            require_token: true,
+            token: Some("patch-token".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(server.endpoint_url())
+            .auth_header("patch-token"),
+    );
+    let client = ().serve(transport).await.unwrap();
+    let mut call = CallToolRequestParams::new("update_flow");
+    call.arguments = json_args(json!({
+        "flow_id": id.to_string(),
+        "patch": { "response": { "status_code": 70000, "headers": [["X-Ok", "1"]] } }
+    }));
+    let res = client.call_tool(call).await.unwrap();
+    assert_eq!(res.is_error, Some(true));
+    let text = &res.content[0].as_text().unwrap().text;
+    assert!(
+        text.contains("invalid_params") && text.contains("status_code"),
+        "{text}"
+    );
+    let Flow::Http(http) = runtime.store().get(id).unwrap().as_ref().clone() else {
+        unreachable!()
+    };
+    assert_eq!(
+        http.response.unwrap().status_code,
+        200,
+        "the flow is untouched"
+    );
     client.cancel().await.unwrap();
     server.shutdown().await;
 }

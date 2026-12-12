@@ -1,5 +1,4 @@
-// Redacted HAR Export: the selected flows as HAR without credentials, cookies, tokens and
-// secret fields, so the file can be attached to a bug report.
+// Redacted HAR Export masks common sensitive fields and omits binary bodies.
 
 const REDACTED = "[REDACTED]";
 const SECRET_HEADERS = new Set([
@@ -10,6 +9,12 @@ const SECRET_HEADERS = new Set([
 // Field and parameter names that hold secrets (`access_token`, `clientSecret`, `pwd`, ...).
 const SECRET_NAME = /(pass(word|wd)?|pwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|session|sid|signature|sig|auth|otp|cookie|credential)/i;
 const JWT = /eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g;
+// URL parameters that carry one-time credentials even though their names look harmless
+// (OAuth authorization codes and implicit-flow fragments).
+const SECRET_URL_PARAM = /^(code|id_token|refresh_token|state|nonce)$/i;
+// Headers whose value is a URL, redacted parameter by parameter.
+const URL_HEADERS = new Set(["location", "content-location", "referer", "origin", "refresh"]);
+const BINARY_REMOVED = "[REDACTED: binary content removed]";
 
 const TEXT = {
   en: { none: "No HTTP flows to export", done: (n) => "Redacted " + n + " value" + (n === 1 ? "" : "s") },
@@ -45,7 +50,9 @@ function redactJson(value, hits) {
     const out = {};
     for (const key of Object.keys(value)) {
       const field = value[key];
-      out[key] = SECRET_NAME.test(key) && field !== null && typeof field !== "object"
+      // A secret-named field is replaced whole, also when it holds an object or array
+      // (`session: {...}`, `tokens: [...]`).
+      out[key] = SECRET_NAME.test(key) && field !== null
         ? hits.hit(REDACTED)
         : redactJson(field, hits);
     }
@@ -73,7 +80,15 @@ function redactHeaders(headers, hits) {
     const name = String(header.name).toLowerCase();
     if (name === "cookie" || name === "set-cookie") header.value = redactCookieHeader(header.value, hits);
     else if (SECRET_HEADERS.has(name) || SECRET_NAME.test(name)) header.value = hits.hit(REDACTED);
+    else if (URL_HEADERS.has(name)) header.value = redactUrl(String(header.value), hits);
     else header.value = redactJwts(String(header.value), hits);
+  }
+}
+
+/** Cookies are credentials whatever their name: every value goes, like in the Cookie header. */
+function redactCookies(cookies, hits) {
+  for (const cookie of cookies || []) {
+    if (cookie.value !== undefined && cookie.value !== "") cookie.value = hits.hit(REDACTED);
   }
 }
 
@@ -85,8 +100,19 @@ function redactPairs(pairs, hits) {
 }
 
 function redactUrl(url, hits) {
-  const [base, query] = String(url).split("?");
-  if (query === undefined) return redactJwts(url, hits);
+  const raw = String(url);
+  const hashAt = raw.indexOf("#");
+  const beforeHash = hashAt < 0 ? raw : raw.slice(0, hashAt);
+  // Implicit OAuth flows put tokens in the fragment as `#access_token=...&...`.
+  const fragment = hashAt < 0 ? undefined : redactParams(raw.slice(hashAt + 1), hits);
+  const queryAt = beforeHash.indexOf("?");
+  const base = queryAt < 0 ? beforeHash : beforeHash.slice(0, queryAt);
+  const query = queryAt < 0 ? undefined : redactParams(beforeHash.slice(queryAt + 1), hits);
+  return (query === undefined ? redactJwts(base, hits) : base + "?" + query)
+    + (fragment === undefined ? "" : "#" + fragment);
+}
+
+function redactParams(query, hits) {
   const params = query.split("&").map((part) => {
     const eq = part.indexOf("=");
     if (eq < 0) return part;
@@ -96,9 +122,11 @@ function redactUrl(url, hits) {
     } catch (_) {
       // Keep the raw name.
     }
-    return SECRET_NAME.test(name) ? part.slice(0, eq + 1) + hits.hit(REDACTED) : redactJwts(part, hits);
+    return SECRET_NAME.test(name) || SECRET_URL_PARAM.test(name)
+      ? part.slice(0, eq + 1) + hits.hit(REDACTED)
+      : redactJwts(part, hits);
   });
-  return base + "?" + params.join("&");
+  return params.join("&");
 }
 
 /** A body text: JSON is redacted field by field, form bodies by parameter, others for JWTs. */
@@ -109,7 +137,7 @@ function redactBody(body, mimeType, hits) {
   } catch (_) {
     // Not JSON.
   }
-  if (/x-www-form-urlencoded/i.test(mimeType || "")) return redactUrl("?" + body, hits).slice(1);
+  if (/x-www-form-urlencoded/i.test(mimeType || "")) return redactParams(body, hits);
   return redactJwts(body, hits);
 }
 
@@ -118,16 +146,24 @@ function redactEntry(entry, hits) {
   request.url = redactUrl(request.url || "", hits);
   redactHeaders(request.headers, hits);
   redactPairs(request.queryString, hits);
-  redactPairs(request.cookies, hits);
+  redactCookies(request.cookies, hits);
   if (request.postData) {
     redactPairs(request.postData.params, hits);
     request.postData.text = redactBody(request.postData.text, request.postData.mimeType, hits);
   }
   const response = entry.response || {};
   redactHeaders(response.headers, hits);
-  redactPairs(response.cookies, hits);
-  if (response.content && response.content.encoding !== "base64") {
-    response.content.text = redactBody(response.content.text, response.content.mimeType, hits);
+  redactCookies(response.cookies, hits);
+  const content = response.content;
+  if (content && content.encoding === "base64") {
+    // Binary content cannot be reviewed for secrets, so it is not shared.
+    if (content.text) {
+      content.text = "";
+      delete content.encoding;
+      content.comment = hits.hit(BINARY_REMOVED);
+    }
+  } else if (content) {
+    content.text = redactBody(content.text, content.mimeType, hits);
   }
   if (response.redirectURL) response.redirectURL = redactUrl(response.redirectURL, hits);
 }

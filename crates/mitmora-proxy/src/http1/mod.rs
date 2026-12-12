@@ -147,6 +147,9 @@ enum Delivery {
 }
 
 /// Whether a connection can carry another message after this exchange.
+/// How long a client connection may wait for its next request head.
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
 fn reusable(request: &Request, response: &Response, size: BodySize) -> bool {
     size != BodySize::UntilEof
         && !connection_close(&request.http_version, &request.headers)
@@ -210,7 +213,15 @@ impl Session {
     }
 
     async fn serve_one(&mut self) -> Next {
-        let head = match self.client.read_head().await {
+        // A client gets a bounded time to send each request head; an idle keep-alive
+        // connection or a slow-header client is closed when the deadline elapses.
+        // The deadline applies only to reading the head.
+        let read = tokio::time::timeout(HEAD_TIMEOUT, self.client.read_head()).await;
+        let Ok(read) = read else {
+            tracing::debug!(client = %self.client_info.peername, "request head timed out");
+            return Next::Close;
+        };
+        let head = match read {
             Ok(Some(head)) => head,
             Ok(None) => return Next::Close,
             Err(error) => {
@@ -239,7 +250,17 @@ impl Session {
         if flow.request.is_method("CONNECT") {
             return self.handle_connect(flow).await;
         }
-        match self.exchange(&mut flow).await {
+        // How the client frames the body is fixed by the head it sent, before any addon can
+        // rewrite `Content-Length` or `Transfer-Encoding`.
+        let inbound = match expected_body_size(&flow.request, None) {
+            Ok(size) => size,
+            Err(error) => {
+                let failure = Failure::respond(400, error.to_string());
+                self.send_error(&failure).await;
+                return Next::Close;
+            }
+        };
+        match self.exchange(&mut flow, inbound).await {
             Ok(next) => next,
             Err(failure) => {
                 self.fail(&mut flow, failure).await;
@@ -248,12 +269,12 @@ impl Session {
         }
     }
 
-    async fn exchange(&mut self, flow: &mut HttpFlow) -> Result<Next, Failure> {
+    async fn exchange(&mut self, flow: &mut HttpFlow, inbound: BodySize) -> Result<Next, Failure> {
         let addons = self.context.addons.clone();
         addons.request_headers(flow).await;
         Failure::unless_killed(flow)?;
         self.answer_expect_continue(flow).await?;
-        let delivery = self.receive_request(flow).await?;
+        let delivery = self.receive_request(flow, inbound).await?;
         if delivery == Delivery::Tunnel && self.upgrades_to_websocket(flow) {
             // Set before the response hook so addons know a WebSocket connection follows.
             flow.websocket = Some(WebSocketData::default());
@@ -301,9 +322,11 @@ impl Session {
 
     /// Reads the request body, runs the `request` hook and, unless an addon answered, gets the
     /// response from upstream.
-    async fn receive_request(&mut self, flow: &mut HttpFlow) -> Result<Delivery, Failure> {
-        let size = expected_body_size(&flow.request, None)
-            .map_err(|error| Failure::respond(400, error.to_string()))?;
+    async fn receive_request(
+        &mut self,
+        flow: &mut HttpFlow,
+        size: BodySize,
+    ) -> Result<Delivery, Failure> {
         let limits = BodyLimits::new(&self.context.options);
         let mut decoder = BodyDecoder::new(size);
         let mut source = Http1Body {
@@ -327,8 +350,7 @@ impl Session {
                 false
             }
             Received::Streaming(pending) => {
-                self.stream_request(flow, pending, (size, &mut decoder))
-                    .await?;
+                self.stream_request(flow, pending, &mut decoder).await?;
                 true
             }
         };

@@ -20,3 +20,14 @@
 另试过把读取放到单独的任务、把套接字缓冲调到 4 MiB，都没有可测的收益，所以没有保留。
 
 GitHub Actions 在推送到主分支后保存 Windows 基准日志，便于后续比较。GPU 呈现、桌面端启动及空闲表现应在实际桌面会话单独记录。
+
+## 流量存储与事件基准
+
+上表的 NFR-PERF-004 直接装入合成列表行，不经过 Store、事件和详情解码。下面这个基准让 100,000 条流量依次写入 Store 并发布事件，再测过滤和首次打开详情：
+
+```powershell
+cargo test -p mitmora-ui --release --test view_model real_store_benchmark -- --ignored --nocapture
+```
+
+基准分别输出写入与事件消费（`ingest`）、过滤（`filter`）和首次打开详情（`first_detail`）的耗时。
+2026-12-11 在上述机器的 debug 构建中，写入并消费 100,000 个事件耗时 1.23 s，过滤耗时 72 ms，首次打开详情耗时 28 µs。

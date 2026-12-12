@@ -282,12 +282,19 @@ impl Registry {
         let view = self
             .get(id)
             .ok_or_else(|| Error::UnknownView(id.to_owned()))?;
-        view.render(data, meta)
+        let (shown, total) = bounded(data);
+        view.render(shown, meta).map(|view| finish(view, total))
     }
 
     /// Automatically chooses the highest-priority view that successfully renders `data`,
     /// returning its id and rendered [`View`].
     pub fn render_auto(&self, data: &[u8], meta: &Metadata<'_>) -> (&'static str, View) {
+        let (shown, total) = bounded(data);
+        let (id, view) = self.render_auto_unbounded(shown, meta);
+        (id, finish(view, total))
+    }
+
+    fn render_auto_unbounded(&self, data: &[u8], meta: &Metadata<'_>) -> (&'static str, View) {
         let mut ranked: Vec<(f32, usize)> = self
             .views
             .iter()
@@ -313,4 +320,44 @@ impl Registry {
                 .unwrap_or_else(|_| View::new("Empty", Vec::new())),
         )
     }
+}
+
+/// Largest body prefix a view renders. Views expand their input many times over (a 16 MiB
+/// JSON body became 8 million lines and 1.9 GiB), so larger bodies show their beginning.
+pub const MAX_RENDER_BYTES: usize = 2 << 20;
+/// Most lines a rendered view keeps.
+pub const MAX_RENDER_LINES: usize = 100_000;
+
+/// The part of `data` to render, and the full length when that is only a prefix.
+fn bounded(data: &[u8]) -> (&[u8], Option<usize>) {
+    if data.len() > MAX_RENDER_BYTES {
+        (&data[..MAX_RENDER_BYTES], Some(data.len()))
+    } else {
+        (data, None)
+    }
+}
+
+/// Caps the lines of `view` and says when only part of the body is shown.
+fn finish(mut view: View, total: Option<usize>) -> View {
+    if view.lines.len() > MAX_RENDER_LINES {
+        let dropped = view.lines.len() - MAX_RENDER_LINES;
+        view.lines.truncate(MAX_RENDER_LINES);
+        view.lines.push(Line::new(vec![Span::new(
+            TokenKind::Comment,
+            format!("… {dropped} more lines not shown"),
+        )]));
+    }
+    if let Some(total) = total {
+        view.description = format!(
+            "{} (first {} KiB of {} KiB)",
+            view.description,
+            MAX_RENDER_BYTES / 1024,
+            total.div_ceil(1024)
+        );
+        view.lines.push(Line::new(vec![Span::new(
+            TokenKind::Comment,
+            format!("… {} more bytes not shown", total - MAX_RENDER_BYTES),
+        )]));
+    }
+    view
 }

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 //! The official plugins in `plugins/official`, run in the real QuickJS runtime on sample flows.
 
 use std::net::SocketAddr;
@@ -188,6 +193,52 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
     .await;
     assert_eq!(operation, json!(["GetUser", null]));
 
+    // Big ordinary JSON is not parsed for the column, so the column stays within budget.
+    let big = format!(r#"{{"items":[{}]}}"#, vec!["1"; 200_000].join(","));
+    let plain_json = add(flow(&Exchange {
+        method: "POST",
+        path: "/api/items",
+        request_headers: &[("Content-Type", "application/json")],
+        request_body: &big,
+        response_headers: &[],
+        response_body: "{}",
+    }));
+    let started = std::time::Instant::now();
+    let operation = call(
+        "com.mitmora.graphql",
+        "flowColumn",
+        "operation",
+        json!({"flowIds": vec![plain_json.clone(); 16], "locale": "en"}),
+    )
+    .await;
+    assert_eq!(operation, json!(vec![Value::Null; 16]));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
+    // A token whose expiry is not a real date still renders, showing the raw value.
+    let broken = jwt(&json!({"sub": "user-43", "exp": 1e20}));
+    let broken_bearer = format!("Bearer {broken}");
+    let broken_tokens = add(flow(&Exchange {
+        method: "GET",
+        path: "/v1/me",
+        request_headers: &[("Authorization", &broken_bearer)],
+        request_body: "",
+        response_headers: &[],
+        response_body: "{}",
+    }));
+    let tree = call(
+        "com.mitmora.token-decoder",
+        "uiRender",
+        "tokens",
+        json!({"flowId": broken_tokens, "locale": "en"}),
+    )
+    .await;
+    let text = strings(&tree);
+    assert!(text.contains(&"user-43".to_owned()), "{text:?}");
+    assert!(
+        text.iter().any(|t| t.contains("not a valid time")),
+        "{text:?}"
+    );
+
     let settings = call(
         "com.mitmora.flow-compare",
         "uiRender",
@@ -223,13 +274,18 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
         path: "/login?access_token=q-secret&page=2",
         request_headers: &[
             ("Authorization", &bearer),
-            ("Cookie", "sid=c-secret; theme=dark"),
+            ("Cookie", "sid=c-secret; theme=dark; prefs=k-secret"),
             ("Content-Type", "application/json"),
         ],
-        request_body: r#"{"user":"ada","password":"p-secret"}"#,
+        request_body: r#"{"user":"ada","password":"p-secret","session":{"id":"n-secret"}}"#,
         response_headers: &[
             ("Content-Type", "application/json"),
             ("Set-Cookie", "sid=s-secret; Path=/; HttpOnly"),
+            ("Set-Cookie", "lang=l-secret; Path=/"),
+            (
+                "Location",
+                "https://app.test/cb?code=o-secret&step=3#access_token=f-secret&kind=x",
+            ),
         ],
         response_body: &response_body,
     }));
@@ -301,12 +357,19 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
         "p-secret",
         "s-secret",
         "t-123",
+        "k-secret",
+        "n-secret",
+        "l-secret",
+        "o-secret",
+        "f-secret",
         &token,
         &secret_jwt,
     ] {
         assert!(!file.contains(secret), "{secret} leaked");
     }
-    for kept in ["page=2", "theme=", "Ada", "ada", "Path=/"] {
+    for kept in [
+        "page=2", "theme=", "Ada", "ada", "Path=/", "step=3", "kind=x",
+    ] {
         assert!(file.contains(kept), "{kept} was removed");
     }
     assert!(
@@ -315,6 +378,23 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
             .unwrap()
             .starts_with("Redacted ")
     );
+    let binary_har = json!({"log": {"version": "1.2", "entries": [{
+        "request": {"method": "GET", "url": "https://bin.test/", "headers": []},
+        "response": {"status": 200, "headers": [], "cookies": [],
+            "content": {"mimeType": "application/octet-stream", "encoding": "base64",
+                "text": "c2VjcmV0LWJsb2I="}}
+    }]}});
+    let redacted = call(
+        "com.mitmora.redact-export",
+        "mcpTool",
+        "redactHar",
+        json!({"har": binary_har.to_string()}),
+    )
+    .await;
+    let content = &redacted["har"]["log"]["entries"][0]["response"]["content"];
+    assert_eq!(content["text"], "", "binary content is not shared");
+    assert!(content.get("encoding").is_none());
+    assert!(redacted["count"].as_u64().unwrap() >= 1);
     let empty = call(
         "com.mitmora.redact-export",
         "action",
@@ -408,6 +488,27 @@ async fn official_plugins_decode_tokens_graphql_streams_and_redact_exports() {
     )
     .await;
     assert_eq!(plain["text"], "Not recognized as an LLM API response.");
+
+    // Tool indices from the response are bounded: a huge or negative index is ignored.
+    let hostile = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1000000000,\"content_block\":{\"type\":\"tool_use\",\"name\":\"far\"}}\n\n\
+        event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":-1,\"content_block\":{\"type\":\"tool_use\",\"name\":\"neg\"}}\n\n\
+        event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-test\"}}\n\n";
+    let hostile = add(flow(&Exchange {
+        method: "POST",
+        path: "/v1/messages",
+        request_headers: &[],
+        request_body: "",
+        response_headers: &[("Content-Type", "text/event-stream")],
+        response_body: hostile,
+    }));
+    let rendered = call(
+        "com.mitmora.sse-viewer",
+        "uiRender",
+        "llm",
+        json!({"flowId": hostile, "locale": "en"}),
+    )
+    .await;
+    assert!(strings(&rendered).iter().any(|t| t == "claude-test"));
 
     // The MCP tool and the localized action label are registered.
     let actions = runtime.plugin_actions();

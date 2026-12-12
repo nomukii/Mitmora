@@ -45,6 +45,7 @@ enum Outcome {
     Tab {
         flow: FlowId,
         tab: usize,
+        generation: u64,
         result: Result<UiNode, ServiceError>,
     },
     ToolView {
@@ -60,6 +61,8 @@ pub struct PluginTabView {
     pub flow: FlowId,
     /// Index into [`PluginContributions::detail_tabs`].
     pub tab: usize,
+    /// The contributions it was rendered against; an index means nothing across a reload.
+    pub generation: u64,
     /// The tree, or why the plugin could not render it.
     pub result: Result<UiNode, String>,
 }
@@ -82,6 +85,9 @@ pub struct PluginTasks {
     pub clipboard: Option<String>,
     tool: Option<ToolSession>,
     tool_generation: u64,
+    /// Bumped whenever the plugin contributions are reloaded, so results and buttons of an
+    /// older tab list never bind to the plugin now at the same index.
+    pub(crate) contributions_generation: u64,
     pub(crate) palette: Option<String>,
     pub(crate) jobs: Vec<job::PluginJob>,
     pub(crate) show_jobs: bool,
@@ -148,6 +154,10 @@ impl AppViewModel {
     /// Reloads what plugins add to the interface (after a plugin change).
     pub fn refresh_plugin_contributions(&mut self) {
         self.plugin_contributions = PluginContributions::load(self.runtime().as_ref(), &self.i18n);
+        self.plugin_tasks.contributions_generation += 1;
+        self.plugin_tasks.tab_view = None;
+        self.plugin_tasks.tab_pending = None;
+        self.plugin_tasks.tab_action = None;
         let filtered = self.plugin_tasks.columns.filter.is_some();
         self.plugin_tasks.columns.reset();
         if let Some((key, _)) = &self.plugin_tasks.columns.filter
@@ -283,11 +293,10 @@ impl AppViewModel {
     /// The selected flow's rendering of plugin tab `tab`, starting it if needed.
     pub fn plugin_tab_view(&mut self, tab: usize) -> Option<&PluginTabView> {
         let flow = self.selected_flow?;
-        let current = self
-            .plugin_tasks
-            .tab_view
-            .as_ref()
-            .is_some_and(|view| view.flow == flow && view.tab == tab);
+        let generation = self.plugin_tasks.contributions_generation;
+        let current = self.plugin_tasks.tab_view.as_ref().is_some_and(|view| {
+            view.flow == flow && view.tab == tab && view.generation == generation
+        });
         let live_update = self.plugin_tasks.live_tab_dirty
             && self
                 .plugin_contributions
@@ -303,7 +312,7 @@ impl AppViewModel {
         self.plugin_tasks
             .tab_view
             .as_ref()
-            .filter(|view| view.flow == flow && view.tab == tab)
+            .filter(|view| view.flow == flow && view.tab == tab && view.generation == generation)
     }
 
     fn render_plugin_tab(&mut self, flow: FlowId, tab: usize) {
@@ -312,12 +321,18 @@ impl AppViewModel {
         };
         let runtime = Arc::clone(self.runtime());
         let locale = self.i18n.language_code().to_owned();
+        let generation = self.plugin_tasks.contributions_generation;
         let spawned = self.plugin_tasks.spawn(async move {
             let context = json!({ "flowId": flow.to_string(), "locale": locale });
             let result = runtime
                 .invoke_plugin_ui(&detail.plugin, &detail.id, &context)
                 .await;
-            Outcome::Tab { flow, tab, result }
+            Outcome::Tab {
+                flow,
+                tab,
+                generation,
+                result,
+            }
         });
         if spawned.is_ok() {
             self.plugin_tasks.tab_pending = Some((flow, tab));
@@ -443,13 +458,22 @@ impl AppViewModel {
                     self.render_plugin_view(for_response, key, request.bytes, request.content_type);
                 }
             }
-            Outcome::Tab { flow, tab, result } => {
+            Outcome::Tab {
+                flow,
+                tab,
+                generation,
+                result,
+            } => {
+                if generation != self.plugin_tasks.contributions_generation {
+                    return; // rendered for a tab list that has since been reloaded
+                }
                 if self.plugin_tasks.tab_pending == Some((flow, tab)) {
                     self.plugin_tasks.tab_pending = None;
                 }
                 self.plugin_tasks.tab_view = Some(PluginTabView {
                     flow,
                     tab,
+                    generation,
                     result: result.map_err(|error| error.message),
                 });
             }

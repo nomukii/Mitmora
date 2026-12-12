@@ -23,7 +23,8 @@ impl Proxy {
     /// replayable (not live, not a WebSocket, body complete).
     pub async fn replay(&self, mut flow: HttpFlow) -> HttpFlow {
         flow.start_replay(now());
-        if let Err(message) = exchange(&self.context, &mut flow).await {
+        let context = self.context();
+        if let Err(message) = exchange(&context, &mut flow).await {
             tracing::debug!(url = %flow.request.url(), error = %message, "replay failed");
             flow.error = Some(FlowError {
                 msg: message,
@@ -31,7 +32,7 @@ impl Proxy {
             });
             flow.live = false;
             flow.intercepted = false;
-            self.context.addons.error(&mut flow).await;
+            context.addons.error(&mut flow).await;
         }
         flow
     }

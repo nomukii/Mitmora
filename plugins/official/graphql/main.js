@@ -25,6 +25,9 @@ const TEXT = {
 };
 
 const MAX_CODE = 20000;
+// Larger bodies are not parsed: a GraphQL document is small, and parsing big JSON payloads
+// would use up the column budget and get the plugin disabled.
+const MAX_PARSE = 1 << 20;
 
 function text(locale) {
   return String(locale || "").toLowerCase().startsWith("zh") ? TEXT.zh : TEXT.en;
@@ -52,6 +55,8 @@ function operations(flow) {
     return body.trim() ? [{ query: body }] : [];
   }
   if (body.trim()) {
+    // Cheap checks first: ordinary JSON without a `query` member is not GraphQL.
+    if (body.length > MAX_PARSE || body.indexOf('"query"') < 0) return [];
     try {
       const parsed = JSON.parse(body);
       const list = Array.isArray(parsed) ? parsed : [parsed];

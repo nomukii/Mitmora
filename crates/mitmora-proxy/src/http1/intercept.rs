@@ -50,33 +50,40 @@ impl Session {
             self.relay_raw(upstream, Raw::Ignored).await;
             return Next::Close;
         }
+        // A `tcp_hosts` match is decided before any protocol is negotiated, so it also holds
+        // for clients that would pick HTTP/2. Such a connection is relayed raw,
+        // which needs both sides to agree: HTTP/2 is then not offered on either side.
+        let forced_tcp = self.forces_tcp(&address.0, sni.as_deref());
         let Some(server_name) = self.server_name(&address.0, sni) else {
             return Next::Close;
         };
         // Without `upstream_cert`, TLS with the server starts with the first request.
-        let mut upstream =
-            if let (true, Some(server_name)) = (self.context.options.upstream_cert, &server_name) {
-                // Like mitmproxy, mirror the client: offer the server HTTP/2 only if the client
-                // offered it, so both sides end up with the same protocol.
-                let offers_h2 = self.context.options.http2 && offers(&data.client_hello, ALPN_H2);
-                let config = self.context.upstream_tls.offering(offers_h2);
-                match upstream.start_tls(config, server_name.clone()).await {
-                    Ok(upstream) => Some(upstream),
-                    Err(message) => {
-                        // Requests reconnect and report the error to the client.
-                        tracing::debug!(%message, "server TLS failed before the client handshake");
-                        None
-                    }
+        let mut upstream = if let (true, Some(server_name)) =
+            (self.context.options.upstream_cert, &server_name)
+        {
+            // Like mitmproxy, mirror the client: offer the server HTTP/2 only if the client
+            // offered it, so both sides end up with the same protocol.
+            let offers_h2 =
+                self.context.options.http2 && !forced_tcp && offers(&data.client_hello, ALPN_H2);
+            let config = self.context.upstream_tls.offering(offers_h2);
+            match upstream.start_tls(config, server_name.clone()).await {
+                Ok(upstream) => Some(upstream),
+                Err(message) => {
+                    // Requests reconnect and report the error to the client.
+                    tracing::debug!(%message, "server TLS failed before the client handshake");
+                    None
                 }
-            } else {
-                Some(upstream)
-            };
+            }
+        } else {
+            Some(upstream)
+        };
         if !self
             .accept_client_tls(
                 &address.0,
                 address.1,
                 upstream.as_ref().map(|upstream| &upstream.info),
                 &data.client_hello,
+                self.context.options.http2 && !forced_tcp,
             )
             .await
         {
@@ -95,7 +102,7 @@ impl Session {
             .as_ref()
             .and_then(|tls| tls.alpn.as_deref());
         let (speaks_h2, no_alpn) = (negotiated == Some(ALPN_H2), negotiated.is_none());
-        if speaks_h2 && !reverse_raw {
+        if speaks_h2 && !reverse_raw && !forced_tcp {
             let stream = Box::new(self.client.take());
             let client = self.client_info.clone();
             let context = Arc::clone(&self.context);
@@ -103,8 +110,7 @@ impl Session {
             http2::serve(context, stream, client, target, upstream).await;
             return Next::Close;
         }
-        let sni = data.client_hello.server_name.as_deref();
-        let raw = if reverse_raw || self.forces_tcp(&destination.address.0, sni) {
+        let raw = if reverse_raw || forced_tcp {
             Some(Raw::Tcp)
         } else if no_alpn {
             // Look at the decrypted bytes, and at the server's once TLS with it is up.
@@ -155,6 +161,7 @@ impl Session {
         server_port: u16,
         server: Option<&ServerConn>,
         hello: &ClientHello,
+        http2: bool,
     ) -> bool {
         let server_tls = server.and_then(|server| server.tls.as_ref());
         let upstream_certificate = server_tls
@@ -167,7 +174,7 @@ impl Session {
             server_host: Some(server_host),
         });
         let server_alpn = server_tls.map(|tls| tls.alpn.as_deref());
-        let alpn = select_alpn(hello, server_alpn, self.context.options.http2);
+        let alpn = select_alpn(hello, server_alpn, http2);
         let config = self
             .context
             .certificates

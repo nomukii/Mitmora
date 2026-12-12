@@ -114,39 +114,38 @@ impl PluginKvStore {
             .cloned()
     }
 
-    /// Stores `value` under `key`, enforcing key-count and size caps.
+    /// Stores `value` under `key`, enforcing key-count and size caps. Fails, keeping the
+    /// previous value in memory and on disk, when the store cannot be saved.
     pub fn set(&self, key: String, value: String) -> Result<(), String> {
         let mut guard = self.data.lock().unwrap_or_else(PoisonError::into_inner);
         if !guard.contains_key(&key) && guard.len() >= MAX_KV_KEYS {
             return Err(format!("plugin storage limit reached ({MAX_KV_KEYS} keys)"));
         }
-        let prev = guard.insert(key.clone(), value);
-        let bytes: usize = guard.iter().map(|(k, v)| k.len() + v.len()).sum();
+        let mut next = guard.clone();
+        next.insert(key, value);
+        let bytes: usize = next.iter().map(|(k, v)| k.len() + v.len()).sum();
         if bytes > MAX_KV_BYTES {
-            match prev {
-                Some(old) => {
-                    guard.insert(key, old);
-                }
-                None => {
-                    guard.remove(&key);
-                }
-            }
             return Err(format!(
                 "plugin storage limit reached ({MAX_KV_BYTES} bytes)"
             ));
         }
-        self.persist(&guard);
+        self.persist(&next)?;
+        *guard = next;
         Ok(())
     }
 
-    /// Removes `key`, returning whether it existed.
-    pub fn delete(&self, key: &str) -> bool {
+    /// Removes `key`, returning whether it existed. Fails, keeping the key, when the store
+    /// cannot be saved.
+    pub fn delete(&self, key: &str) -> Result<bool, String> {
         let mut guard = self.data.lock().unwrap_or_else(PoisonError::into_inner);
-        let removed = guard.remove(key).is_some();
-        if removed {
-            self.persist(&guard);
+        if !guard.contains_key(key) {
+            return Ok(false);
         }
-        removed
+        let mut next = guard.clone();
+        next.remove(key);
+        self.persist(&next)?;
+        *guard = next;
+        Ok(true)
     }
 
     /// Lists all keys in deterministic sorted order.
@@ -159,16 +158,24 @@ impl PluginKvStore {
             .collect()
     }
 
-    fn persist(&self, map: &BTreeMap<String, String>) {
+    /// Writes `map` to a temporary file and renames it over the store, so a failed or
+    /// interrupted write leaves the previous file intact.
+    fn persist(&self, map: &BTreeMap<String, String>) -> Result<(), String> {
         let Some(path) = &self.file else {
-            return;
+            return Ok(());
         };
+        let failed = |error: std::io::Error| format!("cannot save plugin storage: {error}");
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent).map_err(failed)?;
         }
-        if let Ok(json) = serde_json::to_string_pretty(map) {
-            let _ = fs::write(path, json);
-        }
+        let json = serde_json::to_string_pretty(map)
+            .map_err(|error| format!("cannot save plugin storage: {error}"))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, json).map_err(failed)?;
+        fs::rename(&tmp, path).map_err(|error| {
+            let _ = fs::remove_file(&tmp);
+            failed(error)
+        })
     }
 }
 
@@ -192,7 +199,7 @@ mod tests {
 
         let reopened = PluginKvStore::open(&id, Some(&dir));
         assert_eq!(reopened.get("token").as_deref(), Some("abc"));
-        assert!(reopened.delete("token"));
+        assert!(reopened.delete("token").unwrap());
         assert_eq!(reopened.get("token"), None);
 
         let _ = fs::remove_dir_all(&dir);
@@ -207,5 +214,31 @@ mod tests {
         let entries = buf.snapshot();
         assert_eq!(entries.len(), MAX_LOG_ENTRIES);
         assert_eq!(entries[0].message, "msg-25");
+    }
+
+    #[test]
+    fn failed_save_reports_an_error_and_keeps_the_previous_value() {
+        let base = std::env::temp_dir().join(format!(
+            "mitmora-kv-fail-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let id: PluginId = "com.mitmora.kv".parse().unwrap();
+        let dir = base.join("data");
+        let store = PluginKvStore::open(&id, Some(&dir));
+        store.set("mode".into(), "old".into()).unwrap();
+
+        // Make the store unwritable: its file path becomes a directory.
+        let file = dir.join("com.mitmora.kv.kv.json");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir_all(file.join("blocker")).unwrap();
+        assert!(store.set("mode".into(), "new".into()).is_err());
+        assert_eq!(store.get("mode").as_deref(), Some("old"));
+        assert!(store.delete("mode").is_err());
+        assert_eq!(store.get("mode").as_deref(), Some("old"));
+        let _ = fs::remove_dir_all(&base);
     }
 }

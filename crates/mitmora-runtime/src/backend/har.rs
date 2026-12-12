@@ -7,7 +7,7 @@ use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use mitmora_formats::har::{BodyReader, HarWriter, from_har};
-use mitmora_model::{Body, Flow, FlowId, Headers};
+use mitmora_model::{Body, Flow, FlowId, Headers, HttpFlow};
 use mitmora_store::FlowStore;
 
 use crate::recorder::publish_store_events;
@@ -85,11 +85,33 @@ pub(crate) fn write_flows(
         if let Some(flow) = store.get(*id)
             && let Flow::Http(http) = flow.as_ref()
         {
+            ensure_bodies_readable(store, http)?;
             writer.add(http, &bodies)?;
         }
     }
     let (_, count) = writer.finish()?;
     Ok(count)
+}
+
+/// Fails when a spilled body of `http` can no longer be read (its file was removed after the
+/// flow left the store), so an export never silently writes an empty body.
+fn ensure_bodies_readable(store: &FlowStore, http: &HttpFlow) -> std::io::Result<()> {
+    let bodies = std::iter::once(&http.request.body).chain(http.response.as_ref().map(|r| &r.body));
+    for body in bodies {
+        if let Some(path) = body.spilled_path() {
+            store.read_body(body).map_err(|error| {
+                std::io::Error::new(
+                    error.kind(),
+                    format!(
+                        "body of flow {} is no longer available ({}): {error}",
+                        http.id,
+                        path.display()
+                    ),
+                )
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn partial_path(path: &Path) -> PathBuf {

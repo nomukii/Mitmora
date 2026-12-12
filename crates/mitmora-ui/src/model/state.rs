@@ -102,7 +102,7 @@ impl McpController for NoopMcpController {
 }
 
 /// Editable draft for an intercepted or stored HTTP flow (FR-ACT-001/002).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EditDraft {
     /// Flow id this draft belongs to.
     pub flow_id: Option<FlowId>,
@@ -124,29 +124,48 @@ pub struct EditDraft {
     pub mark: String,
     /// Comment text.
     pub comment: String,
+    /// The values the draft was created from. Only fields that differ from it are sent, so an
+    /// untouched body keeps its original raw (possibly compressed or binary) bytes.
+    pub baseline: Option<Box<EditDraft>>,
 }
 
 impl EditDraft {
-    /// Converts this draft into a [`FlowPatch`] for resume, edit or edit-and-replay.
+    /// Creates a draft whose baseline is its own initial content.
+    pub fn with_baseline(mut self) -> Self {
+        self.baseline = None;
+        self.baseline = Some(Box::new(self.clone()));
+        self
+    }
+
+    /// Converts this draft into a [`FlowPatch`] for resume, edit or edit-and-replay. Without a
+    /// baseline every field counts as edited.
     pub fn to_patch(&self, include_response: bool) -> FlowPatch {
+        let base = self.baseline.as_deref();
+        let changed = |pick: fn(&EditDraft) -> &String| base.is_none_or(|b| pick(b) != pick(self));
+        let trimmed = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
         let request = MessagePatch {
-            method: (!self.method.trim().is_empty()).then(|| self.method.trim().to_owned()),
-            url: (!self.url.trim().is_empty()).then(|| self.url.trim().to_owned()),
-            headers: Some(parse_headers_text(&self.req_headers)),
-            body: Some(self.req_body.as_bytes().to_vec()),
+            method: changed(|d| &d.method)
+                .then(|| trimmed(&self.method))
+                .flatten(),
+            url: changed(|d| &d.url).then(|| trimmed(&self.url)).flatten(),
+            headers: changed(|d| &d.req_headers).then(|| parse_headers_text(&self.req_headers)),
+            decoded_body: changed(|d| &d.req_body).then(|| self.req_body.as_bytes().to_vec()),
             ..Default::default()
         };
         let response = include_response.then(|| MessagePatch {
-            status_code: self.status_code.trim().parse::<u16>().ok(),
-            headers: Some(parse_headers_text(&self.resp_headers)),
-            body: Some(self.resp_body.as_bytes().to_vec()),
+            status_code: changed(|d| &d.status_code)
+                .then(|| self.status_code.trim().parse::<u16>().ok())
+                .flatten(),
+            headers: changed(|d| &d.resp_headers).then(|| parse_headers_text(&self.resp_headers)),
+            decoded_body: changed(|d| &d.resp_body).then(|| self.resp_body.as_bytes().to_vec()),
             ..Default::default()
         });
+        let keep = |patch: MessagePatch| (patch != MessagePatch::default()).then_some(patch);
         FlowPatch {
-            request: Some(request),
-            response,
-            marked: Some(self.mark.clone()),
-            comment: Some(self.comment.clone()),
+            request: keep(request),
+            response: response.and_then(keep),
+            marked: changed(|d| &d.mark).then(|| self.mark.clone()),
+            comment: changed(|d| &d.comment).then(|| self.comment.clone()),
         }
     }
 }
@@ -225,6 +244,8 @@ pub struct AppViewModel {
     pub plugin_page: PluginPage,
     /// Preferences as last saved, to write only changes.
     pub(crate) saved_preferences: super::preferences::UiPreferences,
+    /// The last error saving the preferences, so it is reported once rather than every frame.
+    pub(crate) preferences_save_error: Option<String>,
     /// About page state (version and update check).
     pub about: super::about::AboutPage,
     /// Active top-level workspace page.
@@ -277,6 +298,8 @@ pub struct AppViewModel {
     pub detail_tab: DetailTabId,
     /// Cached rendered request/response views for the selected flow.
     pub detail_cache: DetailCache,
+    /// Large bodies of the selected flow being decoded and rendered off the UI thread.
+    pub detail_jobs: crate::model::detail_jobs::DetailJobs,
     /// Available content view descriptors.
     pub content_views: Vec<ContentViewInfo>,
     /// Editable draft for the selected flow.
@@ -286,6 +309,9 @@ pub struct AppViewModel {
 
     /// Interception filter text input.
     pub intercept_filter_text: String,
+    /// The interception filter in effect; `intercept_filter_text` is the user's draft and
+    /// only replaces it when submitted.
+    pub intercept_filter_applied: String,
     /// Last interception filter error, if any.
     pub intercept_error: Option<String>,
 
@@ -368,6 +394,7 @@ impl AppViewModel {
             plugin_page: PluginPage::with_repositories(repositories),
             about: super::about::AboutPage::default(),
             saved_preferences: super::preferences::UiPreferences::default(),
+            preferences_save_error: None,
             active_page: ActivePage::Flows,
             settings_category: SettingsCategory::All,
             extensions,
@@ -392,6 +419,7 @@ impl AppViewModel {
             files: FileTasks::default(),
             detail_maximized: false,
             detail_tab: DetailTabId::default(),
+            detail_jobs: crate::model::detail_jobs::DetailJobs::default(),
             detail_cache: DetailCache {
                 req_view_id: "auto".into(),
                 resp_view_id: "auto".into(),
@@ -400,6 +428,7 @@ impl AppViewModel {
             content_views,
             draft: EditDraft::default(),
             editing_selected: false,
+            intercept_filter_applied: intercept_filter_text.clone(),
             intercept_filter_text,
             intercept_error: None,
             diff_left: None,
@@ -449,18 +478,35 @@ impl AppViewModel {
                 Ok(event) => {
                     changed = true;
                     match event {
+                        // Events are notifications: the store holds the committed state.
+                        // Reading it means an event published late can neither roll a row
+                        // back nor bring back a flow deleted or cleared since.
+                        BusEvent::FlowAdded(flow) | BusEvent::FlowUpdated(flow)
+                            if self.runtime.get(flow.id()).is_none() =>
+                        {
+                            if self.selected_flow == Some(flow.id()) {
+                                selected_changed = true;
+                            }
+                        }
                         BusEvent::FlowAdded(flow) => {
+                            let flow = self.runtime.get(flow.id()).unwrap_or(flow);
                             if !self.capture_paused {
                                 self.upsert_row(&flow);
                                 needs_refilter = true;
                             }
                         }
                         BusEvent::FlowUpdated(flow) => {
+                            let flow = self.runtime.get(flow.id()).unwrap_or(flow);
                             if self.selected_flow == Some(flow.id()) {
                                 selected_changed = true;
                             }
-                            self.upsert_row(&flow);
-                            needs_refilter = true;
+                            // While paused, rows already listed keep updating but a flow that
+                            // started during the pause does not appear.
+                            if !self.capture_paused || self.row_index_by_id.contains_key(&flow.id())
+                            {
+                                self.upsert_row(&flow);
+                                needs_refilter = true;
+                            }
                         }
                         BusEvent::FlowRemoved(id) => {
                             if self.selected_flow == Some(id) {
@@ -478,8 +524,13 @@ impl AppViewModel {
                         BusEvent::OptionChanged { .. } => {
                             self.options = self.runtime.list_options();
                             self.tls_failures = self.runtime.tls_failures();
-                            self.intercept_filter_text =
-                                self.runtime.intercept_filter().unwrap_or_default();
+                            // Follow changes made elsewhere (MCP, another window), but never
+                            // overwrite what the user is typing.
+                            let applied = self.runtime.intercept_filter().unwrap_or_default();
+                            if self.intercept_filter_text == self.intercept_filter_applied {
+                                self.intercept_filter_text = applied.clone();
+                            }
+                            self.intercept_filter_applied = applied;
                         }
                         BusEvent::ModeChanged { .. } => {
                             self.modes = self.runtime.modes();
@@ -505,7 +556,11 @@ impl AppViewModel {
                     }
                 }
                 Err(broadcast::error::TryRecvError::Lagged(_)) => {
-                    self.reload_all_flows();
+                    if self.capture_paused {
+                        self.reload_listed_flows();
+                    } else {
+                        self.reload_all_flows();
+                    }
                     self.options = self.runtime.list_options();
                     self.modes = self.runtime.modes();
                     self.tls_failures = self.runtime.tls_failures();
@@ -541,6 +596,24 @@ impl AppViewModel {
         self.next_seq = 1;
         for flow in self.runtime.all_flows() {
             self.upsert_row(&flow);
+        }
+        self.rebuild_visible();
+        self.refresh_selected_detail();
+    }
+
+    /// Refreshes the rows already listed from the store, without adding flows that started
+    /// while capture is paused.
+    fn reload_listed_flows(&mut self) {
+        let listed: HashSet<FlowId> = self.row_index_by_id.keys().copied().collect();
+        self.plugin_tasks.columns.reset();
+        self.rows.clear();
+        self.row_index_by_id.clear();
+        self.hosts.reset();
+        self.next_seq = 1;
+        for flow in self.runtime.all_flows() {
+            if listed.contains(&flow.id()) {
+                self.upsert_row(&flow);
+            }
         }
         self.rebuild_visible();
         self.refresh_selected_detail();
@@ -789,28 +862,99 @@ impl AppViewModel {
             return;
         };
 
+        if crate::model::detail_jobs::is_large(http) {
+            // Keep a rendering of this flow on screen until the new one arrives.
+            let views = [
+                self.builtin_view(
+                    false,
+                    http.request.headers.get_str("content-type"),
+                    !http.request.body.is_empty(),
+                ),
+                http.response.as_ref().and_then(|resp| {
+                    self.builtin_view(
+                        true,
+                        resp.headers.get_str("content-type"),
+                        !resp.body.is_empty(),
+                    )
+                }),
+            ];
+            if self.start_detail_job(Arc::clone(&flow), views) {
+                return;
+            }
+        }
+        self.detail_jobs.cancel();
         let req_bytes = self
             .runtime
             .decode_body(&http.request.headers, &http.request.body)
             .unwrap_or_default();
+        let resp_bytes = http.response.as_ref().map(|resp| {
+            self.runtime
+                .decode_body(&resp.headers, &resp.body)
+                .unwrap_or_default()
+        });
+        self.apply_detail(http, &req_bytes, resp_bytes.as_deref(), [None, None]);
+    }
+
+    /// The built-in view that renders one side, or `None` when a plugin view takes it.
+    fn builtin_view(
+        &self,
+        for_response: bool,
+        content_type: Option<&str>,
+        has_body: bool,
+    ) -> Option<String> {
+        let chosen = if for_response {
+            &self.detail_cache.resp_view_id
+        } else {
+            &self.detail_cache.req_view_id
+        };
+        let plugin = chosen.starts_with(PLUGIN_VIEW_PREFIX)
+            || (chosen == "auto"
+                && has_body
+                && self
+                    .plugin_contributions
+                    .auto_content_view(content_type)
+                    .is_some());
+        (!plugin).then(|| chosen.clone())
+    }
+
+    /// Fills the detail cache and the edit draft from decoded bodies. `rendered` holds
+    /// renderings made in the background; a side without one is rendered now.
+    pub(crate) fn apply_detail(
+        &mut self,
+        http: &mitmora_model::HttpFlow,
+        req_bytes: &[u8],
+        resp_bytes: Option<&[u8]>,
+        rendered: [Option<crate::model::detail_jobs::Rendered>; 2],
+    ) {
+        let id = http.id;
+        let [req_rendered, resp_rendered] = rendered;
         let req_ct = http.request.headers.get_str("content-type");
         let req_grpc = http.request.headers.get_str("grpc-encoding");
-        self.render_body(false, &req_bytes, req_ct, req_grpc);
-
-        let resp_bytes: Vec<u8> = if let Some(resp) = &http.response {
-            let bytes = self
-                .runtime
-                .decode_body(&resp.headers, &resp.body)
-                .unwrap_or_default();
-            let ct = resp.headers.get_str("content-type");
-            let grpc = resp.headers.get_str("grpc-encoding");
-            self.render_body(true, &bytes, ct, grpc);
-            bytes.to_vec()
-        } else {
-            self.detail_cache.resp_rendered = None;
-            self.clear_pending_plugin_view(true);
-            Vec::new()
-        };
+        match req_rendered {
+            Some(done) => {
+                self.detail_cache.req_rendered = done;
+                self.clear_pending_plugin_view(false);
+            }
+            None => self.render_body(false, req_bytes, req_ct, req_grpc),
+        }
+        match (&http.response, resp_bytes) {
+            (Some(resp), Some(bytes)) => match resp_rendered {
+                Some(done) => {
+                    self.detail_cache.resp_rendered = done;
+                    self.clear_pending_plugin_view(true);
+                }
+                None => {
+                    let ct = resp.headers.get_str("content-type");
+                    let grpc = resp.headers.get_str("grpc-encoding");
+                    self.render_body(true, bytes, ct, grpc);
+                }
+            },
+            _ => {
+                self.detail_cache.resp_rendered = None;
+                self.clear_pending_plugin_view(true);
+            }
+        }
+        let resp_bytes = resp_bytes.unwrap_or_default();
 
         if self.draft.flow_id != Some(id) || !self.editing_selected {
             self.draft = EditDraft {
@@ -818,7 +962,7 @@ impl AppViewModel {
                 method: http.request.method_str().into_owned(),
                 url: http.request.pretty_url(),
                 req_headers: format_headers_text(&http.request.headers),
-                req_body: String::from_utf8_lossy(&req_bytes).into_owned(),
+                req_body: String::from_utf8_lossy(req_bytes).into_owned(),
                 status_code: http
                     .response
                     .as_ref()
@@ -829,10 +973,12 @@ impl AppViewModel {
                     .as_ref()
                     .map(|r| format_headers_text(&r.headers))
                     .unwrap_or_default(),
-                resp_body: String::from_utf8_lossy(&resp_bytes).into_owned(),
+                resp_body: String::from_utf8_lossy(resp_bytes).into_owned(),
                 mark: http.marked.clone(),
                 comment: http.comment.clone(),
-            };
+                baseline: None,
+            }
+            .with_baseline();
         }
     }
 
@@ -964,6 +1110,8 @@ impl AppViewModel {
                 }
             }
             UiActionId::CopyAs(fmt) => {
+                // One copy per request: discard any earlier export before starting a new one.
+                self.last_exported = None;
                 if let Some(id) = self.selected_flow {
                     match self.runtime.export_flow(id, fmt) {
                         Ok(text) => {
@@ -998,13 +1146,34 @@ impl AppViewModel {
         }
     }
 
-    /// Applies the interception filter text to the runtime.
+    /// Checks the draft filter while it is typed, without applying it.
+    pub fn check_intercept_filter(&mut self) {
+        let draft = self.intercept_filter_text.trim();
+        self.intercept_error = if draft.is_empty() {
+            None
+        } else {
+            self.runtime
+                .validate_filter(draft)
+                .err()
+                .map(|err| err.to_string())
+        };
+    }
+
+    /// Applies the draft interception filter (the user submitted it). Like mitmproxy, setting
+    /// a filter turns interception on; submitting the filter already in effect changes
+    /// nothing, so it never turns interception back on by itself.
     pub fn apply_intercept_filter(&mut self) {
+        if self.intercept_filter_text.trim() == self.intercept_filter_applied.trim() {
+            return;
+        }
         match self
             .runtime
             .set_intercept_filter(Some(&self.intercept_filter_text))
         {
-            Ok(()) => self.intercept_error = None,
+            Ok(()) => {
+                self.intercept_error = None;
+                self.intercept_filter_applied = self.intercept_filter_text.clone();
+            }
             Err(err) => self.intercept_error = Some(err.message),
         }
     }
@@ -1089,6 +1258,10 @@ impl AppViewModel {
         match self.runtime.set_option(name, values, false) {
             Ok(_) => {
                 self.options = self.runtime.list_options();
+                // In effect now, but it would not survive a restart.
+                if let Some(error) = self.runtime.settings_save_error() {
+                    self.notify_error(error);
+                }
             }
             Err(err) => {
                 self.notify_error(err.message);
@@ -1121,12 +1294,36 @@ impl AppViewModel {
         self.runtime.intercepted_flows().len()
     }
 
-    /// Primary bound proxy address string (e.g. `127.0.0.1:8080`).
-    pub fn primary_proxy_addr(&self) -> String {
+    /// The address of the running regular or upstream proxy, the one HTTP clients and the
+    /// system proxy use. WireGuard, SOCKS and other modes do not count.
+    pub fn running_proxy_addr(&self) -> Option<std::net::SocketAddr> {
         self.modes
             .iter()
-            .find_map(|m| m.listen_addr.map(|addr| addr.to_string()))
-            .unwrap_or_else(|| "127.0.0.1:8080".to_owned())
+            .filter(|m| {
+                m.state == mitmora_runtime::ModeState::Running && is_http_proxy_spec(&m.spec)
+            })
+            .find_map(|m| m.listen_addr)
+    }
+
+    /// Primary proxy address string (e.g. `127.0.0.1:8080`): the running HTTP proxy, or else
+    /// the configured listen address.
+    pub fn primary_proxy_addr(&self) -> String {
+        if let Some(addr) = self.running_proxy_addr() {
+            return addr.to_string();
+        }
+        let option = |name: &str| {
+            self.options
+                .iter()
+                .find(|o| o.name == name)
+                .map(|o| o.value.display_text())
+        };
+        let host = option("listen_host").filter(|h| !h.is_empty());
+        let port = option("listen_port").filter(|p| !p.is_empty());
+        format!(
+            "{}:{}",
+            host.as_deref().unwrap_or("127.0.0.1"),
+            port.as_deref().unwrap_or("8080")
+        )
     }
 
     /// Switches top-level workspace page, refreshing backing snapshots as needed.
@@ -1224,6 +1421,12 @@ fn parse_headers_text(text: &str) -> Vec<(String, String)> {
             Some((k.to_owned(), v.trim().to_owned()))
         })
         .collect()
+}
+
+/// Whether a mode specification is the regular or upstream HTTP proxy.
+fn is_http_proxy_spec(spec: &str) -> bool {
+    let kind = spec.split(['@', ':']).next().unwrap_or("");
+    matches!(kind, "regular" | "upstream")
 }
 
 /// Whether search box text is a filter expression rather than plain search text.

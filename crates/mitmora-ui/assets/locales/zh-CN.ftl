@@ -197,6 +197,7 @@ status-mcp-off = MCP 未开启
 status-mcp-open = 打开 MCP 服务器设置
 
 status-proxy = 代理
+status-proxy-stopped = 代理未运行
 toolbar-capture-tip = 点击暂停或继续捕获
 toolbar-copy-proxy = 点击复制代理地址
 filter-error = 过滤表达式有误
@@ -270,6 +271,7 @@ diff-left = 基准
 diff-right = 当前
 diff-resp-headers = 响应头差异
 diff-resp-body = 响应包体差异
+diff-none = （无）
 
 settings-appearance = 外观
 settings-appearance-desc = 主题配色与界面语言，资源插件可以提供更多选择

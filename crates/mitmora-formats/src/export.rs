@@ -141,29 +141,36 @@ fn curl_command(request: &Request, body: &[u8]) -> Result<String, Error> {
         .join(" ");
 
     if !body.is_empty() {
-        let quoted = body_for_shell(body)?;
-        let _ = write!(command, " -d {quoted}");
+        let (flag, quoted) = body_for_shell(body)?;
+        let _ = write!(command, " {flag} {quoted}");
     }
     Ok(command)
 }
 
-fn body_for_shell(body: &[u8]) -> Result<String, Error> {
+/// The curl option and the shell word for a body. A body with control characters is written
+/// as a bash `$'...'` string and sent with `--data-binary`, so the command sends exactly the
+/// recorded bytes: `-d` would strip newlines, and a `printf` format string would reinterpret
+/// `%` and `\` in the body.
+fn body_for_shell(body: &[u8]) -> Result<(&'static str, String), Error> {
     let text = std::str::from_utf8(body)
         .map_err(|_| Error::Export("request body must be valid UTF-8 for shell export".into()))?;
-    let has_control = text.bytes().any(|b| b < 32);
-    if has_control {
-        let mut escaped = String::with_capacity(text.len() * 2);
-        for ch in text.chars() {
-            if (ch as u32) < 32 {
-                let _ = write!(escaped, "\\x{:02x}", ch as u32);
-            } else {
-                escaped.push(ch);
-            }
-        }
-        Ok(format!("\"$(printf {})\"", shell_quote(&escaped)))
-    } else {
-        Ok(shell_quote(text))
+    if !text.bytes().any(|b| b < 32 || b == 127) {
+        return Ok(("-d", shell_quote(text)));
     }
+    let mut escaped = String::with_capacity(text.len() * 2 + 3);
+    escaped.push_str("$'");
+    for ch in text.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '\'' => escaped.push_str("\\'"),
+            ch if (ch as u32) < 32 || ch as u32 == 127 => {
+                let _ = write!(escaped, "\\x{:02x}", ch as u32);
+            }
+            ch => escaped.push(ch),
+        }
+    }
+    escaped.push('\'');
+    Ok(("--data-binary", escaped))
 }
 
 fn shell_quote(arg: &str) -> String {

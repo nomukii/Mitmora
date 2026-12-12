@@ -4,6 +4,7 @@ pub mod about;
 pub mod appearance;
 pub mod capture;
 pub mod clock;
+pub mod detail_jobs;
 pub mod files;
 pub mod flow_row;
 pub mod hosts;

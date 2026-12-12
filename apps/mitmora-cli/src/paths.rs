@@ -1,4 +1,5 @@
-//! Default locations on disk. Portable builds (data next to the executable) arrive in M7.
+//! Default locations on disk for the CLI. The desktop app resolves its own data directory
+//! through `DataPaths` in `mitmora-runtime`.
 
 use std::env;
 use std::path::PathBuf;

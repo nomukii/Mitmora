@@ -144,10 +144,14 @@ pub fn from_har(data: &[u8]) -> Result<HarImport, Error> {
 }
 
 /// A Unix timestamp (seconds) as an RFC 3339 date in UTC, to the millisecond.
+/// Timestamps outside what a date can show (a `.mitm` file may hold any finite number) fall
+/// back to the epoch instead of overflowing.
 fn format_time(seconds: f64) -> String {
-    let nanos = (seconds * 1000.0).round() as i128 * 1_000_000;
-    OffsetDateTime::from_unix_timestamp_nanos(nanos)
-        .ok()
+    let millis = (seconds * 1000.0).round();
+    // `as` saturates for out-of-range floats; the multiplication must not overflow either.
+    (millis as i128)
+        .checked_mul(1_000_000)
+        .and_then(|nanos| OffsetDateTime::from_unix_timestamp_nanos(nanos).ok())
         .and_then(|time| time.format(&Rfc3339).ok())
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_owned())
 }

@@ -11,7 +11,9 @@ publish.workspace = true
 
 [dependencies]
 flate2.workspace = true
+memchr.workspace = true
 mitmora-model.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 

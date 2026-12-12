@@ -1,7 +1,7 @@
 {
   "id": "com.mitmora.token-decoder",
   "name": "Token Decoder",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": { "name": "Mitmora", "url": "https://github.com/nomukii/Mitmora" },
   "description": "Finds JWTs and Basic credentials in a flow and decodes their claims, with expiry times.",
   "compatibility": { "apiVersion": "^1.1" },

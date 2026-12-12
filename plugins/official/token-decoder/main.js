@@ -12,6 +12,7 @@ const TEXT = {
     password: "Password",
     chars: "characters",
     expired: "expired",
+    invalidTime: "not a valid time",
     expires: "expires",
     ago: "ago",
     in: "in",
@@ -28,6 +29,7 @@ const TEXT = {
     password: "密码",
     chars: "个字符",
     expired: "已过期",
+    invalidTime: "不是有效时间",
     expires: "过期于",
     ago: "前",
     in: "后",
@@ -141,7 +143,10 @@ function span(seconds) {
 
 function claimValue(name, value, t, now) {
   if (["exp", "iat", "nbf", "auth_time"].includes(name) && typeof value === "number") {
-    const when = new Date(value * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
+    const date = new Date(value * 1000);
+    // Out-of-range timestamps (`exp: 1e20`) have no date: show the raw value.
+    if (!Number.isFinite(date.getTime())) return value + "  (" + t.invalidTime + ")";
+    const when = date.toISOString().replace("T", " ").replace(".000Z", " UTC");
     if (name !== "exp") return value + "  (" + when + ")";
     const left = value - now;
     const relative = left < 0

@@ -2,8 +2,9 @@
 //!
 //! Plugins never draw with `egui`; they describe their interface as a [`UiNode`] tree and
 //! the host renders it here with the active theme tokens. Trees are untrusted input: nesting
-//! deeper than [`MAX_DEPTH`] and tables longer than [`MAX_TABLE_ROWS`] are cut off, long
-//! cells are truncated and every node stays inside the width it is given.
+//! deeper than [`MAX_DEPTH`], trees larger than [`MAX_NODES`] and tables longer than
+//! [`MAX_TABLE_ROWS`] are cut off, long texts and cells are truncated and every node stays
+//! inside the width it is given.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use mitmora_runtime::{TextTone, UiNode};
@@ -32,6 +33,25 @@ impl UiEvent {
 pub(crate) const MAX_DEPTH: usize = 16;
 /// Most table rows rendered; the rest are summarized as an ellipsis row.
 pub(crate) const MAX_TABLE_ROWS: usize = 500;
+/// Most nodes rendered per tree; the rest are cut off with an ellipsis, so an authorised
+/// plugin cannot slow every frame down with a huge tree.
+pub(crate) const MAX_NODES: usize = 2_000;
+/// Longest text node shown, in characters.
+pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
+
+/// The node budget of one tree.
+struct Budget {
+    left: usize,
+    cut: bool,
+}
+
+/// `text` cut to [`MAX_TEXT_CHARS`] characters.
+fn capped(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(MAX_TEXT_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]).into(),
+        None => text.into(),
+    }
+}
 
 /// Renders `node` with the theme `tokens`. `on_action` receives the callback id of every
 /// clicked [`UiNode::Button`].
@@ -51,7 +71,14 @@ pub(crate) fn render_plugin_interaction(
     mut on_action: impl FnMut(UiEvent),
 ) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-        render(ui, node, tokens, &mut on_action, 0);
+        let mut budget = Budget {
+            left: MAX_NODES,
+            cut: false,
+        };
+        render(ui, node, tokens, &mut on_action, 0, &mut budget);
+        if budget.cut {
+            ui.label(RichText::new("…").color(tokens.text_muted));
+        }
     });
 }
 
@@ -61,10 +88,16 @@ fn render(
     tokens: &DesignTokens,
     on_action: &mut dyn FnMut(UiEvent),
     depth: usize,
+    budget: &mut Budget,
 ) {
+    if budget.left == 0 {
+        budget.cut = true;
+        return;
+    }
+    budget.left -= 1;
     match node {
         UiNode::Text { text, tone } => {
-            ui.add(egui::Label::new(toned_text(text, *tone, tokens)).wrap());
+            ui.add(egui::Label::new(toned_text(&capped(text), *tone, tokens)).wrap());
         }
         UiNode::Code { content, .. } => code_block(ui, content, tokens),
         UiNode::KeyValue { rows } => key_values(ui, rows, tokens),
@@ -111,7 +144,7 @@ fn render(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = tokens.spacing_sm;
                 for child in children {
-                    render(ui, child, tokens, on_action, depth + 1);
+                    render(ui, child, tokens, on_action, depth + 1, budget);
                 }
             });
         }
@@ -119,7 +152,7 @@ fn render(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = tokens.spacing_sm;
                 for child in children {
-                    render(ui, child, tokens, on_action, depth + 1);
+                    render(ui, child, tokens, on_action, depth + 1, budget);
                 }
             });
         }
@@ -288,4 +321,46 @@ fn divider(ui: &mut Ui, tokens: &DesignTokens) {
         rect.center().y,
         Stroke::new(1.0_f32, tokens.border),
     );
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    fn shapes_for(node: &UiNode) -> usize {
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render_ui_node(ui, node, &DesignTokens::dark(), |_| {});
+            });
+        });
+        output.shapes.len()
+    }
+
+    #[test]
+    fn huge_trees_are_cut_off_at_the_node_budget() {
+        let text = |i: usize| UiNode::Text {
+            text: format!("row {i}"),
+            tone: TextTone::Normal,
+        };
+        let small = UiNode::Column {
+            children: (0..MAX_NODES / 2).map(text).collect(),
+        };
+        let huge = UiNode::Column {
+            children: (0..MAX_NODES * 10).map(text).collect(),
+        };
+        let (small_shapes, huge_shapes) = (shapes_for(&small), shapes_for(&huge));
+        assert!(
+            huge_shapes <= small_shapes * 2 + 16,
+            "{huge_shapes} shapes for a tree 20× larger than one giving {small_shapes}"
+        );
+    }
+
+    #[test]
+    fn long_text_is_truncated() {
+        let long = "x".repeat(MAX_TEXT_CHARS * 3);
+        let cut = capped(&long);
+        assert_eq!(cut.chars().count(), MAX_TEXT_CHARS + 1);
+        assert_eq!(capped("short"), "short");
+    }
 }

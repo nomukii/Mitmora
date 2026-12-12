@@ -90,7 +90,7 @@ cargo xtask checksums target/dist
 ## 文档
 
 - [使用指南](docs/user-guide.md)
-- [1.0.0 发布说明](docs/release-notes-1.0.0.md)
+- [1.0.1 发布说明](docs/release-notes-1.0.1.md) · [1.0.0 发布说明](docs/release-notes-1.0.0.md)
 - [需求](docs/REQUIREMENTS.md)
 - [架构](docs/ARCHITECTURE.md)
 - [路线图](docs/ROADMAP.md)

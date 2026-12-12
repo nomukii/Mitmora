@@ -66,3 +66,29 @@ async fn replayed_flows_are_not_intercepted() {
     intercept.request(&mut replayed).await;
     assert!(!replayed.intercepted);
 }
+
+#[tokio::test]
+async fn streamed_messages_are_not_offered_for_editing_after_they_were_forwarded() {
+    let intercept = Intercept::new(Some(Filter::parse("~all").unwrap()));
+    let mut streamed = flow("mitmora.com");
+    streamed.request.stream = true;
+    intercept.request(&mut streamed).await;
+    assert!(
+        !streamed.intercepted,
+        "the streamed request was already sent"
+    );
+
+    let mut response = mitmora_model::Response::new(200, Headers::new(), Body::Empty);
+    response.stream = true;
+    let mut flow = flow("mitmora.com");
+    flow.response = Some(response);
+    intercept.response(&mut flow).await;
+    assert!(
+        !flow.intercepted,
+        "the streamed response was already delivered"
+    );
+
+    flow.response.as_mut().unwrap().stream = false;
+    intercept.response(&mut flow).await;
+    assert!(flow.intercepted, "buffered responses are still intercepted");
+}

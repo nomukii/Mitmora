@@ -366,3 +366,39 @@ async fn rules_given_as_values_run_after_option_rules_without_escapes() {
     let invalid = rules.add_rule(rule("pack/bad", None, RuleKind::Block { status: 7 }));
     assert!(matches!(invalid, Err(Error::InvalidRule { name, .. }) if name == "pack/bad"));
 }
+
+#[tokio::test]
+async fn sticky_cookies_respect_secure_and_lifetime() {
+    let rules = rules(&[("stickycookie", &["~d mitmora.com"])]);
+    let mut login = flow("https://www.mitmora.com/login");
+    let headers: Headers = [
+        ("Set-Cookie", "token=s; Secure"),
+        ("Set-Cookie", "brief=b; Max-Age=1"),
+        ("Set-Cookie", "plain=p"),
+    ]
+    .into_iter()
+    .collect();
+    request(&rules, &mut login).await;
+    respond(&rules, &mut login, Response::new(200, headers, "")).await;
+
+    let cookie = async |url: &str| {
+        let mut flow = flow(url);
+        request(&rules, &mut flow).await;
+        flow.request.headers.get_str("cookie").map(str::to_owned)
+    };
+    assert_eq!(
+        cookie("https://www.mitmora.com/").await.as_deref(),
+        Some("token=s; brief=b; plain=p")
+    );
+    assert_eq!(
+        cookie("http://www.mitmora.com:443/").await.as_deref(),
+        Some("brief=b; plain=p"),
+        "a Secure cookie never goes over plain HTTP"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert_eq!(
+        cookie("https://www.mitmora.com/").await.as_deref(),
+        Some("token=s; plain=p"),
+        "an expired cookie is no longer sent"
+    );
+}

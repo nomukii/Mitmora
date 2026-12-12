@@ -24,7 +24,8 @@ pub(super) fn entry(
     let time = [timings.connect, timings.send, timings.wait, timings.receive]
         .into_iter()
         .filter(|phase| *phase > 0.0)
-        .sum();
+        // A fold from +0.0: an empty `sum` of floats is -0.0, written as `-0.0` in HAR.
+        .fold(0.0, |total, phase| total + phase);
     let started = flow
         .request
         .timestamp_start

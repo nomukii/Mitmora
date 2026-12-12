@@ -221,12 +221,22 @@ pub(crate) fn show_status_bar(ui: &mut Ui, vm: &mut AppViewModel, tokens: &Desig
     let small = |text: String| RichText::new(text).color(tokens.text_muted).size(11.5);
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        status_dot(ui, tokens.status_2xx);
-        ui.label(small(format!(
-            "{} {}",
-            vm.i18n.t("status-proxy"),
-            vm.primary_proxy_addr()
-        )));
+        // The dot shows whether the HTTP proxy really listens, not just where it would.
+        if vm.running_proxy_addr().is_some() {
+            status_dot(ui, tokens.status_2xx);
+            ui.label(small(format!(
+                "{} {}",
+                vm.i18n.t("status-proxy"),
+                vm.primary_proxy_addr()
+            )));
+        } else {
+            status_dot(ui, tokens.status_5xx);
+            ui.label(small(format!(
+                "{} {}",
+                vm.i18n.t("status-proxy-stopped"),
+                vm.primary_proxy_addr()
+            )));
+        }
         status_separator(ui, tokens);
         ui.label(small(format!(
             "{} {} / {}",

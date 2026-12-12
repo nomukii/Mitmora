@@ -33,6 +33,9 @@ impl Default for StoreLimits {
     }
 }
 
+/// An accepted edit: the new snapshot and the events published for it.
+type Committed = (Arc<Flow>, Vec<StoreEvent>);
+
 /// Configuration for spilling large in-memory bodies to temporary files (ADR-0006).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpillConfig {
@@ -188,11 +191,34 @@ impl FlowStore {
         id: FlowId,
         edit: impl FnOnce(&mut Flow),
     ) -> Option<(Arc<Flow>, Vec<StoreEvent>)> {
-        let mut updated = {
+        let outcome: Result<_, std::convert::Infallible> =
+            self.try_mutate_with_events(id, |flow| {
+                edit(flow);
+                Ok(())
+            });
+        match outcome {
+            Ok(result) => result,
+        }
+    }
+
+    /// Like [`FlowStore::mutate_with_events`], but the edit may fail: on `Err` nothing is
+    /// committed, no undo snapshot is taken and no event is published.
+    pub fn try_mutate_with_events<E>(
+        &self,
+        id: FlowId,
+        edit: impl FnOnce(&mut Flow) -> Result<(), E>,
+    ) -> Result<Option<Committed>, E> {
+        let Some(mut updated) = ({
             let inner = self.lock();
-            inner.flows.get(&id).map(|(_, f)| (**f).clone())?
+            inner.flows.get(&id).map(|(_, f)| (**f).clone())
+        }) else {
+            return Ok(None);
         };
-        edit(&mut updated);
+        edit(&mut updated)?;
+        Ok(self.commit_edit(id, updated))
+    }
+
+    fn commit_edit(&self, id: FlowId, mut updated: Flow) -> Option<Committed> {
         self.maybe_spill_flow(&mut updated);
         let updated = Arc::new(updated);
 

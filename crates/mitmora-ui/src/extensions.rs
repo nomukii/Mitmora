@@ -46,8 +46,9 @@ pub struct ActionEntry {
     pub id: UiActionId,
     /// Fluent i18n message key.
     pub label_key: &'static str,
-    /// Optional keyboard shortcut hint.
-    pub shortcut: Option<&'static str>,
+    /// Keyboard shortcut (`Ctrl`/`Cmd` + key). The app handles exactly these, so the table
+    /// here is the only list of shortcuts.
+    pub shortcut: Option<egui::Key>,
     /// Core action group id (`MainToolbar`, `FlowContextMenu`, `FlowDetailToolbar`).
     pub group: &'static str,
 }
@@ -214,7 +215,7 @@ impl UiExtensionRegistry {
             ActionEntry {
                 id: UiActionId::ToggleIntercept,
                 label_key: "toolbar-intercept",
-                shortcut: Some("Ctrl+I"),
+                shortcut: Some(egui::Key::I),
                 group: "MainToolbar",
             },
             ActionEntry {
@@ -226,19 +227,25 @@ impl UiExtensionRegistry {
             ActionEntry {
                 id: UiActionId::TogglePauseCapture,
                 label_key: "toolbar-pause",
-                shortcut: Some("Ctrl+P"),
+                shortcut: Some(egui::Key::P),
                 group: "MainToolbar",
             },
             ActionEntry {
                 id: UiActionId::ClearFlows,
                 label_key: "toolbar-clear",
-                shortcut: Some("Ctrl+K"),
+                shortcut: Some(egui::Key::K),
+                group: "MainToolbar",
+            },
+            ActionEntry {
+                id: UiActionId::FocusSearch,
+                label_key: "toolbar-search-placeholder",
+                shortcut: Some(egui::Key::F),
                 group: "MainToolbar",
             },
             ActionEntry {
                 id: UiActionId::ReplayFlow,
                 label_key: "detail-replay",
-                shortcut: Some("Ctrl+R"),
+                shortcut: Some(egui::Key::R),
                 group: "FlowContextMenu",
             },
             ActionEntry {
@@ -262,7 +269,7 @@ impl UiExtensionRegistry {
             ActionEntry {
                 id: UiActionId::DeleteFlow,
                 label_key: "detail-delete",
-                shortcut: Some("Del"),
+                shortcut: None,
                 group: "FlowContextMenu",
             },
         ];

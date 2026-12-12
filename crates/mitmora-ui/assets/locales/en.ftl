@@ -203,6 +203,7 @@ status-mcp-off = MCP off
 status-mcp-open = Open MCP server settings
 
 status-proxy = Proxy
+status-proxy-stopped = Proxy not running
 toolbar-capture-tip = Click to pause or resume capture
 toolbar-copy-proxy = Click to copy the proxy address
 filter-error = Invalid filter expression
@@ -276,6 +277,7 @@ diff-left = Baseline
 diff-right = Current
 diff-resp-headers = Response header changes
 diff-resp-body = Response body changes
+diff-none = (none)
 
 settings-appearance = Appearance
 settings-appearance-desc = Theme and interface language; resource plugins can add more choices

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 use std::net::SocketAddr;
 
 use bytes::Bytes;
@@ -91,4 +96,28 @@ fn exports_fetch_and_python_requests() {
     )
     print(response.status_code, response.text)
     "#);
+}
+
+#[test]
+fn curl_body_with_control_characters_sends_the_exact_bytes() {
+    let mut flow = sample_flow();
+    flow.request
+        .set_body(Bytes::from_static(b"100%s off\\n\x01'x'\n"));
+    let out = export(ExportFormat::Curl, &flow, None, None).expect("curl export");
+    let word = out
+        .split(" --data-binary ")
+        .nth(1)
+        .expect("control characters use --data-binary");
+    assert_eq!(word, r"$'100%s off\\n\x01\'x\'\x0a'");
+    // When a POSIX-like shell is around, check it really yields the original bytes.
+    // The script goes through a file: Windows command-line quoting would mangle backslashes.
+    let script = std::env::temp_dir().join(format!("mitmora-curl-body-{}.sh", std::process::id()));
+    std::fs::write(&script, format!("printf '%s' {word}")).expect("write script");
+    let ran = std::process::Command::new("bash").arg(&script).output();
+    let _ = std::fs::remove_file(&script);
+    if let Ok(output) = ran
+        && output.status.success()
+    {
+        assert_eq!(output.stdout, b"100%s off\\n\x01'x'\n");
+    }
 }

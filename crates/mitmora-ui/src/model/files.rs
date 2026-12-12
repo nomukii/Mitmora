@@ -130,9 +130,30 @@ impl FileTasks {
     /// the picked paths (empty when cancelled) back to the view-model.
     pub fn take_dialog(&mut self) -> Option<(FileDialogRequest, PickedFiles)> {
         let request = self.dialog.take()?;
-        let tx = self.picked_tx.clone();
-        // A failed send means the UI is gone; there is nobody left to tell.
-        Some((request, Box::new(move |paths| drop(tx.send(paths)))))
+        let reply = DialogReply(Some(self.picked_tx.clone()));
+        Some((request, Box::new(move |paths| reply.send(paths))))
+    }
+}
+
+/// Reports the picked paths once. Dropped unsent — the host could not start its dialog
+/// thread, or lost the callback some other way — it reports a cancelled dialog, so the
+/// pending state always clears.
+struct DialogReply(Option<mpsc::Sender<Vec<PathBuf>>>);
+
+impl DialogReply {
+    fn send(mut self, paths: Vec<PathBuf>) {
+        if let Some(tx) = self.0.take() {
+            // A failed send means the UI is gone; there is nobody left to tell.
+            let _ = tx.send(paths);
+        }
+    }
+}
+
+impl Drop for DialogReply {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(Vec::new());
+        }
     }
 }
 

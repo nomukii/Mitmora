@@ -54,6 +54,7 @@ impl RuntimePluginFetcher {
             method: "GET".to_owned(),
             headers: BTreeMap::new(),
             body: None,
+            budget: None,
         })?;
         if !(200..300).contains(&resp.status) {
             return Err(format!("HTTP {}", resp.status));
@@ -64,7 +65,11 @@ impl RuntimePluginFetcher {
 
 impl PluginFetcher for RuntimePluginFetcher {
     fn fetch(&self, req: PluginFetchRequest) -> Result<PluginFetchResponse, String> {
-        let response = self.request(req, MAX_FETCH_BYTES, FETCH_TIMEOUT)?;
+        // A fetch from a flow hook must end within that hook's budget.
+        let timeout = req
+            .budget
+            .map_or(FETCH_TIMEOUT, |left| left.min(FETCH_TIMEOUT));
+        let response = self.request(req, MAX_FETCH_BYTES, timeout)?;
         Ok(PluginFetchResponse {
             status: response.status,
             headers: response.headers,
@@ -103,6 +108,7 @@ impl RuntimePluginFetcher {
                     method: "GET".to_owned(),
                     headers: BTreeMap::new(),
                     body: None,
+                    budget: None,
                 },
                 limit,
                 timeout,
@@ -183,7 +189,7 @@ async fn perform_fetch(
         .map(|pq| pq.as_str().to_owned())
         .unwrap_or_else(|| "/".to_owned());
 
-    let raw_req = build_http1_request(&req, &host, port, use_tls, &path_and_query);
+    let raw_req = build_http1_request(&req, &host, port, use_tls, &path_and_query)?;
     let tcp = TcpStream::connect((host.as_str(), port))
         .await
         .map_err(|e| format!("connect {host}:{port} failed: {e}"))?;
@@ -205,13 +211,30 @@ async fn perform_fetch(
     parse_http1_response(&raw_resp)
 }
 
+/// Assembles the request bytes. The method, target and headers come from a plugin, so they
+/// are checked to be valid HTTP tokens and values: a CR or LF would let a plugin smuggle extra
+/// headers or a second request to the host.
 fn build_http1_request(
     req: &PluginFetchRequest,
     host: &str,
     port: u16,
     use_tls: bool,
     path_and_query: &str,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
+    http::Method::from_bytes(req.method.as_bytes())
+        .map_err(|_| format!("invalid HTTP method `{}`", req.method.escape_debug()))?;
+    if path_and_query.is_empty()
+        || path_and_query
+            .bytes()
+            .any(|b| b.is_ascii_control() || b == b' ' || !b.is_ascii())
+    {
+        return Err("invalid request target".to_owned());
+    }
+    for (k, v) in &req.headers {
+        http::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| format!("invalid header name `{}`", k.escape_debug()))?;
+        http::HeaderValue::from_str(v).map_err(|_| format!("invalid value for header `{k}`"))?;
+    }
     let default_port = if use_tls { 443 } else { 80 };
     let host_hdr = if port == default_port {
         host.to_owned()
@@ -225,7 +248,10 @@ fn build_http1_request(
     );
     for (k, v) in &req.headers {
         let lower = k.to_ascii_lowercase();
-        if matches!(lower.as_str(), "host" | "connection" | "content-length") {
+        if matches!(
+            lower.as_str(),
+            "host" | "connection" | "content-length" | "transfer-encoding"
+        ) {
             continue;
         }
         out.push_str(k);
@@ -239,7 +265,7 @@ fn build_http1_request(
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
     bytes.extend_from_slice(body_bytes);
-    bytes
+    Ok(bytes)
 }
 
 async fn send_and_read<S: AsyncRead + AsyncWrite + Unpin>(
@@ -343,4 +369,37 @@ fn decode_chunked(mut input: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(method: &str, headers: &[(&str, &str)]) -> PluginFetchRequest {
+        PluginFetchRequest {
+            url: "http://api.test/".into(),
+            method: method.into(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: None,
+            budget: None,
+        }
+    }
+
+    #[test]
+    fn crlf_in_method_header_name_or_value_is_rejected() {
+        let build = |req: &PluginFetchRequest| build_http1_request(req, "api.test", 80, false, "/");
+        assert!(build(&request("GET", &[("X-Ok", "1")])).is_ok());
+        assert!(build(&request("GET /x HTTP/1.1\r\nX-Evil: 1\r\n\r\nGET", &[])).is_err());
+        assert!(build(&request("GET", &[("X-A\r\nX-Evil", "1")])).is_err());
+        assert!(build(&request("GET", &[("X-A", "1\r\nX-Evil: 1")])).is_err());
+        let smuggled = request("GET", &[("Transfer-Encoding", "chunked")]);
+        let bytes = build(&smuggled).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("Transfer-Encoding"));
+        assert!(
+            build_http1_request(&request("GET", &[]), "api.test", 80, false, "/a\r\nb").is_err()
+        );
+    }
 }

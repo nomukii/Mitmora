@@ -25,10 +25,12 @@ mod watch;
 
 pub use body::{MAX_SCRIPT_BODY_BYTES, ScriptBody};
 pub use builtin::{AddonHandler, BuiltinPlugin, EncodingDecoder, FlowHookHandler};
-pub use bus::{BusEvent, MessageBus};
+pub use bus::{BusEvent, MessageBus, pump_events};
 pub use dispatch::FlowHookAddon;
 pub use flows::{FlowBodies, MAX_EXPORTED_FLOWS, MAX_LISTED_FLOWS, PluginFlowSource};
-pub use host::{LoadedRule, Plugin, PluginHost, PluginHostBuilder, Rejected};
+pub use host::{
+    LoadedRule, NOT_YET_CONSUMED_POINTS, Plugin, PluginHost, PluginHostBuilder, Rejected,
+};
 pub use package::{
     InstallPreview, InstallTrust, InstalledPlugin, PackageError, inspect_archive,
     install_from_archive, install_from_dir, pack_plugin, uninstall_plugin,

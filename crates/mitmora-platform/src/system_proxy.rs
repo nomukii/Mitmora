@@ -85,8 +85,55 @@ pub fn detect_existing_upstream(prior: &SystemProxySnapshot, self_addr: &str) ->
     }
 }
 
+/// What Mitmora wrote to the OS and what it replaced, saved before the OS is touched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreRecord {
+    /// The settings before Mitmora took over.
+    prior: SystemProxySnapshot,
+    /// The settings Mitmora applied. Restoring only happens while the OS still shows them, so
+    /// a later change by the user or another program is never overwritten.
+    applied: Option<SystemProxySnapshot>,
+}
+
+impl RestoreRecord {
+    /// Reads a record, accepting the older format that held only the prior snapshot.
+    fn parse(text: &str) -> Result<Self, PlatformError> {
+        serde_json::from_str::<Self>(text)
+            .or_else(|_| {
+                serde_json::from_str::<SystemProxySnapshot>(text).map(|prior| Self {
+                    prior,
+                    applied: None,
+                })
+            })
+            .map_err(|e| PlatformError::SystemProxy(format!("corrupt restore record: {e}")))
+    }
+}
+
+/// What [`ManagedSystemProxy::disable`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// Mitmora held no recovery record.
+    NotOwned,
+    /// The prior settings were restored.
+    Restored,
+    /// The OS settings had been changed by someone else since Mitmora applied its own; they
+    /// were left alone and the record was dropped.
+    ChangedElsewhere,
+}
+
+impl RestoreOutcome {
+    /// Whether the prior settings were written back.
+    pub fn restored(self) -> bool {
+        self == Self::Restored
+    }
+}
+
 /// Wraps any [`SystemProxy`] backend with an atomic on-disk recovery file so abnormal exits
 /// always restore the user's original system proxy settings on next startup (FR-SYS-002).
+///
+/// The record is written before the OS is changed and kept until the prior settings are back,
+/// so a failure half-way through applying never loses the way back.
 #[derive(Debug)]
 pub struct ManagedSystemProxy<P> {
     backend: P,
@@ -118,54 +165,89 @@ impl<P: SystemProxy> ManagedSystemProxy<P> {
         self.restore_file.is_file()
     }
 
+    fn read_record(&self) -> Result<Option<RestoreRecord>, PlatformError> {
+        if !self.restore_file.is_file() {
+            return Ok(None);
+        }
+        let text = fs::read_to_string(&self.restore_file)?;
+        RestoreRecord::parse(&text).map(Some)
+    }
+
     /// Saves the prior OS proxy snapshot to disk atomically (if not already saved), applies
     /// Mitmora's proxy `proxy_addr`, and returns any detected pre-existing upstream proxy URL.
+    ///
+    /// On failure the settings in place before the call are written back; the record is
+    /// dropped only once that worked, so a later [`ManagedSystemProxy::recover_if_dirty`] can
+    /// still restore the user's settings.
     pub fn enable(&self, proxy_addr: &str, bypass: &str) -> Result<Option<String>, PlatformError> {
-        let prior = self.backend.current()?;
+        let current = self.backend.current()?;
+        let existing = self.read_record()?;
+        let prior = existing
+            .as_ref()
+            .map_or_else(|| current.clone(), |record| record.prior.clone());
         let upstream = detect_existing_upstream(&prior, proxy_addr);
-
-        if !self.restore_file.is_file() {
-            write_snapshot_atomic(&self.restore_file, &prior)?;
-        }
 
         let next = SystemProxySnapshot {
             enabled: true,
             server: Some(proxy_addr.to_owned()),
             bypass: Some(bypass.to_owned()),
         };
+        write_record_atomic(
+            &self.restore_file,
+            &RestoreRecord {
+                prior: prior.clone(),
+                applied: Some(next.clone()),
+            },
+        )?;
         if let Err(err) = self.backend.apply(&next) {
-            let _ = fs::remove_file(&self.restore_file);
+            // Back to what the OS showed before this call: Mitmora's earlier settings if it
+            // already owned the proxy, the user's otherwise.
+            let rolled_back = self.backend.apply(&current).is_ok();
+            match existing {
+                Some(record) => {
+                    let _ = write_record_atomic(&self.restore_file, &record);
+                }
+                None if rolled_back => {
+                    let _ = fs::remove_file(&self.restore_file);
+                }
+                None => {}
+            }
             return Err(err);
         }
         Ok(upstream)
     }
 
-    /// Restores the saved prior system proxy snapshot and removes the recovery record.
-    /// Returns `true` if a saved snapshot was restored.
-    pub fn disable(&self) -> Result<bool, PlatformError> {
-        if !self.restore_file.is_file() {
-            return Ok(false);
+    /// Restores the saved prior system proxy snapshot and removes the recovery record, unless
+    /// the OS settings were changed by someone else after Mitmora applied its own.
+    pub fn disable(&self) -> Result<RestoreOutcome, PlatformError> {
+        let Some(record) = self.read_record()? else {
+            return Ok(RestoreOutcome::NotOwned);
+        };
+        if let Some(applied) = &record.applied {
+            let current = self.backend.current()?;
+            // Before the first apply finished the OS may still show the prior settings.
+            if current != *applied && current != record.prior {
+                let _ = fs::remove_file(&self.restore_file);
+                return Ok(RestoreOutcome::ChangedElsewhere);
+            }
         }
-        let text = fs::read_to_string(&self.restore_file)?;
-        let prior: SystemProxySnapshot = serde_json::from_str(&text)
-            .map_err(|e| PlatformError::SystemProxy(format!("corrupt restore record: {e}")))?;
-        self.backend.apply(&prior)?;
+        self.backend.apply(&record.prior)?;
         let _ = fs::remove_file(&self.restore_file);
-        Ok(true)
+        Ok(RestoreOutcome::Restored)
     }
 
     /// Called on startup: if a recovery record was left behind by a crash or forced termination,
     /// restores the original system proxy immediately.
-    pub fn recover_if_dirty(&self) -> Result<bool, PlatformError> {
+    pub fn recover_if_dirty(&self) -> Result<RestoreOutcome, PlatformError> {
         self.disable()
     }
 }
 
-fn write_snapshot_atomic(path: &Path, snapshot: &SystemProxySnapshot) -> Result<(), PlatformError> {
+fn write_record_atomic(path: &Path, record: &RestoreRecord) -> Result<(), PlatformError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let json = serde_json::to_string_pretty(snapshot)
+    let json = serde_json::to_string_pretty(record)
         .map_err(|e| PlatformError::SystemProxy(e.to_string()))?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, json)?;
@@ -347,7 +429,7 @@ mod tests {
         // Simulate a crash (drop mgr without calling disable), then recover on next startup.
         drop(mgr);
         let next_run = ManagedSystemProxy::new(fake.clone(), restore.clone());
-        assert!(next_run.recover_if_dirty().unwrap());
+        assert!(next_run.recover_if_dirty().unwrap().restored());
         assert!(!next_run.is_owned_by_mitmora());
         let restored = fake.current().unwrap();
         assert!(restored.enabled);
@@ -373,5 +455,123 @@ mod tests {
             bypass: None,
         };
         assert_eq!(detect_existing_upstream(&self_only, "127.0.0.1:8080"), None);
+    }
+
+    /// A backend whose `apply` fails after writing part of the settings, like a registry
+    /// write that stops after `ProxyEnable`.
+    #[derive(Clone, Default)]
+    struct PartialFailProxy {
+        state: Arc<Mutex<SystemProxySnapshot>>,
+        fail_next: Arc<Mutex<bool>>,
+    }
+
+    impl SystemProxy for PartialFailProxy {
+        fn current(&self) -> Result<SystemProxySnapshot, PlatformError> {
+            Ok(self.state.lock().unwrap().clone())
+        }
+
+        fn apply(&self, snapshot: &SystemProxySnapshot) -> Result<(), PlatformError> {
+            let mut fail = self.fail_next.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            state.enabled = snapshot.enabled;
+            if *fail {
+                *fail = false;
+                return Err(PlatformError::SystemProxy(
+                    "write ProxyServer: denied".into(),
+                ));
+            }
+            *state = snapshot.clone();
+            Ok(())
+        }
+    }
+
+    fn temp_record(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mitmora-proxy-{tag}-{}-{}.json",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn user_settings() -> SystemProxySnapshot {
+        SystemProxySnapshot {
+            enabled: false,
+            server: Some("10.0.0.1:3128".into()),
+            bypass: Some("<local>".into()),
+        }
+    }
+
+    #[test]
+    fn failed_enable_rolls_back_partial_write_and_drops_the_record() {
+        let fake = PartialFailProxy::default();
+        *fake.state.lock().unwrap() = user_settings();
+        *fake.fail_next.lock().unwrap() = true;
+        let restore = temp_record("partial");
+        let mgr = ManagedSystemProxy::new(fake.clone(), restore.clone());
+
+        assert!(mgr.enable("127.0.0.1:8080", DEFAULT_PROXY_BYPASS).is_err());
+        assert_eq!(fake.current().unwrap(), user_settings());
+        assert!(!mgr.is_owned_by_mitmora());
+        let _ = fs::remove_file(&restore);
+    }
+
+    #[test]
+    fn failed_reenable_keeps_the_original_record() {
+        let fake = PartialFailProxy::default();
+        *fake.state.lock().unwrap() = user_settings();
+        let restore = temp_record("reenable");
+        let mgr = ManagedSystemProxy::new(fake.clone(), restore.clone());
+        mgr.enable("127.0.0.1:8080", DEFAULT_PROXY_BYPASS).unwrap();
+
+        *fake.fail_next.lock().unwrap() = true;
+        assert!(mgr.enable("127.0.0.1:9090", DEFAULT_PROXY_BYPASS).is_err());
+        assert!(mgr.is_owned_by_mitmora(), "the way back must not be lost");
+        assert_eq!(
+            fake.current().unwrap().server.as_deref(),
+            Some("127.0.0.1:8080")
+        );
+        assert!(mgr.disable().unwrap().restored());
+        assert_eq!(fake.current().unwrap(), user_settings());
+        let _ = fs::remove_file(&restore);
+    }
+
+    #[test]
+    fn settings_changed_by_another_program_are_not_overwritten_on_restore() {
+        let fake = FakeProxy(Arc::new(Mutex::new(user_settings())));
+        let restore = temp_record("handover");
+        let mgr = ManagedSystemProxy::new(fake.clone(), restore.clone());
+        mgr.enable("127.0.0.1:8080", DEFAULT_PROXY_BYPASS).unwrap();
+
+        let other = SystemProxySnapshot {
+            enabled: true,
+            server: Some("127.0.0.1:7890".into()),
+            bypass: None,
+        };
+        fake.apply(&other).unwrap();
+        assert_eq!(
+            mgr.recover_if_dirty().unwrap(),
+            RestoreOutcome::ChangedElsewhere
+        );
+        assert_eq!(fake.current().unwrap(), other);
+        assert!(!mgr.is_owned_by_mitmora());
+        let _ = fs::remove_file(&restore);
+    }
+
+    #[test]
+    fn legacy_record_with_only_the_prior_snapshot_still_restores() {
+        let fake = FakeProxy(Arc::new(Mutex::new(SystemProxySnapshot {
+            enabled: true,
+            server: Some("127.0.0.1:8080".into()),
+            bypass: None,
+        })));
+        let restore = temp_record("legacy");
+        fs::write(&restore, serde_json::to_string(&user_settings()).unwrap()).unwrap();
+        let mgr = ManagedSystemProxy::new(fake.clone(), restore.clone());
+        assert!(mgr.recover_if_dirty().unwrap().restored());
+        assert_eq!(fake.current().unwrap(), user_settings());
+        let _ = fs::remove_file(&restore);
     }
 }

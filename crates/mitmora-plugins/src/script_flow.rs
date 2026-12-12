@@ -432,3 +432,46 @@ fn stage_name(stage: HookName) -> &'static str {
         HookName::TcpError => "tcpError",
     }
 }
+
+#[cfg(test)]
+mod sdk_contract {
+    use super::*;
+
+    const SDK: &str = include_str!("../../../plugins/sdk/mitmora-plugin.d.ts");
+
+    /// The SDK declares, by name, every field the host sends to a flow hook.
+    fn assert_declared(value: &serde_json::Value, interface: &str) {
+        let start = SDK
+            .find(&format!("interface {interface} {{"))
+            .unwrap_or_else(|| panic!("`{interface}` is missing from the SDK"));
+        let body = &SDK[start..start + SDK[start..].find('}').unwrap_or(0)];
+        for key in value.as_object().into_iter().flat_map(|map| map.keys()) {
+            assert!(
+                body.contains(&format!("{key}:")) || body.contains(&format!("{key}?:")),
+                "`{interface}.{key}` is sent by the host but not declared in the SDK"
+            );
+        }
+    }
+
+    #[test]
+    fn tcp_and_http_hook_payloads_match_the_sdk_declarations() {
+        let tcp = TcpFlowSnapshot {
+            stage: "tcpMessage".into(),
+            id: "1".into(),
+            server_host: Some("h".into()),
+            server_port: Some(1),
+            message: Some(MessageSnapshot {
+                from_client: true,
+                text: "x".into(),
+                size: 1,
+            }),
+        };
+        let tcp = serde_json::to_value(tcp).unwrap();
+        assert_declared(&tcp, "TcpFlowSnapshot");
+        assert_declared(&tcp["message"], "MessageSnapshot");
+        assert!(SDK.contains("interface TlsClientHelloPatch"));
+        for key in ["sni", "alpn", "server"] {
+            assert!(SDK.contains(&format!("  {key}:")), "{key}");
+        }
+    }
+}

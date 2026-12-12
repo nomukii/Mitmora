@@ -3,8 +3,7 @@
 
 use mitmora_model::{HttpFlow, Response};
 use mitmora_proto::http1::{
-    BodyDecoder, BodySize, becomes_tunnel, encode_response_head, expected_body_size,
-    parse_response_head,
+    BodyDecoder, becomes_tunnel, encode_response_head, expected_body_size, parse_response_head,
 };
 
 use super::request::Failure;
@@ -44,7 +43,11 @@ impl Session {
     pub(super) async fn forward(&mut self, flow: &mut HttpFlow) -> Result<Delivery, Failure> {
         let reused = self.connect_upstream(flow).await?;
         match self.round_trip(flow).await {
-            Err(RoundTripError::Stale(message)) if reused => {
+            // RFC 9110 §9.2.2: a proxy must not automatically retry a non-idempotent request,
+            // since the lost connection may have carried it to the server already.
+            Err(RoundTripError::Stale(message))
+                if reused && is_idempotent(&flow.request.method) =>
+            {
                 tracing::debug!(%message, "reused server connection was closed, reconnecting");
                 self.upstream = None;
                 self.connect_upstream(flow).await?;
@@ -54,16 +57,20 @@ impl Session {
         }
     }
 
-    /// Sends the request head upstream and relays the body, framed as `size` and partly decoded
-    /// by `decoder`, while the client sends it.
+    /// Sends the request head upstream and relays the body, read with the client's framing
+    /// `decoder`, while the client sends it.
     pub(super) async fn stream_request(
         &mut self,
         flow: &mut HttpFlow,
         pending: PendingBody,
-        (size, decoder): (BodySize, &mut BodyDecoder),
+        decoder: &mut BodyDecoder,
     ) -> Result<(), Failure> {
         let limits = BodyLimits::new(&self.context.options);
         flow.request.stream = true;
+        // The client's framing (`size`, `decoder`) reads the body; the head sent upstream,
+        // possibly rewritten by addons, frames what the server gets.
+        let outbound = expected_body_size(&flow.request, None)
+            .map_err(|error| Failure::respond(502, format!("Cannot frame request: {error}")))?;
         self.connect_upstream(flow).await?;
         let upstream = connected(&mut self.upstream).map_err(Failure::from)?;
         let server_failed =
@@ -79,7 +86,7 @@ impl Session {
         };
         let mut sink = Http1Sink {
             conn: &mut upstream.conn,
-            size,
+            size: outbound,
         };
         let relayed = pending
             .relay(&mut source, &mut sink, limits)
@@ -233,15 +240,21 @@ impl Session {
     /// client as RFC 9110 §15.2 requires of proxies.
     async fn read_final_head(&mut self) -> Result<Response, RoundTripError> {
         let upstream = connected(&mut self.upstream)?;
+        // Once an interim response reached the client the request has been processed: a later
+        // close is a failure, never a stale connection to retry.
+        let mut interim_forwarded = false;
         loop {
             let head = match upstream.conn.read_head().await {
                 Ok(Some(head)) => head,
+                Ok(None) if interim_forwarded => {
+                    return Err(bad_gateway("Server closed connection.".to_owned()));
+                }
                 Ok(None) => {
                     return Err(RoundTripError::Stale(
                         "Server closed connection.".to_owned(),
                     ));
                 }
-                Err(ReadError::Io(error)) if upstream.conn.buf.is_empty() => {
+                Err(ReadError::Io(error)) if upstream.conn.buf.is_empty() && !interim_forwarded => {
                     return Err(RoundTripError::Stale(format!(
                         "Server connection failed: {error}"
                     )));
@@ -262,8 +275,18 @@ impl Session {
             forwarded
                 .await
                 .map_err(|_| RoundTripError::Failed(Failure::silent("Client disconnected.")))?;
+            interim_forwarded = true;
         }
     }
+}
+
+/// Whether `method` is idempotent (RFC 9110 §9.2.2), so a request lost on a stale reused
+/// connection may be sent again. Unknown methods are treated as non-idempotent.
+pub(super) fn is_idempotent(method: &[u8]) -> bool {
+    matches!(
+        method,
+        b"GET" | b"HEAD" | b"OPTIONS" | b"TRACE" | b"PUT" | b"DELETE"
+    )
 }
 
 /// The upstream connection, which exists once `connect_upstream` succeeded.
@@ -271,4 +294,19 @@ fn connected(upstream: &mut Option<Upstream>) -> Result<&mut Upstream, RoundTrip
     upstream
         .as_mut()
         .ok_or_else(|| bad_gateway("No server connection.".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_idempotent;
+
+    #[test]
+    fn only_idempotent_methods_may_be_retried_on_stale_connections() {
+        for method in ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"] {
+            assert!(is_idempotent(method.as_bytes()), "{method}");
+        }
+        for method in ["POST", "PATCH", "CONNECT", "get", "PROPFIND", ""] {
+            assert!(!is_idempotent(method.as_bytes()), "{method}");
+        }
+    }
 }

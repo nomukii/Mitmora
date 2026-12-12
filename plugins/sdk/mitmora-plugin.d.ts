@@ -66,6 +66,33 @@ export interface HttpFlowSnapshot {
   websocketMessage: MessageSnapshot | null;
 }
 
+/** Payload of a flow hook registered for a TCP stage (`tcpStart`, `tcpMessage`, ...). */
+export interface TcpFlowSnapshot {
+  stage: HookStage;
+  id: string;
+  serverHost: string | null;
+  serverPort: number | null;
+  /** The latest message (text up to the script body limit). */
+  message: MessageSnapshot | null;
+}
+
+/** Payload of a flow hook registered for `tlsClienthello`. */
+export interface TlsClientHelloSnapshot {
+  stage: "tlsClienthello";
+  sni: string | null;
+  alpn: string[];
+  /** `host:port` of the server, when known. */
+  server: string | null;
+}
+
+/** Patch a `tlsClienthello` hook may return: `ignore: true` passes the connection through. */
+export interface TlsClientHelloPatch {
+  ignore?: boolean;
+}
+
+/** What a flow hook receives, depending on the stage it runs at. */
+export type FlowHookPayload = HttpFlowSnapshot | TcpFlowSnapshot | TlsClientHelloSnapshot;
+
 export interface RequestPatch {
   method?: string;
   url?: string;
@@ -287,16 +314,25 @@ export interface MitmoraApi {
   clipboard: {
     write(text: string): void;
   };
-  onFlowHook(id: string, handler: (flow: HttpFlowSnapshot) => FlowHookPatch | null | void): void;
+  onFlowHook(
+    id: string,
+    handler: (flow: FlowHookPayload) => FlowHookPatch | TlsClientHelloPatch | null | void,
+  ): void;
+  /** @experimental Accepted, but not called by Mitmora yet (shown as a plugin warning). */
   onRuleType(id: string, handler: (input: Record<string, unknown>) => unknown): void;
+  /** @experimental Accepted, but not called by Mitmora yet (shown as a plugin warning). */
   onBodyCodec(id: string, handler: (input: Record<string, unknown>) => unknown): void;
   onContentView(
     id: string,
     handler: (input: ContentViewInput) => ContentViewOutput,
   ): void;
+  /** @experimental Accepted, but not called by Mitmora yet (shown as a plugin warning). */
   onFilterPredicate(id: string, handler: (input: Record<string, unknown>) => boolean): void;
-  onExporter(id: string, handler: (input: Record<string, unknown>) => string): void;
+  /** Exports flows as text. Reached through the MCP tool `export_with_plugin`. */
+  onExporter(id: string, handler: (input: { flowIds: string[] }) => string): void;
+  /** @experimental Accepted, but not called by Mitmora yet (shown as a plugin warning). */
   onImporter(id: string, handler: (input: Record<string, unknown>) => unknown): void;
+  /** @experimental Accepted, but not called by Mitmora yet (shown as a plugin warning). */
   onCodeGenerator(id: string, handler: (input: Record<string, unknown>) => string): void;
   /**
    * An action from `plugin.json` (groups `FlowContextMenu`, `FlowDetailToolbar`, `MainToolbar`),
@@ -313,8 +349,18 @@ export interface MitmoraApi {
   /** Receives ordered step values, with an aggregate serialized limit of 8 MiB. */
   onJobFinish(id: string, handler: (input: { context: ActionContext; results: unknown[] }) => ActionResult | void): void;
   onMcpTool(id: string, handler: (args: Record<string, unknown>) => unknown): void;
-  onMcpPrompt(id: string, handler: (args: Record<string, unknown>) => unknown): void;
-  onMcpResource(id: string, handler: (args: { uri: string }) => unknown): void;
+  /** A string is one user message; or return a description and messages. */
+  onMcpPrompt(
+    id: string,
+    handler: (args: Record<string, unknown>) =>
+      | string
+      | { description?: string; messages: { role?: "user" | "assistant"; text: string }[] },
+  ): void;
+  /** The resource's text, or the text with its MIME type. */
+  onMcpResource(
+    id: string,
+    handler: (args: { uri: string }) => string | { text: string; mimeType?: string },
+  ): void;
   onCliCommand(id: string, handler: (args: Record<string, unknown>) => unknown): void;
   onEvent(topic: string, handler: (event: Record<string, unknown>) => void): void;
 }

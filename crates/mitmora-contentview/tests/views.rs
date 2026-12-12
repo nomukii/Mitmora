@@ -1,3 +1,8 @@
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests and their helpers fail by panicking"
+)]
+
 use mitmora_contentview::{Metadata, Registry, TokenKind};
 
 #[test]
@@ -9,10 +14,10 @@ fn auto_renders_json_and_highlights_tokens() {
     assert_eq!(view.description, "JSON");
     insta::assert_snapshot!(view.to_plain_text(), @r#"
     {
-      "count": 42,
-      "empty": null,
       "name": "mitmora",
       "ok": true,
+      "count": 42,
+      "empty": null,
       "tags": [
         "a",
         "b"
@@ -234,4 +239,63 @@ fn hex_dump_formats_binary_fallback() {
         view.to_plain_text(),
         @"00000000  00 01 02 48 65 6c 6c 6f  ff                       |...Hello.|"
     );
+}
+
+#[test]
+fn json_keeps_member_order_and_big_numbers_as_written() {
+    let reg = Registry::builtin();
+    let data =
+        r#"{"z":1,"a":{"y":123456789012345678901234567890,"b":1.50e3},"m":"caf\u00e9"}"#.as_bytes();
+    let (_, view) = reg.render_auto(data, &Metadata::with_content_type("application/json"));
+    insta::assert_snapshot!(view.to_plain_text(), @r#"
+    {
+      "z": 1,
+      "a": {
+        "y": 123456789012345678901234567890,
+        "b": 1.50e3
+      },
+      "m": "café"
+    }
+    "#);
+}
+
+#[test]
+fn multipart_with_an_overlong_boundary_is_refused_and_long_bodies_parse_fast() {
+    let reg = Registry::builtin();
+    let long = "b".repeat(16 * 1024);
+    let meta = format!("multipart/form-data; boundary={long}");
+    let body = vec![b'b'; 1 << 20];
+    let multipart = reg.get("multipart").unwrap();
+    assert!(
+        multipart
+            .render(&body, &Metadata::with_content_type(&meta))
+            .is_err()
+    );
+
+    // A 70-character boundary over 8 MiB of near-misses stays linear.
+    let boundary = "x".repeat(70);
+    let mut body = Vec::new();
+    for _ in 0..(8 << 20) / 71 {
+        body.extend_from_slice(b"--");
+        body.extend_from_slice(&boundary.as_bytes()[..69]);
+    }
+    let started = std::time::Instant::now();
+    let meta = format!("multipart/form-data; boundary={boundary}");
+    let _ = multipart.render(&body, &Metadata::with_content_type(&meta));
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
+fn huge_bodies_render_a_bounded_prefix() {
+    let reg = Registry::builtin();
+    let mut data = b"[".to_vec();
+    for _ in 0..(4 << 20) / 4 {
+        data.extend_from_slice(b"1,\n ");
+    }
+    data.extend_from_slice(b"1]");
+    let started = std::time::Instant::now();
+    let (_, view) = reg.render_auto(&data, &Metadata::with_content_type("application/json"));
+    assert!(view.description.contains("first"), "{}", view.description);
+    assert!(view.lines.len() <= mitmora_contentview::MAX_RENDER_LINES + 2);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
