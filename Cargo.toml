@@ -47,7 +47,7 @@ boringtun = { version = "0.7.1", default-features = false }
 brotli = "9"
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
-eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 egui = "0.33.3"
 egui-phosphor = "0.11.0"
 egui_extras = "0.33.3"
