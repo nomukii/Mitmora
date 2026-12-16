@@ -49,7 +49,7 @@ bytes = "1.12"
 clap = { version = "4.6", features = ["derive"] }
 eframe = { version = "0.33.3", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 egui = "0.33.3"
-egui-phosphor = "0.11.0"
+egui-phosphor = "0.15.0"
 egui_extras = "0.33.3"
 flate2 = "1.1"
 fluent-bundle = "0.16.0"
