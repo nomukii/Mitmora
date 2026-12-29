@@ -8,6 +8,10 @@ All notable changes to Mitmora are documented in this file.
 
 - The arrows that fold a JSON tree and the marks for line breaks in TCP and DNS messages show instead of empty boxes, for which the fonts had no character.
 
+### Security
+
+- On Linux, a malformed D-Bus message from another program can no longer cut the tray icon and the screen reader support off from the desktop (RUSTSEC-2026-0724, zbus 5.19.1).
+
 ## [1.4.2] - 2026-12-23
 
 ### WireGuard
