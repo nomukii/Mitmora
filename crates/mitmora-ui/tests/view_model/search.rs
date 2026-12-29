@@ -183,7 +183,12 @@ fn hosts(vm: &AppViewModel) -> Vec<&str> {
 
 #[test]
 fn a_search_over_large_bodies_runs_beside_the_list_and_then_follows_changes() {
-    let tokio = tokio::runtime::Runtime::new().unwrap();
+    // A single worker thread, which can be kept busy so that the search has to wait.
+    let tokio = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
     let _entered = tokio.enter();
     let runtime = Arc::new(Runtime::build(RuntimeConfig::default()).unwrap());
     let large: &'static str = Box::leak(("x".repeat(300 << 10) + "needle").into_boxed_str());
@@ -202,12 +207,16 @@ fn a_search_over_large_bodies_runs_beside_the_list_and_then_follows_changes() {
         }
     };
 
+    let (free, busy) = std::sync::mpsc::channel::<()>();
+    tokio.spawn_blocking(move || busy.recv());
     vm.set_query("needle".into());
+    vm.poll_events();
     assert_eq!(
         hosts(&vm),
         ["large.test", "other.test"],
         "nothing disappears before the search is through"
     );
+    drop(free);
     settle(&mut vm, &["large.test"]);
 
     // A new flow is judged as it arrives, and a changed one again.
