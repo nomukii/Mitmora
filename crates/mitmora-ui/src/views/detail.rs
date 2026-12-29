@@ -485,7 +485,7 @@ pub(crate) fn virtual_lines(
 
 /// `text` on one line: line breaks become visible markers.
 pub(crate) fn one_line(text: &str) -> String {
-    text.replace("\r\n", "⏎").replace(['\n', '\r'], "⏎")
+    text.replace("\r\n", "↵").replace(['\n', '\r'], "↵")
 }
 
 pub(crate) fn mono_wrapped(ui: &mut Ui, text: &str, color: egui::Color32) {
@@ -548,6 +548,6 @@ mod virtual_lines_tests {
 
     #[test]
     fn line_breaks_become_markers() {
-        assert_eq!(one_line("a\r\nb\nc\rd"), "a⏎b⏎c⏎d");
+        assert_eq!(one_line("a\r\nb\nc\rd"), "a↵b↵c↵d");
     }
 }

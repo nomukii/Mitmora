@@ -4,6 +4,10 @@ All notable changes to Mitmora are documented in this file.
 
 ## [Unreleased]
 
+### Interface
+
+- The arrows that fold a JSON tree and the marks for line breaks in TCP and DNS messages show instead of empty boxes, for which the fonts had no character.
+
 ## [1.4.2] - 2026-12-23
 
 ### WireGuard

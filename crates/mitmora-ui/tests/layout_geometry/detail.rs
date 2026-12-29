@@ -241,6 +241,25 @@ fn an_image_is_copied_as_an_image_and_can_be_saved_from_the_details() {
     }
 }
 
+/// The interface font has no triangles, so the arrows must come from the icon font.
+#[test]
+fn a_json_tree_folds_with_arrows_of_the_icon_font() {
+    use egui_phosphor::regular::{CARET_DOWN, CARET_RIGHT};
+
+    let mut harness = response_harness((1280.0, 800.0));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while harness.query_by_label(CARET_DOWN).is_none() {
+        assert!(std::time::Instant::now() < deadline, "no arrow to fold");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        harness.step();
+    }
+    assert!(harness.query_by_label(CARET_RIGHT).is_none());
+    harness.get_by_label(CARET_DOWN).click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label(CARET_RIGHT).is_some());
+    assert!(harness.query_by_label(CARET_DOWN).is_none());
+}
+
 #[test]
 fn a_long_body_uses_the_available_height_below_the_message_controls() {
     let Flow::Http(mut http) = sample_flow() else {

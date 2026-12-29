@@ -1,6 +1,7 @@
 //! Virtualized, syntax-highlighted JSON with folding over the existing renderer's rows.
 
 use egui::{FontId, RichText, ScrollArea, Ui};
+use egui_phosphor::regular as icons;
 
 use crate::i18n::I18n;
 use crate::model::RenderedBody;
@@ -52,7 +53,11 @@ pub(super) fn show(
                     ui.set_min_height(height);
                     let folded = tree.is_folded(line);
                     if let Some(end) = end {
-                        let icon = if folded { "▸" } else { "▾" };
+                        let icon = if folded {
+                            icons::CARET_RIGHT
+                        } else {
+                            icons::CARET_DOWN
+                        };
                         if ui
                             .add_sized([18.0, height], egui::Button::new(icon).frame(false))
                             .clicked()
