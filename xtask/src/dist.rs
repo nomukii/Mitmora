@@ -539,7 +539,7 @@ pub(crate) fn checksums(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn workspace_version(root: &Path) -> Result<String> {
+pub(crate) fn workspace_version(root: &Path) -> Result<String> {
     let manifest_path = root.join("Cargo.toml");
     let content = fs::read_to_string(&manifest_path)
         .with_context(|| format!("failed to read {}", manifest_path.display()))?;

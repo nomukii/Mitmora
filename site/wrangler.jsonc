@@ -1,0 +1,14 @@
+{
+  // Static files only. c.mitmora.com belongs to another Worker.
+  "name": "mitmora-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "../target/site",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "mitmora.com", "custom_domain": true },
+    { "pattern": "www.mitmora.com", "custom_domain": true }
+  ]
+}

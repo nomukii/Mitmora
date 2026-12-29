@@ -1,0 +1,108 @@
+<link rel="stylesheet" href="/demo/demo.css">
+<main id="main" class="home">
+<div class="intro">
+  <h1>HTTP/HTTPS<br>debugging proxy</h1>
+  <div>
+    <p>Mitmora shows, edits and replays the requests of your computer and phone. For Windows, macOS and Linux. Open source, MIT license.</p>
+    <p class="get"><a class="button" href="#download">Download</a> <a href="#download">All downloads</a> <a href="/en/walkthrough/">Walkthrough</a></p>
+  </div>
+</div>
+
+<div class="demo"><img src="/images/flows-en.png" width="1360" height="760" alt="Mitmora main window"></div>
+<p class="caption">The window holds sample data, so click anything. You could <button type="button" data-task="edit">change a payment and replay it</button>, <button type="button" data-task="diff">compare two payments</button> or <button type="button" data-task="hold">hold a payment</button>. You can also drop in your own .har file; it is not uploaded.</p>
+
+<section class="chapter" id="start">
+  <h2>Capture</h2>
+  <div class="ways">
+      <div>
+        <h3>This computer</h3>
+        <ol>
+          <li>Start Mitmora. It listens on <code>127.0.0.1:8080</code>.</li>
+          <li>Turn on the system proxy under Settings → System. For HTTPS, install the root certificate there, too.</li>
+          <li>Use the program you are debugging. Its requests appear in the list.</li>
+          <li>Turn the system proxy off when you are done, and remove the certificate if you no longer need it.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>Phone</h3>
+        <ol>
+          <li>Connect the phone to the same network as the computer and install WireGuard on it.</li>
+          <li>Open Capture on the computer, select the LAN address and start WireGuard.</li>
+          <li>Scan the QR code with WireGuard on the phone and turn the tunnel on.</li>
+          <li>For HTTPS, open <code>http://c.mitmora.com/</code> on the phone, then install and trust the certificate.</li>
+        </ol>
+      </div>
+      <div>
+        <h3>One program (Windows)</h3>
+        <ol>
+          <li>Open Capture and select a program in the process list, or just one of its PIDs.</li>
+          <li>Start the capture and grant administrator rights. Other programs are not affected.</li>
+          <li>Stop it on the same page when you are done.</li>
+        </ol>
+      </div>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2>Features</h2>
+  <div>
+    <dl class="features">
+      <div><dt>Edit and replay</dt><dd>Change a request and send it again, or replay many in order or at a set time. Edit as text, hex or raw HTTP.</dd></div>
+      <div><dt>Rewrite rules</dt><dd>Change headers, cookies or single JSON fields by condition, and preview the difference first.</dd></div>
+      <div><dt>Network conditions</dt><dd>Delay, time out, throttle or cut off the endpoints you choose.</dd></div>
+      <div><dt>Sessions</dt><dd>Keep captures, search across them, or answer requests with the saved responses.</dd></div>
+      <div><dt>Outbound proxies</dt><dd>HTTP, HTTPS, SOCKS5 and SOCKS5h. Every request shows the route it took.</dd></div>
+      <div><dt>Import and export</dt><dd>HAR, mitmproxy files, raw HTTP messages and cURL commands.</dd></div>
+      <div><dt>MCP server</dt><dd>Lets AI clients query the current traffic. Listens on this computer only and can be read-only.</dd></div>
+      <div><dt>Plugins</dt><dd>Themes, languages and sandboxed scripts. Permissions are listed before you install.</dd></div>
+    </dl>
+    <p class="more">The <a href="https://github.com/nomukii/Mitmora/blob/main/README.en.md">README</a> explains commands, certificates and rules in English. The full <a href="/guide/">user guide</a> is in Chinese.</p>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2>Command line</h2>
+  <div>
+<pre><code>mitmora run                       <span class="note"># listen on 127.0.0.1:8080 and print requests</span>
+mitmora run -w capture.mitm       <span class="note"># save them as well</span>
+mitmora run -r capture.mitm       <span class="note"># read a capture offline</span>
+mitmora run -m socks5             <span class="note"># SOCKS5 proxy on port 1080</span>
+mitmora run --mcp                 <span class="note"># start the MCP server, too</span></code></pre>
+  </div>
+</section>
+
+<section class="chapter" id="download">
+  <h2>Download</h2>
+  <div>
+    <table>
+      <thead><tr><th>Version {{version}}</th><th>Desktop</th><th>Command line</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row">Windows <small>x64</small></th>
+          <td>
+            <a data-system="windows" data-label="Download for Windows" href="{{release}}/Mitmora_{{version}}_x64-setup.exe">Installer</a>
+            <a href="{{release}}/Mitmora_{{version}}_x64-portable.exe">Portable</a>
+            <a href="{{release}}/Mitmora_{{version}}_x64_en-US.msi">MSI</a>
+          </td>
+          <td><a href="{{release}}/mitmora-cli_{{version}}_x86_64-pc-windows-msvc.zip">zip</a></td>
+        </tr>
+        <tr>
+          <th scope="row">macOS <small>Apple silicon</small></th>
+          <td><a data-system="mac" data-label="Download for macOS" href="{{release}}/Mitmora-{{version}}-macos-arm64.dmg">dmg</a></td>
+          <td><a href="{{release}}/Mitmora-{{version}}-macos-arm64-cli.tar.gz">tar.gz</a></td>
+        </tr>
+        <tr>
+          <th scope="row">Linux <small>x86_64, glibc 2.39+</small></th>
+          <td>
+            <a href="{{release}}/Mitmora-{{version}}-linux-x86_64.deb">deb</a>
+            <a href="{{release}}/Mitmora-{{version}}-linux-x86_64.AppImage">AppImage</a>
+          </td>
+          <td><a href="{{release}}/Mitmora-{{version}}-linux-x86_64-cli.tar.gz">tar.gz</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="fine">The macOS app is not notarized. If it does not open, run <code>xattr -dr com.apple.quarantine /Applications/Mitmora.app</code>. Checksums are in <a href="{{release}}/SHA256SUMS.txt">SHA256SUMS.txt</a>, older versions on <a href="https://github.com/nomukii/Mitmora/releases">GitHub Releases</a>.</p>
+  </div>
+</section>
+</main>
+<script src="/demo/main.js" type="module"></script>

@@ -84,3 +84,18 @@ Windows 打包需要 NSIS 3 的 `makensis` 和 WiX 4 的 `wix`，以及 WiX 扩�
 cargo xtask dist all
 cargo xtask checksums target/dist
 ```
+
+## 8. 官网
+
+[mitmora.com](https://mitmora.com/) 是静态网站，由 `cargo xtask site` 生成到 `target/site`。首页和样式在 `site/`，使用指南直接取自 `docs/user-guide.md`，不需要另外维护。标题改名后如果有链接失效，生成和 `cargo test -p xtask` 都会报错。
+
+首页可操作的演示在 `site/static/demo/`，全部在浏览器里运行，不访问网络。它的界面文字、配色和插件列表在生成时取自 `crates/mitmora-ui/assets/` 和 `plugins/official/`，引用的文案被删除或改名时生成会失败。界面布局是另外写的，软件的布局有明显变化时要跟着改。
+
+```sh
+cargo xtask site
+python -m http.server 8765 --bind 127.0.0.1 --directory target/site
+```
+
+`site.yml` 在 `main` 上的相关文件变化或正式版发布后部署到 Cloudflare Workers（配置见 `site/wrangler.jsonc`），下载链接始终指向最新的已发布版本。仓库需要设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 两个 Actions secret。
+
+`c.mitmora.com` 是证书页，由另一个 Worker 提供，必须能用 HTTP 打开。不要对整个域名开启 Always Use HTTPS 或带 `includeSubDomains` 的 HSTS。

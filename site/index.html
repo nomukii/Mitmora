@@ -1,0 +1,108 @@
+<link rel="stylesheet" href="/demo/demo.css">
+<main id="main" class="home">
+<div class="intro">
+  <h1>HTTP/HTTPS<br>抓包工具</h1>
+  <div>
+    <p>Mitmora 用来查看、修改和重放电脑和手机发出的请求。支持 Windows、macOS 和 Linux，开源，MIT 许可。</p>
+    <p class="get"><a class="button" href="#download">下载</a> <a href="#download">所有版本</a> <a href="/guide/">使用指南</a></p>
+  </div>
+</div>
+
+<div class="demo"><img src="/images/flows-zh.png" width="1360" height="760" alt="Mitmora 主界面"></div>
+<p class="caption">窗口里是示例数据，可以随便点。试着<button type="button" data-task="edit">改掉支付方式再重放</button>、<button type="button" data-task="diff">对比两次支付</button>，或者<button type="button" data-task="hold">拦下一次支付</button>。把自己的 .har 文件拖进来也行，不会上传。</p>
+
+<section class="chapter" id="start">
+  <h2>抓包方式</h2>
+  <div class="ways">
+      <div>
+        <h3>本机</h3>
+        <ol>
+          <li>启动 Mitmora，默认监听 <code>127.0.0.1:8080</code>。</li>
+          <li>在「设置 → 系统集成」开启系统代理。要看 HTTPS 内容，在同一页安装根证书。</li>
+          <li>操作要调试的软件，请求会出现在列表里。</li>
+          <li>用完后关闭系统代理。证书不再需要时也可以卸载。</li>
+        </ol>
+      </div>
+      <div>
+        <h3>手机</h3>
+        <ol>
+          <li>手机和电脑连同一个局域网，手机上安装 WireGuard。</li>
+          <li>在电脑上打开「抓包方式」，选择局域网地址，启动 WireGuard。</li>
+          <li>用手机上的 WireGuard 扫码，打开隧道。</li>
+          <li>要看 HTTPS 内容，用手机浏览器打开 <code>http://c.mitmora.com/</code> 下载证书，安装并设为信任。</li>
+        </ol>
+      </div>
+      <div>
+        <h3>单个软件（Windows）</h3>
+        <ol>
+          <li>打开「抓包方式」，在「本机进程」里勾选软件，或只选其中一个 PID。</li>
+          <li>点「启动」，按提示授予管理员权限。其他软件不受影响。</li>
+          <li>看完后回到同一页点「停止」。</li>
+        </ol>
+      </div>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2>功能</h2>
+  <div>
+    <dl class="features">
+      <div><dt><a href="/guide/#编辑模板与重放">编辑与重放</a></dt><dd>改完再发一次，或按顺序批量、定时重放。支持文本、十六进制和原始 HTTP。</dd></div>
+      <div><dt><a href="/guide/#规则分组与预览">改写规则</a></dt><dd>按条件修改头部、Cookie 或 JSON 里的某个字段，启用前可以预览差异。</dd></div>
+      <div><dt><a href="/guide/#模拟弱网">模拟弱网</a></dt><dd>让指定接口变慢、超时、限速，或者传到一半断开。</dd></div>
+      <div><dt><a href="/guide/#会话库和历史响应">会话库</a></dt><dd>保存抓到的流量，跨会话搜索，也可以用保存的响应来模拟接口。</dd></div>
+      <div><dt><a href="/guide/#使用上游代理">上游代理</a></dt><dd>支持 HTTP、HTTPS、SOCKS5 和 SOCKS5h。每条请求都显示实际走的出口。</dd></div>
+      <div><dt><a href="/guide/#保存或离线读取抓包">导入与导出</a></dt><dd>HAR、mitmproxy 的 .mitm、HTTP 报文和 cURL 命令。</dd></div>
+      <div><dt><a href="/guide/#mcp-接入">MCP 服务器</a></dt><dd>让 AI 客户端查询当前流量。只监听本机，可以设为只读。</dd></div>
+      <div><dt><a href="/guide/#插件与更新">插件</a></dt><dd>主题、语言包，以及在沙箱里运行的脚本。安装前会列出权限。</dd></div>
+    </dl>
+    <p class="more">全部说明见<a href="/guide/">使用指南</a>。</p>
+  </div>
+</section>
+
+<section class="chapter">
+  <h2>命令行</h2>
+  <div>
+<pre><code>mitmora run                       <span class="note"># 监听 127.0.0.1:8080，打印请求</span>
+mitmora run -w capture.mitm       <span class="note"># 边抓边存</span>
+mitmora run -r capture.mitm       <span class="note"># 离线读取</span>
+mitmora run -m socks5             <span class="note"># SOCKS5 代理，端口 1080</span>
+mitmora run --mcp                 <span class="note"># 同时启动 MCP 服务器</span></code></pre>
+  </div>
+</section>
+
+<section class="chapter" id="download">
+  <h2>下载</h2>
+  <div>
+    <table>
+      <thead><tr><th>版本 {{version}}</th><th>桌面版</th><th>命令行版</th></tr></thead>
+      <tbody>
+        <tr>
+          <th scope="row">Windows <small>x64</small></th>
+          <td>
+            <a data-system="windows" data-label="下载 Windows 版" href="{{release}}/Mitmora_{{version}}_x64-setup.exe">安装版</a>
+            <a href="{{release}}/Mitmora_{{version}}_x64-portable.exe">便携版</a>
+            <a href="{{release}}/Mitmora_{{version}}_x64_zh-CN.msi">MSI</a>
+          </td>
+          <td><a href="{{release}}/mitmora-cli_{{version}}_x86_64-pc-windows-msvc.zip">zip</a></td>
+        </tr>
+        <tr>
+          <th scope="row">macOS <small>Apple 芯片</small></th>
+          <td><a data-system="mac" data-label="下载 macOS 版" href="{{release}}/Mitmora-{{version}}-macos-arm64.dmg">dmg</a></td>
+          <td><a href="{{release}}/Mitmora-{{version}}-macos-arm64-cli.tar.gz">tar.gz</a></td>
+        </tr>
+        <tr>
+          <th scope="row">Linux <small>x86_64，glibc 2.39+</small></th>
+          <td>
+            <a href="{{release}}/Mitmora-{{version}}-linux-x86_64.deb">deb</a>
+            <a href="{{release}}/Mitmora-{{version}}-linux-x86_64.AppImage">AppImage</a>
+          </td>
+          <td><a href="{{release}}/Mitmora-{{version}}-linux-x86_64-cli.tar.gz">tar.gz</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="fine">macOS 版没有经过 Apple 公证，打不开时执行 <code>xattr -dr com.apple.quarantine /Applications/Mitmora.app</code>。校验文件用 <a href="{{release}}/SHA256SUMS.txt">SHA256SUMS.txt</a>，旧版本在 <a href="https://github.com/nomukii/Mitmora/releases">GitHub Releases</a>。</p>
+  </div>
+</section>
+</main>
+<script src="/demo/main.js" type="module"></script>

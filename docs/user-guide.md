@@ -167,7 +167,7 @@ HTTP 包体默认超过 16 MiB 会流式转发，流量详情只保存开头。�
 
 订单 `1042` 第一次支付失败，第二次成功。用下面的示例找出两次请求有什么不同。数据全部虚构，无需设置系统代理或安装证书。
 
-1. 打开 [checkout.har](checkout.har)，点击 GitHub 的 **Download raw file**，把下载的文件拖进 Mitmora。空列表中会出现 18 条记录。
+1. 下载 [checkout.har](checkout.har)（在 GitHub 上点击 **Download raw file**），把文件拖进 Mitmora。空列表中会出现 18 条记录。
 2. 在顶部搜索框输入 `~m POST`，列表中会剩下 6 条。点击 `pay.example.com/v1/payments` 中状态码为 **402** 的记录，在「请求 → 包体」查看 `method`。
 3. 切换到「响应 → 包体」，可以看到 `payment_declined`。再点下一条同路径、状态码为 **200** 的记录，对比请求和响应。
 

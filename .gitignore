@@ -15,6 +15,9 @@ Thumbs.db
 # Local runtime data (portable mode data dir)
 mitmora-data/
 
+# Cloudflare deployment tool (mitmora.com)
+.wrangler/
+
 # Coverage / fuzz / snapshot pending output
 lcov.info
 /fuzz/artifacts/

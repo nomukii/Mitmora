@@ -8,6 +8,7 @@ mod ci;
 mod dist;
 mod layers;
 mod output;
+mod site;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,6 +27,7 @@ Commands:
   fetch-capture-helper    Fetch and verify the pinned Windows capture helper
   smoke <dir>             Smoke-test built release artifacts without modifying host OS
   checksums <dir>         Generate SHA256SUMS.txt for release artifacts
+  site [version]          Build mitmora.com into target/site, with downloads of that release
   help                    Show this message";
 
 fn main() -> ExitCode {
@@ -50,6 +52,12 @@ fn dispatch(args: Vec<String>) -> Result<()> {
         ["fetch-capture-helper"] => dist::fetch_capture_helper(&root).map(|_| ()),
         ["smoke", dir] => dist::smoke(Path::new(dir)),
         ["checksums", dir] => dist::checksums(Path::new(dir)),
+        ["site"] => site::build(
+            &root,
+            &dist::workspace_version(&root)?,
+            &root.join("target/site"),
+        ),
+        ["site", version] => site::build(&root, version, &root.join("target/site")),
         [] | ["help" | "-h" | "--help"] => {
             output::info(USAGE);
             Ok(())

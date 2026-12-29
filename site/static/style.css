@@ -1,0 +1,142 @@
+/* Colours are those of the two themes of the app. The pages share its columns, too: hosts on the
+   left, requests in the middle, details on the right. */
+:root {
+  --text: #111318;
+  --muted: #5f6673;
+  --back: #fff;
+  --canvas: #f6f7f9;
+  --line: #e3e6eb;
+  --accent: #5b5bd6;
+  --side: 15.75rem;
+  --details: 31rem;
+  --mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e8eaee;
+    --muted: #8d94a1;
+    --back: #0e1014;
+    --canvas: #15181e;
+    --line: #272c36;
+    --accent: #8b8df7;
+  }
+}
+
+/* Noto Sans SC Medium with only ASCII and the characters of the headings on the home pages.
+   After changing one, fetch it again from
+   https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500&text=<characters> */
+@font-face {
+  font-family: Headings;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/headings.woff2") format("woff2");
+}
+
+* { box-sizing: border-box; }
+
+body {
+  max-width: 85rem;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+  background: var(--back);
+  color: var(--text);
+  font: 16px/1.7 system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+a { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: .22em; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+img { max-width: 100%; height: auto; }
+ul, ol { padding-left: 1.5em; }
+li { margin: .35rem 0; }
+li::marker { color: var(--muted); }
+code { font: .88em var(--mono); overflow-wrap: anywhere; }
+pre { margin: 1rem 0; padding: 1rem 1.25rem; border-radius: 8px; background: var(--canvas); line-height: 1.65; overflow-x: auto; }
+pre code { overflow-wrap: normal; }
+h1, h2, h3 { line-height: 1.4; font-weight: 600; }
+
+.skip { position: absolute; left: -99rem; }
+.skip:focus { left: 1rem; background: var(--back); }
+
+header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.75rem; font-size: .94rem; }
+header { padding: 1.1rem 0; }
+header a, footer a { text-decoration: none; }
+header a:hover, footer a:hover { text-decoration: underline; }
+header .brand { display: flex; align-items: center; gap: .55rem; margin-right: auto; font-size: 1.05rem; font-weight: 600; }
+header .brand:hover { text-decoration: none; }
+footer { margin-top: 6rem; padding: 1.5rem 0 2.5rem; border-top: 1px solid var(--line); color: var(--muted); }
+
+/* Home */
+.home h1, .home h2 { font-family: Headings, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; font-weight: 500; }
+.intro { display: grid; grid-template-columns: minmax(0, 1fr) var(--details); align-items: end; gap: 1.5rem 0; padding: 3.5rem 0 2.5rem; }
+.intro h1 { margin: 0; font-size: clamp(2.3rem, 5vw, 3.9rem); line-height: 1.15; letter-spacing: -.025em; }
+.intro p { margin: 0; }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-top: 1.1rem !important; font-size: .94rem; }
+.button { padding: .55rem 1.2rem; border-radius: 7px; background: var(--text); color: var(--back); text-decoration: none; }
+.button:hover { background: color-mix(in srgb, var(--text) 85%, var(--back)); }
+
+.chapter { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); margin-top: 6rem; scroll-margin-top: 2rem; }
+.chapter h2 { margin: 0; font-size: 1.5rem; line-height: 1.3; }
+.chapter > div:not(.ways) > :first-child { margin-top: .2rem; }
+.ways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem 3rem; }
+.ways h3 { margin: .2rem 0 .75rem; font-size: 1.05rem; }
+.ways ol { margin: 0; padding-left: 1.25em; }
+.features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 3rem; margin: 0; }
+.features dt { font-weight: 600; }
+.features dd { margin: .2rem 0 0; color: var(--muted); }
+.more { margin-top: 2rem; }
+.home pre .note { color: var(--muted); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .85rem 1.5rem .85rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; }
+thead th { padding-top: 0; color: var(--muted); font-size: .9rem; font-weight: 400; }
+tbody th { font-weight: 600; }
+tbody th small { display: block; color: var(--muted); font-weight: 400; }
+td a { display: inline-block; margin-right: 1.25rem; }
+.fine { color: var(--muted); font-size: .94rem; }
+
+.caption { margin: .9rem 0 0; color: var(--muted); font-size: .94rem; }
+.caption button { padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: .22em; cursor: pointer; }
+.caption button:hover { text-decoration-color: currentColor; }
+
+/* Guides */
+.guide { display: grid; grid-template-columns: var(--side) minmax(0, 46rem); gap: 4rem; }
+.contents { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 2rem 0; font-size: .9rem; line-height: 1.5; }
+.contents summary { font-weight: 600; cursor: pointer; }
+.contents ul { margin: .6rem 0 0; padding: 0; list-style: none; }
+.contents .sub { padding-left: 1rem; }
+.contents a { color: var(--muted); text-decoration: none; }
+.contents a:hover, .contents [aria-current] { color: var(--text); }
+.contents [aria-current] { font-weight: 600; }
+.prose { min-width: 0; max-width: 46rem; }
+.prose h1 { margin: 2rem 0 1rem; font-size: 2.1rem; }
+.prose h2 { margin: 3.5rem 0 1rem; font-size: 1.45rem; }
+.prose h3 { margin: 2.25rem 0 .6rem; font-size: 1.1rem; }
+.prose h2, .prose h3 { scroll-margin-top: 1.5rem; }
+.prose h2 a, .prose h3 a { text-decoration: none; }
+.prose :not(pre) > code { padding: .1em .35em; border-radius: 4px; background: var(--canvas); }
+.prose img { border: 1px solid var(--line); border-radius: 8px; }
+.edit { margin-top: 3.5rem; color: var(--muted); font-size: .9rem; }
+
+@media (max-width: 72rem) {
+  :root { --details: 25rem; --side: 13.5rem; }
+  .ways { grid-template-columns: minmax(0, 1fr); }
+  .guide { gap: 2.5rem; }
+}
+
+@media (max-width: 56rem) {
+  body { padding: 0 1.1rem; }
+  header { gap: .25rem 1.25rem; }
+  header .brand { width: 100%; }
+  footer { margin-top: 4rem; }
+  .intro, .chapter, .features { grid-template-columns: minmax(0, 1fr); }
+  .intro { padding: 1.75rem 0; }
+  .chapter { gap: 1.25rem; margin-top: 4rem; }
+  .guide { display: block; }
+  .contents { position: static; max-height: none; padding: .75rem 0 0; }
+  .prose h1 { margin-top: 1.25rem; font-size: 1.8rem; }
+  th, td { padding-right: .75rem; }
+}
