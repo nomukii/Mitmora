@@ -52,7 +52,7 @@ Ask your assistant to inspect live traffic — e.g., *“Group requests that ret
 
 Browse themes, language packs and scripts under **Plugins → Repository** and review permissions before installing. Build QuickJS sandbox extensions with the [TypeScript SDK](plugins/sdk/) and [example plugins](plugins/examples/) to add flow hooks (including binary body write-back and `clientIp`), custom content views, exporters and MCP tools.
 
-![Plugin repository showing a theme, Japanese language pack and Token Decoder](docs/images/plugins-en.png)
+![Plugin repository with categories, showing a theme and the Japanese language pack](docs/images/plugins-en.png)
 
 ## Quick Start
 

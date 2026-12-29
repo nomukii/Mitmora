@@ -52,7 +52,7 @@
 
 在「插件 → 插件仓库」浏览主题、语言包和脚本插件，安装前可审查权限声明。开发者可基于 [TypeScript SDK](plugins/sdk/) 与[示例插件](plugins/examples/) 编写运行在 QuickJS 沙箱中的脚本，扩展流改写（含二进制正文写回与来源 IP 读取）、内容视图、导出器和 MCP 工具。
 
-![Mitmora 插件仓库中的主题、日语语言包和 Token Decoder](docs/images/plugins-zh.png)
+![Mitmora 插件仓库，可按分类筛选，图中是主题和日语语言包](docs/images/plugins-zh.png)
 
 ## 快速开始
 
