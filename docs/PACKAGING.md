@@ -98,4 +98,6 @@ python -m http.server 8765 --bind 127.0.0.1 --directory target/site
 
 `site.yml` 在 `main` 上的相关文件变化或正式版发布后部署到 Cloudflare Workers（配置见 `site/wrangler.jsonc`），下载链接始终指向最新的已发布版本。仓库需要设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 两个 Actions secret。
 
+网站通过 Worker 路由接管 `mitmora.com` 和 `www.mitmora.com`，这两条 DNS 记录只需保持由 Cloudflare 代理。`site/worker.js` 把 HTTP 和 `www` 的页面访问转到 `https://mitmora.com`。
+
 `c.mitmora.com` 是证书页，由另一个 Worker 提供，必须能用 HTTP 打开。不要对整个域名开启 Always Use HTTPS 或带 `includeSubDomains` 的 HSTS。

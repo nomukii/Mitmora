@@ -1,14 +1,19 @@
 {
-  // Static files only. c.mitmora.com belongs to another Worker.
+  // c.mitmora.com belongs to another Worker.
   "name": "mitmora-site",
+  "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "assets": {
     "directory": "../target/site",
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    // Only pages pass through the Worker; other files are served directly.
+    "run_worker_first": ["/", "/guide/*", "/en/*"]
   },
+  // Routes in front of the existing DNS records, which only have to be proxied by Cloudflare.
   "routes": [
-    { "pattern": "mitmora.com", "custom_domain": true },
-    { "pattern": "www.mitmora.com", "custom_domain": true }
+    { "pattern": "mitmora.com/*", "zone_name": "mitmora.com" },
+    { "pattern": "www.mitmora.com/*", "zone_name": "mitmora.com" }
   ]
 }
