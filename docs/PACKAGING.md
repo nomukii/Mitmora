@@ -96,7 +96,7 @@ cargo xtask site
 python -m http.server 8765 --bind 127.0.0.1 --directory target/site
 ```
 
-`site.yml` 在 `main` 上的相关文件变化或正式版发布后部署到 Cloudflare Workers（配置见 `site/wrangler.jsonc`），下载链接始终指向最新的已发布版本。仓库需要设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 两个 Actions secret。
+`site.yml` 在 `main` 上的相关文件变化或正式版发布后生成网站，放到 `site-dist` 分支。Cloudflare 的 `mitmora-site` Worker 已连接本仓库，收到新内容后执行 `npx wrangler deploy --config site/wrangler.jsonc` 部署，仓库里不需要保存任何密钥。下载链接始终指向最新的已发布版本。
 
 网站通过 Worker 路由接管 `mitmora.com` 和 `www.mitmora.com`，这两条 DNS 记录只需保持由 Cloudflare 代理。`site/worker.js` 把 HTTP 和 `www` 的页面访问转到 `https://mitmora.com`。
 

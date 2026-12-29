@@ -24,10 +24,14 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
-    name: deploy mitmora.com
+  build:
+    name: build mitmora.com
     timeout-minutes: 15
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,13 +39,23 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - name: build with the downloads of the latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           cargo xtask site "$tag"
-      - name: deploy to Cloudflare
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.177.0 deploy --config site/wrangler.jsonc
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      # Cloudflare is connected to this repository and deploys whatever arrives on the branch, so
+      # no credentials are kept here. The branch only ever holds the latest build.
+      - name: publish to the site-dist branch
+        run: |
+          source=$(git rev-parse --short HEAD)
+          dist=$(mktemp -d)
+          mkdir -p "$dist/site" "$dist/target"
+          cp site/wrangler.jsonc site/worker.js "$dist/site/"
+          cp -r target/site "$dist/target/"
+          cd "$dist"
+          git init --quiet --initial-branch site-dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          git commit --quiet --message "site: $TAG from $source"
+          git push --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" site-dist
