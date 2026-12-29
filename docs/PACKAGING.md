@@ -96,8 +96,13 @@ cargo xtask site
 python -m http.server 8765 --bind 127.0.0.1 --directory target/site
 ```
 
-`site.yml` 在 `main` 上的相关文件变化或正式版发布后生成网站，放到 `site-dist` 分支。Cloudflare 的 `mitmora-site` Worker 已连接本仓库，收到新内容后执行 `npx wrangler deploy --config site/wrangler.jsonc` 部署，仓库里不需要保存任何密钥。下载链接始终指向最新的已发布版本。
+首页的版本号和下载链接由 `site/worker.js` 在访问时换成 GitHub 上最新的正式版，发版后约十分钟内更新，不需要重新部署。改了网站或文档之后，用以下命令部署（首次使用会打开网页登录 Cloudflare）：
 
-网站通过 Worker 路由接管 `mitmora.com` 和 `www.mitmora.com`，这两条 DNS 记录只需保持由 Cloudflare 代理。`site/worker.js` 把 HTTP 和 `www` 的页面访问转到 `https://mitmora.com`。
+```sh
+cargo xtask site
+npx wrangler deploy --config site/wrangler.jsonc
+```
+
+网站通过 Worker 路由接管 `mitmora.com` 和 `www.mitmora.com`，这两条 DNS 记录只需保持由 Cloudflare 代理。它还把 HTTP 和 `www` 的页面访问转到 `https://mitmora.com`。
 
 `c.mitmora.com` 是证书页，由另一个 Worker 提供，必须能用 HTTP 打开。不要对整个域名开启 Always Use HTTPS 或带 `includeSubDomains` 的 HSTS。
